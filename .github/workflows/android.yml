@@ -50,8 +50,28 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
+      - name: Prepare Signing Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 || secrets.KEYSTORE_BASE64 || secrets.ANDROID_KEYSTORE_BASE64 || secrets.RELEASE_KEYSTORE_BASE64 || secrets.SIGNING_KEY || secrets.KEYSTORE }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > /tmp/silk-signing.keystore
+            if [ ! -s /tmp/silk-signing.keystore ]; then
+              echo "::error::Decoded /tmp/silk-signing.keystore is empty! Check your keystore Repository Secret."
+              exit 1
+            fi
+            echo "KEYSTORE_FILE=/tmp/silk-signing.keystore" >> "$GITHUB_ENV"
+            echo "::notice title=CustomSigning::Signing keystore decoded ($(stat -c%s /tmp/silk-signing.keystore) bytes)"
+          else
+            echo "::warning title=DefaultDebugKey::No signing keystore secret found; using default Gradle debug keystore."
+          fi
+
       - name: Build Debug APK
         working-directory: android
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.DEBUG_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD || secrets.STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.DEBUG_KEY_ALIAS || secrets.KEY_ALIAS || secrets.ANDROID_KEY_ALIAS || secrets.ALIAS }}
+          KEY_PASSWORD: ${{ secrets.DEBUG_KEY_PASSWORD || secrets.KEY_PASSWORD || secrets.ANDROID_KEY_PASSWORD || secrets.KEYSTORE_PASSWORD }}
         run: |
           set -o pipefail
           OK=0
@@ -100,6 +120,10 @@ jobs:
           PY
             exit 1
           fi
+
+      - name: Cleanup Signing Keystore
+        if: always()
+        run: rm -f /tmp/silk-signing.keystore
 
       - name: Verify Debug APK Contents & Signature
         run: |

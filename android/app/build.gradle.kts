@@ -13,24 +13,24 @@ val falconAbis: List<String> = (findProperty("falconAbis") as String?)
 
 val requireOwnership: String = (findProperty("falconRequireOwnership") as String?) ?: "OFF"
 
-val releaseKeystorePath: String? = (findProperty("silkKeystoreFile") as String?)
+val signingKeystorePath: String? = (findProperty("silkKeystoreFile") as String?)
     ?.takeIf { it.isNotBlank() }
     ?: System.getenv("KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
-val releaseKeystorePassword: String? = (findProperty("silkKeystorePassword") as String?)
+val signingKeystorePassword: String? = (findProperty("silkKeystorePassword") as String?)
     ?.takeIf { it.isNotBlank() }
     ?: System.getenv("KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
-val releaseKeyAlias: String? = (findProperty("silkKeyAlias") as String?)
+val signingKeyAlias: String? = (findProperty("silkKeyAlias") as String?)
     ?.takeIf { it.isNotBlank() }
     ?: System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() }
-val releaseKeyPassword: String? = (findProperty("silkKeyPassword") as String?)
+val signingKeyPassword: String? = (findProperty("silkKeyPassword") as String?)
     ?.takeIf { it.isNotBlank() }
     ?: System.getenv("KEY_PASSWORD")?.takeIf { it.isNotBlank() }
-    ?: releaseKeystorePassword
-val hasReleaseSigning: Boolean = !releaseKeystorePath.isNullOrBlank() &&
-    file(releaseKeystorePath).exists() &&
-    !releaseKeystorePassword.isNullOrBlank() &&
-    !releaseKeyAlias.isNullOrBlank() &&
-    !releaseKeyPassword.isNullOrBlank()
+    ?: signingKeystorePassword
+val hasCustomSigning: Boolean = !signingKeystorePath.isNullOrBlank() &&
+    file(signingKeystorePath).exists() &&
+    !signingKeystorePassword.isNullOrBlank() &&
+    !signingKeyAlias.isNullOrBlank() &&
+    !signingKeyPassword.isNullOrBlank()
 
 android {
     namespace = "com.falcon.launcher"
@@ -64,12 +64,12 @@ android {
     }
 
     signingConfigs {
-        if (hasReleaseSigning) {
-            create("release") {
-                storeFile = file(releaseKeystorePath!!)
-                storePassword = releaseKeystorePassword
-                keyAlias = releaseKeyAlias
-                keyPassword = releaseKeyPassword
+        if (hasCustomSigning) {
+            create("custom") {
+                storeFile = file(signingKeystorePath!!)
+                storePassword = signingKeystorePassword
+                keyAlias = signingKeyAlias
+                keyPassword = signingKeyPassword
                 enableV1Signing = true
                 enableV2Signing = true
                 enableV3Signing = true
@@ -81,6 +81,9 @@ android {
         debug {
             isMinifyEnabled = false
             isDebuggable = true
+            if (hasCustomSigning) {
+                signingConfig = signingConfigs.getByName("custom")
+            }
         }
         release {
             isMinifyEnabled = true
@@ -89,10 +92,10 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = if (hasReleaseSigning) {
-                signingConfigs.getByName("release")
+            signingConfig = if (hasCustomSigning) {
+                signingConfigs.getByName("custom")
             } else {
-                // Fallback to debug keystore if no release signing config is provided so local release APKs still build.
+                // Fallback to debug keystore if no custom signing config is provided so local release APKs still build.
                 signingConfigs.getByName("debug")
             }
         }

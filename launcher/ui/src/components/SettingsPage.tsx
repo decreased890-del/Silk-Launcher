@@ -6,6 +6,8 @@ import type { AccountType, AndroidSettings, LauncherState } from '../types';
 import { Avatar } from './Avatar';
 import { accountBadgeClass, accountTypeLabel } from './TopNav';
 
+type SettingsTab = 'graphics' | 'gameplay' | 'storage' | 'account' | 'about';
+
 function SettingRow({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
   return (
     <div className="setting-row">
@@ -27,10 +29,19 @@ function Switch({ checked, onChange, label }: { checked: boolean; onChange: (val
   );
 }
 
+const TABS: { id: SettingsTab; label: string }[] = [
+  { id: 'graphics', label: 'GRAPHICS' },
+  { id: 'gameplay', label: 'GAMEPLAY' },
+  { id: 'storage', label: 'STORAGE' },
+  { id: 'account', label: 'ACCOUNT' },
+  { id: 'about', label: 'ABOUT' },
+];
+
 export function SettingsPage({ state }: { state: LauncherState }) {
   const account = state.account;
   const accounts = state.accounts ?? [];
   const isAndroid = state.app.platform === 'android';
+  const [tab, setTab] = useState<SettingsTab>('graphics');
   const [androidCfg, setAndroidCfg] = useState<AndroidSettings>(() => getAndroidSettings());
   const [offlineDraft, setOfflineDraft] = useState(account?.name ?? 'Player');
   const [offlineStatus, setOfflineStatus] = useState('');
@@ -56,207 +67,294 @@ export function SettingsPage({ state }: { state: LauncherState }) {
     }
   };
 
+  const displayAccounts =
+    accounts.length > 0
+      ? accounts
+      : account
+        ? [
+            {
+              id: account.id ?? 'active',
+              type: (account.type ?? (account.offline ? 'offline' : 'microsoft')) as AccountType,
+              name: account.name,
+              uuid: account.uuid,
+              avatar: account.avatar,
+              active: true,
+            },
+          ]
+        : [];
+
   return (
-    <div className="silk-page settings-page">
-      <div className="settings-bento">
-        {/* Card 1: Engine & Graphics */}
-        <section className="glass-card">
-          <span className="eyebrow">ENGINE &amp; BEHAVIOR</span>
-          <h2>Renderer &amp; General</h2>
-
-          {isAndroid && (
-            <SettingRow
-              title="Graphics API"
-              description="OpenGL ES 3 is recommended; Vulkan uses low-overhead GPU pipelines; Software runs on CPU."
-            >
-              <div className="seg-pills">
-                {(
-                  [
-                    ['opengl', 'GLES3'],
-                    ['vulkan', 'Vulkan'],
-                    ['software', 'CPU'],
-                  ] as const
-                ).map(([val, label]) => (
-                  <button
-                    key={val}
-                    type="button"
-                    className={`seg-pill ${androidCfg.renderer === val ? 'active' : ''}`}
-                    onClick={() => updateAndroid('renderer', val)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </SettingRow>
-          )}
-
-          {state.app.platform !== 'macos' && !isAndroid && (
-            <SettingRow
-              title="Update Silk automatically"
-              description="Check GitHub on startup for verified launcher and bundled client updates."
-            >
-              <Switch
-                label="Update Silk automatically"
-                checked={state.settings.autoUpdate}
-                onChange={(v) => void call('setSetting', { key: 'autoUpdate', value: v })}
-              />
-            </SettingRow>
-          )}
-
-          <SettingRow
-            title="Keep launcher open while playing"
-            description="Otherwise the launcher hides while Minecraft is active."
+    <div className="settings-split">
+      {/* Left rail of liquid-glass category pills — exact mockup layout */}
+      <aside className="settings-rail" role="tablist" aria-label="Settings categories">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.id}
+            className={`rail-pill ${tab === t.id ? 'active' : ''}`}
+            onClick={() => setTab(t.id)}
           >
-            <Switch
-              label="Keep launcher open"
-              checked={state.settings.keepOpen}
-              onChange={(v) => void call('setSetting', { key: 'keepOpen', value: v })}
-            />
-          </SettingRow>
-        </section>
+            {t.label}
+          </button>
+        ))}
+      </aside>
 
-        {/* Card 2: Touch & Input (Android) */}
-        {isAndroid && (
-          <section className="glass-card">
-            <span className="eyebrow">MOBILE INPUT</span>
-            <h2>Touch &amp; Controls</h2>
+      {/* Right glass panel */}
+      <section className="glass-panel settings-body" key={tab}>
+        {tab === 'graphics' && (
+          <>
+            <h2 className="panel-heading">GRAPHICS &amp; RENDERER</h2>
 
-            <SettingRow title="Virtual mouse in menus" description="Use a draggable cursor in inventory (off = direct tap).">
+            {isAndroid && (
+              <SettingRow
+                title="RENDERER API"
+                description="OpenGL ES 3 is stable on all mobile GPUs; Vulkan uses low-overhead pipelines."
+              >
+                <div className="seg-pills">
+                  {(
+                    [
+                      ['opengl', 'OPENGL ES'],
+                      ['vulkan', 'VULKAN'],
+                      ['software', 'CPU'],
+                    ] as const
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      className={`seg-pill ${androidCfg.renderer === val ? 'active' : ''}`}
+                      onClick={() => updateAndroid('renderer', val)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </SettingRow>
+            )}
+
+            <SettingRow
+              title="KEEP LAUNCHER OPEN"
+              description="Keep Silk running in the background while Minecraft is active."
+            >
               <Switch
-                label="Virtual mouse"
-                checked={androidCfg.virtualMouseInMenus}
-                onChange={(v) => updateAndroid('virtualMouseInMenus', v)}
+                label="Keep launcher open"
+                checked={state.settings.keepOpen}
+                onChange={(v) => void call('setSetting', { key: 'keepOpen', value: v })}
               />
             </SettingRow>
 
-            <SettingRow title="Invert camera Y axis" description="Flip vertical look direction while dragging.">
-              <Switch
-                label="Invert camera Y"
-                checked={androidCfg.invertLookY}
-                onChange={(v) => updateAndroid('invertLookY', v)}
-              />
-            </SettingRow>
-
-            <SettingRow title="Haptic feedback" description="Subtle vibration when tapping touch controls.">
-              <Switch
-                label="Haptic feedback"
-                checked={androidCfg.hapticFeedback}
-                onChange={(v) => updateAndroid('hapticFeedback', v)}
-              />
-            </SettingRow>
-
-            <SettingRow title="Hotbar touch strip" description="Tap slots 1–9 directly at the bottom of the screen.">
-              <Switch
-                label="Hotbar touch strip"
-                checked={androidCfg.showHotbarTouch}
-                onChange={(v) => updateAndroid('showHotbarTouch', v)}
-              />
-            </SettingRow>
-          </section>
+            {state.app.platform !== 'macos' && !isAndroid && (
+              <SettingRow
+                title="AUTOMATIC UPDATES"
+                description="Check GitHub at startup for verified launcher and bundled client updates."
+              >
+                <Switch
+                  label="Automatic updates"
+                  checked={state.settings.autoUpdate}
+                  onChange={(v) => void call('setSetting', { key: 'autoUpdate', value: v })}
+                />
+              </SettingRow>
+            )}
+          </>
         )}
 
-        {/* Card 3: Multi-Account Vault */}
-        <section className="glass-card">
-          <div className="card-head-row">
-            <div>
-              <span className="eyebrow">MULTI-ACCOUNT VAULT</span>
-              <h2>Accounts</h2>
-            </div>
-            <button type="button" className="btn tiny brand" onClick={() => void call('openAddAccount')}>
-              <Plus size={13} /> Add Account
-            </button>
-          </div>
+        {tab === 'gameplay' && (
+          <>
+            <h2 className="panel-heading">GAMEPLAY &amp; TOUCH INPUT</h2>
 
-          <ul className="vault-list">
-            {(accounts.length > 0
-              ? accounts
-              : account
-                ? [
-                    {
-                      id: account.id ?? 'active',
-                      type: (account.type ?? (account.offline ? 'offline' : 'microsoft')) as AccountType,
-                      name: account.name,
-                      uuid: account.uuid,
-                      avatar: account.avatar,
-                      active: true,
-                    },
-                  ]
-                : []
-            ).map((acc) => (
-              <li key={acc.id} className={`vault-row ${acc.active ? 'active' : ''}`}>
-                <div className="vault-who">
+            {isAndroid ? (
+              <>
+                <SettingRow title="HOTBAR TOUCH OVERLAY" description="Tap hotbar slots directly on screen in-game.">
+                  <Switch
+                    label="Hotbar touch overlay"
+                    checked={androidCfg.showHotbarTouch}
+                    onChange={(v) => updateAndroid('showHotbarTouch', v)}
+                  />
+                </SettingRow>
+
+                <SettingRow title="HAPTIC FEEDBACK" description="Subtle tactile vibration on touch button presses.">
+                  <Switch
+                    label="Haptic feedback"
+                    checked={androidCfg.hapticFeedback}
+                    onChange={(v) => updateAndroid('hapticFeedback', v)}
+                  />
+                </SettingRow>
+
+                <SettingRow title="VIRTUAL MOUSE IN MENUS" description="Show touch trackpad cursor in inventories and crafting tables.">
+                  <Switch
+                    label="Virtual mouse in menus"
+                    checked={androidCfg.virtualMouseInMenus}
+                    onChange={(v) => updateAndroid('virtualMouseInMenus', v)}
+                  />
+                </SettingRow>
+
+                <SettingRow title="INVERT LOOK Y-AXIS" description="Invert vertical camera drag direction.">
+                  <Switch
+                    label="Invert look Y-axis"
+                    checked={androidCfg.invertLookY}
+                    onChange={(v) => updateAndroid('invertLookY', v)}
+                  />
+                </SettingRow>
+
+                <SettingRow title={`HUD OPACITY · ${Math.round(androidCfg.buttonOpacity * 100)}%`}>
+                  <input
+                    className="silk-slider"
+                    type="range"
+                    min={0.2}
+                    max={1}
+                    step={0.05}
+                    value={androidCfg.buttonOpacity}
+                    onChange={(e) => updateAndroid('buttonOpacity', parseFloat(e.target.value))}
+                  />
+                </SettingRow>
+
+                <SettingRow title={`BUTTON SCALE · ${Math.round(androidCfg.buttonScale * 100)}%`}>
+                  <input
+                    className="silk-slider"
+                    type="range"
+                    min={0.65}
+                    max={1.5}
+                    step={0.05}
+                    value={androidCfg.buttonScale}
+                    onChange={(e) => updateAndroid('buttonScale', parseFloat(e.target.value))}
+                  />
+                </SettingRow>
+
+                <SettingRow title={`LOOK SENSITIVITY · ${androidCfg.sensitivity.toFixed(2)}x`}>
+                  <input
+                    className="silk-slider"
+                    type="range"
+                    min={0.3}
+                    max={2.5}
+                    step={0.05}
+                    value={androidCfg.sensitivity}
+                    onChange={(e) => updateAndroid('sensitivity', parseFloat(e.target.value))}
+                  />
+                </SettingRow>
+              </>
+            ) : (
+              <SettingRow
+                title="AUTOMATIC UPDATES"
+                description="Check GitHub at startup for verified launcher and bundled client updates."
+              >
+                <Switch
+                  label="Automatic updates"
+                  checked={state.settings.autoUpdate}
+                  onChange={(v) => void call('setSetting', { key: 'autoUpdate', value: v })}
+                />
+              </SettingRow>
+            )}
+          </>
+        )}
+
+        {tab === 'storage' && (
+          <>
+            <h2 className="panel-heading">STORAGE &amp; GAME FILES</h2>
+
+            <SettingRow title="MINECRAFT VERSION" description="Target Java Edition game data managed by Silk.">
+              <span className="pill-tag">{state.game.version}</span>
+            </SettingRow>
+
+            <SettingRow
+              title="GAME ASSETS STATUS"
+              description={state.game.status === 'missing' ? 'Will download automatically when you tap Install & Play.' : 'Installed and verified on this device.'}
+            >
+              <span className={`pill-tag ${state.game.status === 'missing' ? 'warn' : 'good'}`}>
+                {state.game.status === 'missing' ? 'NEEDS DOWNLOAD' : 'INSTALLED'}
+              </span>
+            </SettingRow>
+
+            <SettingRow title="INSTANCE DIRECTORY" description={state.app.gameDir || 'App-private storage'}>
+              <button type="button" className="btn small" onClick={() => void call('openDataDir')}>
+                <Folder size={14} /> Open Folder
+              </button>
+            </SettingRow>
+          </>
+        )}
+
+        {tab === 'account' && (
+          <>
+            <div className="panel-head-row">
+              <h2 className="panel-heading">ACCOUNTS VAULT</h2>
+              <button type="button" className="btn small brand" onClick={() => void call('openAddAccount')}>
+                <Plus size={14} /> Add Account
+              </button>
+            </div>
+
+            <div className="accounts-grid">
+              {displayAccounts.map((acc) => (
+                <div key={acc.id} className={`account-tile ${acc.active ? 'active' : ''}`}>
                   <Avatar name={acc.name} avatar={acc.avatar} size={34} />
-                  <div>
-                    <div className="setting-title">{acc.name}</div>
+                  <div className="account-tile-meta">
+                    <span className="account-tile-name">{acc.name}</span>
                     <span className={accountBadgeClass(acc.type)}>{accountTypeLabel(acc.type)}</span>
                   </div>
+                  <div className="account-tile-actions">
+                    {acc.active ? (
+                      <span className="active-tag">
+                        <Check size={12} /> Active
+                      </span>
+                    ) : (
+                      <button type="button" className="btn tiny" onClick={() => void call('switchAccount', { id: acc.id })}>
+                        Switch
+                      </button>
+                    )}
+                    {displayAccounts.length > 1 && (
+                      <button
+                        type="button"
+                        className="btn tiny ghost danger-text"
+                        onClick={() => void call('removeAccount', { id: acc.id })}
+                        title={`Remove ${acc.name}`}
+                      >
+                        <Trash size={13} />
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className="btn-row">
-                  {acc.active ? (
-                    <span className="active-tag">
-                      <Check size={12} /> Active
-                    </span>
-                  ) : (
-                    <button type="button" className="btn tiny" onClick={() => void call('switchAccount', { id: acc.id })}>
-                      Switch
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="btn tiny ghost danger-text"
-                    title="Remove account"
-                    onClick={() => void call(acc.active && accounts.length <= 1 ? 'signOut' : 'removeAccount', { id: acc.id })}
-                  >
-                    {acc.active && accounts.length <= 1 ? <SignOut size={12} /> : <Trash size={12} />}
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
+              ))}
+            </div>
 
-          {account?.offline && (
-            <SettingRow title="Quick offline player name" description={offlineStatus || '1–16 characters (letters, numbers, _)'}>
-              <div className="inline-rename">
+            {account && (account.offline || account.type === 'offline') && (
+              <div className="rename-strip">
                 <input
-                  className="silk-input small"
+                  className="silk-input compact-input"
                   type="text"
                   maxLength={16}
                   value={offlineDraft}
+                  placeholder="Offline name"
                   onChange={(e) => setOfflineDraft(e.target.value)}
                 />
-                <button type="button" className="btn tiny brand" onClick={() => void saveOfflineName()}>
-                  Save
+                <button type="button" className="btn small" onClick={() => void saveOfflineName()}>
+                  Update Name
                 </button>
+                {offlineStatus && <span className="muted-tiny">{offlineStatus}</span>}
               </div>
+            )}
+
+            <div className="panel-foot-row">
+              <button type="button" className="btn small ghost danger-text" onClick={() => void call('signOut')}>
+                <SignOut size={14} /> Sign Out Active
+              </button>
+            </div>
+          </>
+        )}
+
+        {tab === 'about' && (
+          <>
+            <h2 className="panel-heading">ABOUT SILK LAUNCHER</h2>
+            <SettingRow title="VERSION" description="Silk Launcher · Native C++20 Minecraft: Java Edition">
+              <span className="pill-tag">v1.6.2</span>
             </SettingRow>
-          )}
-        </section>
-
-        {/* Card 4: Storage & About */}
-        <section className="glass-card">
-          <span className="eyebrow">STORAGE &amp; BUILD</span>
-          <h2>Files &amp; Diagnostics</h2>
-
-          <SettingRow title="Game directory" description={state.app.gameDir}>
-            <button type="button" className="btn tiny" onClick={() => void call('openFolder', { which: 'game' })}>
-              <Folder size={13} /> Open
-            </button>
-          </SettingRow>
-
-          <SettingRow title="Client logs" description="latest.log and Android crash diagnostics">
-            <button type="button" className="btn tiny" onClick={() => void call('openFolder', { which: 'logs' })}>
-              <Folder size={13} /> Open
-            </button>
-          </SettingRow>
-
-          <SettingRow
-            title="Silk Launcher"
-            description={`Version ${state.app.version} · Minecraft ${state.app.gameVersion} · ${state.app.platform}`}
-          >
-            <span className="format-pill">Native C++20</span>
-          </SettingRow>
-        </section>
-      </div>
+            <SettingRow title="PLATFORM" description="Hardware-accelerated Liquid Glass UI + MJLauncher v8 Controls">
+              <span className="pill-tag">{state.app.platform.toUpperCase()}</span>
+            </SettingRow>
+            <SettingRow title="ENGINE" description="Direct C++20 renderer (OpenGL ES 3 / Vulkan), AAudio, & WASM mods.">
+              <span className="pill-tag good">MINECRAFT {state.game.version}</span>
+            </SettingRow>
+          </>
+        )}
+      </section>
     </div>
   );
 }

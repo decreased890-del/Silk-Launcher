@@ -23,7 +23,10 @@
             android:name=".LauncherActivity"
             android:exported="true"
             android:launchMode="singleTask"
-            android:configChanges="orientation|screenSize|smallestScreenSize|keyboard|keyboardHidden|uiMode">
+            android:screenOrientation="sensorLandscape"
+            android:resizeableActivity="true"
+            android:theme="@style/Theme.Falcon.Game"
+            android:configChanges="orientation|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
