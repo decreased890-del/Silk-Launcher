@@ -277,7 +277,7 @@ private:
 
 Client::Client(ClientOptions options) : options_(std::move(options)) {}
 
-std::string_view Client::name() const noexcept { return "Falcon"; }
+std::string_view Client::name() const noexcept { return "Silk"; }
 std::string_view Client::version() const noexcept { return FALCON_VERSION_STRING; }
 
 int Client::run() {
@@ -296,7 +296,7 @@ int Client::run() {
         if (options_.capturePath || options_.recordPath || options_.background) {  // scripted runs never open a dialog
             std::fprintf(stderr, "[falcon] fatal: %s\n", message.c_str());
         } else {
-            showErrorDialog("Falcon - assets not found", message);
+            showErrorDialog("Silk - assets not found", message);
         }
         return 2;
     }
@@ -371,33 +371,44 @@ int Client::run() {
 #ifdef __ANDROID__
     // One-time mobile RAM tuning (also migrates devices that ran an earlier build where desktop
     // isModestPc() forced renderDistance=8 on 3-4 GB phones). Future user edits are always preserved.
-    if (persistOptions && !options_.capturePath && !optionsFile.contains("androidRamTuned")) {
-        optionsFile.set("androidRamTuned", 1);
+    if (persistOptions && !options_.capturePath && optionsFile.getInt("androidRamTuned", 0) < 2) {
+        const int prevTuned = optionsFile.getInt("androidRamTuned", 0);
+        optionsFile.set("androidRamTuned", 2);
         const std::uint64_t ramBytes = systemInfo().totalMemory;
         const bool lowRamPhone = ramBytes > 0 && ramBytes <= 4800ULL * 1024ULL * 1024ULL;
         if (lowRamPhone) {
-            gameOptions.graphicsPreset = GraphicsPreset::Fast;
-            gameOptions.renderDistance = std::min(gameOptions.renderDistance, 4);
-            gameOptions.simulationDistance = std::min(gameOptions.simulationDistance, 4);
-            gameOptions.biomeBlendRadius = 0;
-            gameOptions.ambientOcclusion = true;
-            gameOptions.cloudStatus = CloudStatus::Fast;
-            gameOptions.cloudRange = 32;
-            gameOptions.particles = ParticleStatus::Decreased;
-            gameOptions.mipmapLevels = 2;
-            gameOptions.entityShadows = false;
-            gameOptions.cutoutLeaves = false;
-            gameOptions.lodsEnabled = false;
+            if (prevTuned == 0) {
+                gameOptions.graphicsPreset = GraphicsPreset::Fast;
+                gameOptions.renderDistance = std::min(gameOptions.renderDistance, 5);
+                gameOptions.simulationDistance = std::min(gameOptions.simulationDistance, 5);
+                gameOptions.biomeBlendRadius = 0;
+                gameOptions.ambientOcclusion = true;
+                gameOptions.cloudStatus = CloudStatus::Fast;
+                gameOptions.cloudRange = 32;
+                gameOptions.particles = ParticleStatus::Decreased;
+                gameOptions.mipmapLevels = 2;
+                gameOptions.entityShadows = false;
+                gameOptions.cutoutLeaves = false;
+            }
+            gameOptions.lodsEnabled = true;
+            gameOptions.lodChunkRadius = std::min(gameOptions.lodChunkRadius, 64);
+            gameOptions.lodDetail = 0;
             gameOptions.lodRealRadius = 0;
-            falcon::log::line("Android low-RAM tuning (%.1f GB): render distance %d, simulation %d, LODs off\n",
+            falcon::log::line("Android low-RAM tuning (%.1f GB): render distance %d, simulation %d, LODs on (64 chunks, low detail)\n",
                               static_cast<double>(ramBytes) / (1024.0 * 1024.0 * 1024.0),
                               gameOptions.renderDistance, gameOptions.simulationDistance);
-        } else if (!optionsFile.contains("renderDistance")) {
-            gameOptions.renderDistance = 6;
-            gameOptions.simulationDistance = 5;
-            gameOptions.lodsEnabled = false;
-            gameOptions.lodRealRadius = 0;
-            falcon::log::line("first start on Android: using mobile defaults (render distance 6, LODs off)\n");
+        } else {
+            if (prevTuned == 0 && !optionsFile.contains("renderDistance")) {
+                gameOptions.renderDistance = 8;
+                gameOptions.simulationDistance = 6;
+            }
+            gameOptions.lodsEnabled = true;
+            gameOptions.lodChunkRadius = std::max(gameOptions.lodChunkRadius, 96);
+            gameOptions.lodDetail = std::max(gameOptions.lodDetail, 1);
+            gameOptions.lodRealRadius = std::max(gameOptions.lodRealRadius, 16);
+            falcon::log::line("Android mobile defaults (%.1f GB): render distance %d, LODs on (%d chunks, detail %d)\n",
+                              static_cast<double>(ramBytes) / (1024.0 * 1024.0 * 1024.0),
+                              gameOptions.renderDistance, gameOptions.lodChunkRadius, gameOptions.lodDetail);
         }
     }
 #else
@@ -487,7 +498,7 @@ int Client::run() {
     // whatever the person is doing. --background does the same for any other run. A normal run starts
     // hidden too and is shown with its first finished frame, so nothing blank is ever on screen.
     const bool background = options_.background || options_.capturePath.has_value() || options_.recordPath.has_value();
-    Window window(options_.width, options_.height, "Falcon", background, /*startHidden=*/true, options_.borderless, options_.graphicsApi.value_or(gameOptions.graphicsApi));
+    Window window(options_.width, options_.height, "Silk", background, /*startHidden=*/true, options_.borderless, options_.graphicsApi.value_or(gameOptions.graphicsApi));
     memStage("window + GL context");
     window.setIconFromExecutable();  // the Falcon icon linked into the exe
     memStage("window icon");

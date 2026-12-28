@@ -50,7 +50,7 @@ std::string fitText(const Font& font, const std::string& text, int width) {
 FalconExtrasScreen::FalconExtrasScreen(ScreenNavigator& navigator, ScreenServices& services) : Screen(navigator), services_(services) {}
 
 void FalconExtrasScreen::init() {
-    addCenteredLabel("Falcon Extras", width_ / 2, kTitleY);
+    addCenteredLabel("Silk Extras", width_ / 2, kTitleY);
     // The panels are drawn by the screen itself (not widgets), so their sizes are kept here. GUI units: an 854x480 window is 427x240, and both panels fit inside it.
     constexpr int kPad = 7, kGap = 8;
     const int available = std::max(300, width_ - 16);
@@ -68,18 +68,18 @@ void FalconExtrasScreen::init() {
         {"icon/info", "Levels of Detail", "The world past the chunks",
          "Distant columns drawn from the seed with the game's own block pictures, biome colours and light: no chunk is made for them.\nVideo Settings > LODs sets how far they reach and "
          "how fine they are (Low, Medium, Full Detail)."},
-        {"icon/search", "Falcon Extras Zoom", "A key you choose, 2x-10x",
+        {"icon/search", "Silk Extras Zoom", "A key you choose, 2x-10x",
          "Hold the zoom key and the view narrows; the wheel moves it between 2x and 10x.\nThe chunks the zoom looks at are generated as real chunks, so what was a flat LOD a moment ago is "
          "the world itself."},
         {"icon/ping_5", "C++ Edition", "The game, rewritten",
          "Every menu of the game, pixel for pixel, and a world of its own: the terrain, the chunks, the mobs and the survival rules are reimplementations, not the game's code. It reads "
          "the files of a copy of the game you own, and nothing else."},
-        {"icon/checkmark", "Mods", "Falcon's own mod loader",
-         "Mods go in Falcon's mods folder and are listed in Mods. A small bytecode interpreter runs them far enough to register their blocks, items and commands; optimization mods that "
+        {"icon/checkmark", "Mods", "Silk's own mod loader",
+         "Mods go in Silk's mods folder and are listed in Mods. A small bytecode interpreter runs them far enough to register their blocks, items and commands; optimization mods that "
          "replace the renderer are turned away, since the renderer is this client's own."},
         {"icon/link", "Worlds and Logs", "Saved as the game saves",
          "A world made here is written to its own folder as the game's region files, with the player, the items and every block you changed.\nThe log, and a crash report when something "
-         "goes wrong, sit in Falcon's folder."},
+         "goes wrong, sit in Silk's folder."},
     };
     const int cardTop = top_ + 11;
     for (std::size_t i = 0; i < cards_.size(); ++i) {

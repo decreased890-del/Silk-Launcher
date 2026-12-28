@@ -608,7 +608,7 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         int rows = 0;
         if (menuType < 0 || static_cast<std::size_t>(menuType) >= menuTypeNames_.size() || !remoteMenuKindOf(menuTypeNames_[static_cast<std::size_t>(menuType)], kind, rows)) {
             if (remote_) remote_->sendContainerClose(id);
-            addChatMessage("\xC2\xA7" "7Falcon cannot show this kind of window yet.");
+            addChatMessage("\xC2\xA7" "7Silk cannot show this kind of window yet.");
             return;
         }
         remoteMenu_ = std::make_unique<RemoteMenu>(inventoryMenu_->player(), kind, rows, id);
@@ -1591,7 +1591,7 @@ void GameSession::drawPlayerList(GuiGraphics& g, int guiWidth) {
             e.latency = i == 4 ? -1 : (i * 53) % 1200;
             list.push_back(e);
         }
-        header = {TextSpan{"Falcon test server", 0xFFAA00, true}, TextSpan{"\n"}, TextSpan{"play.example.net", 0x55FFFF, true}};
+        header = {TextSpan{"Silk test server", 0xFFAA00, true}, TextSpan{"\n"}, TextSpan{"play.example.net", 0x55FFFF, true}};
         footer = {TextSpan{"A footer line that is long enough to need wrapping when the window is narrow, with a second part", 0xAAAAAA, true}};
     }
     std::vector<StyledText> names;

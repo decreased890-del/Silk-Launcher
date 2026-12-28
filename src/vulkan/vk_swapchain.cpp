@@ -147,7 +147,15 @@ bool ensureSwapchain() {
     info.imageArrayLayers = 1;
     info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+#ifdef __ANDROID__
+    // On Android landscape displays whose hardware panel is portrait, caps.currentTransform is ROTATE_90/270;
+    // requesting IDENTITY lets SurfaceFlinger rotate in the hardware composer so the rendered image stays upright.
+    info.preTransform = (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) != 0
+                            ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR
+                            : caps.currentTransform;
+#else
     info.preTransform = caps.currentTransform;
+#endif
     info.compositeAlpha = alpha;
     info.presentMode = mode;
     info.clipped = VK_TRUE;

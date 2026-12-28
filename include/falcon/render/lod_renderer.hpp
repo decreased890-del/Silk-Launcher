@@ -357,7 +357,11 @@ private:
     int uGrain_ = -1;
     gl::GLuint vao_ = 0, indexBuffer_ = 0;
     // The vertices of every tile sit in a few big buffers (a buffer for each tile would be thousands of allocations).
+#ifdef __ANDROID__
+    static constexpr std::uint32_t kVerticesPerBuffer = 1u << 19;  // 8 MB per GPU buffer on mobile
+#else
     static constexpr std::uint32_t kVerticesPerBuffer = 1u << 20;
+#endif
     struct Buffer {
         gl::GLuint id = 0;
         std::map<std::uint32_t, std::uint32_t> free;  // first vertex -> how many, the ranges nobody uses

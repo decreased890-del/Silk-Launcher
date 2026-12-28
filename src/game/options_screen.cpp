@@ -53,7 +53,7 @@ constexpr GridEntry kGrid[9] = {
     {"options.chat", "chat settings"},
     {"options.resourcepack", "resource packs"},
     {"options.accessibility", "accessibility settings"},
-    {"falcon.extras", "falcon extras", "Falcon Extras"},
+    {"falcon.extras", "silk extras", "Silk Extras"},
 };
 
 }  // namespace

@@ -226,7 +226,7 @@ export function ControlsPage({ state }: { state: LauncherState }) {
               <textarea
                 className="silk-textarea"
                 rows={4}
-                placeholder="Paste any MJLauncher, MojoLauncher, PojavLauncher, Zalith (v1/ZL2), Fold Craft Launcher (FCL), or HMCL-PE JSON here…"
+                placeholder="Paste any Horizon/Goy, MJLauncher, MojoLauncher, PojavLauncher, Zalith (v1/ZL2), Fold Craft Launcher (FCL), or HMCL-PE JSON here…"
                 value={pasteText}
                 onChange={(e) => setPasteText(e.target.value)}
               />
@@ -256,7 +256,7 @@ export function ControlsPage({ state }: { state: LauncherState }) {
               </button>
             </div>
             <p className="muted tiny-note">
-              100% compatible with MJLauncher, MojoLauncher, PojavLauncher, Amethyst, Zalith (v1 &amp; ZL2), Fold Craft Launcher (FCL), and HMCL-PE JSON files.
+              100% compatible with Horizon / Goy, MJLauncher, MojoLauncher, PojavLauncher, Amethyst, Zalith (v1 &amp; ZL2), Fold Craft Launcher (FCL), and HMCL-PE JSON files.
             </p>
             <ul className="layout-list">
               {layouts.map((item) => (

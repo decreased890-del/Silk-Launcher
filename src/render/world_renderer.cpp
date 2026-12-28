@@ -1739,11 +1739,12 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
     }
 
     if (moved) pool_.reprioritize(pcx, pcz);
-    if ((moved || anyChunkDropped || (statTick_ % 30 == 0)) && !remote_) {
+    if ((moved || anyChunkDropped || (statTick_ % 10 == 0)) && !remote_) {
         // Ask for every missing chunk in range (a ring wider than the drawn one, so the drawn chunks have their
         // neighbours), nearest first; the pool keeps them in that order. Running on dropped chunks and periodically
         // ensures no chunk stays permanently missing/unlit/unmeshed while the player stands still.
         const int generateRadius = streamRadius(renderDistance);
+        const int lightRadius2 = (renderDistance + 2) * (renderDistance + 2);
         const int drawRadius2 = (renderDistance + 1) * (renderDistance + 1);
         for (const Offset& o : offsetsByDistance()) {
             if (o.d2 > generateRadius * generateRadius) break;
@@ -1751,10 +1752,10 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
             const Chunk* chunk = level_.chunk(pos);
             if (chunk == nullptr) {
                 if (!chunkRequested_.contains(pos)) requestChunk(pos, static_cast<float>(o.d2));
-            } else if (o.d2 <= drawRadius2) {
+            } else if (o.d2 <= lightRadius2) {
                 if (chunk->light == nullptr && !lightRequested_.contains(pos) && neighborsLoaded(pos)) {
                     requestLight(pos, false);
-                } else if (neighborsLit(pos)) {
+                } else if (o.d2 <= drawRadius2 && neighborsLit(pos)) {
                     requestMeshes(pos);
                 }
             }
@@ -2035,9 +2036,9 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
     // Finished meshes go to the GPU, a few per frame.
     int uploads = 0;
 #ifdef __ANDROID__
-    // Cap per-frame glBufferSubData uploads during gameplay (uploadBudgetMs <= 2.5) so Mali/Adreno
-    // tiled GPUs don't suffer frame-time spikes while streaming newly generated chunks.
-    const int maxUploads = uploadBudgetMs <= 2.5 ? 4 : 16;
+    // Stream sections briskly within the frame upload budget (16/frame during gameplay, 48 while loading)
+    // so worlds fill in rapidly without void stalls.
+    const int maxUploads = uploadBudgetMs <= 4.0 ? 16 : 48;
 #else
     const int maxUploads = 64;
 #endif

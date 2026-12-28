@@ -2385,8 +2385,13 @@ void LodRenderer::upload(Result&& result) {
 
 void LodRenderer::evict() {
     // Tiles are kept while they may be wanted again, within a budget of vertices (and of tiles, for the book-keeping); the ones not wanted for the longest go first.
+#ifdef __ANDROID__
+    constexpr std::size_t kKeepTiles = 4000;
+    constexpr std::size_t kKeepVertices = 4u * 1000u * 1000u;   // 64 MB cap on mobile unified RAM
+#else
     constexpr std::size_t kKeepTiles = 12000;
     constexpr std::size_t kKeepVertices = 12u * 1000u * 1000u;  // 144 MB
+#endif
     if (tiles_.size() <= kKeepTiles && uploadedVertices_ <= kKeepVertices) return;
     // Ten seconds, not a hundred and twenty frames: a tile the player walked away from a moment ago is still there when
     // they walk back (a hundred and twenty frames is two seconds at 60 a second and twelve at ten, so the same walk

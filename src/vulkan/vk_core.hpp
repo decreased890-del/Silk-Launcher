@@ -104,6 +104,7 @@ struct Core {
     VkPhysicalDeviceMemoryProperties memory{};
     bool multiDrawIndirect = false;
     bool drawIndirectFirstInstance = false;
+    bool timestampsSupported = false;
     VkFormat depthFormat = VK_FORMAT_D32_SFLOAT;
     VkImageAspectFlags depthAspect = VK_IMAGE_ASPECT_DEPTH_BIT;
     std::string deviceName;

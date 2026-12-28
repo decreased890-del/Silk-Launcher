@@ -87,7 +87,10 @@ bool loadDevice(VkDevice device, bool swapchain, std::string& reason) {
     std::string missing;
     g_device = device;
 #define FALCON_VK_LOAD(name)                                                                    \
-    name = reinterpret_cast<PFN_##name>(vkGetDeviceProcAddr(device, #name));                  \
+    name = reinterpret_cast<PFN_##name>(vkGetDeviceProcAddr(device, #name));                    \
+    if (name == nullptr) {                                                                      \
+        name = reinterpret_cast<PFN_##name>(vkGetDeviceProcAddr(device, #name "KHR"));          \
+    }                                                                                           \
     if (name == nullptr) missing += " " #name;
     FALCON_VK_DEVICE_FUNCTIONS(FALCON_VK_LOAD)
     if (swapchain) {

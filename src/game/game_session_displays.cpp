@@ -455,7 +455,7 @@ void GameSession::spawnTestDisplays() {
     if (wants("text")) {
         Display textDisplay;
         textDisplay.kind = DisplayKind::Text;
-        textDisplay.text = "Falcon displays";
+        textDisplay.text = "Silk displays";
         textDisplay.background = 0x80000000u;
         textDisplay.seeThrough = false;
         textDisplay.shadow = true;

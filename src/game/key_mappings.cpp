@@ -211,7 +211,7 @@ const char* keyCategoryLabelKey(KeyCategory category) {
         case KeyCategory::Creative: return "key.category.minecraft.creative";
         case KeyCategory::Spectator: return "key.category.minecraft.spectator";
         case KeyCategory::Debug: return "key.category.minecraft.debug";
-        case KeyCategory::Falcon: return "Falcon";  // (Falcon's own heading; a name, not a translation)
+        case KeyCategory::Falcon: return "Silk";  // (Silk's own heading; a name, not a translation)
         case KeyCategory::Mod: return "";
     }
     return "";

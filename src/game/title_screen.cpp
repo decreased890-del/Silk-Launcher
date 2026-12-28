@@ -71,7 +71,7 @@ TitleScreen::TitleScreen(ScreenNavigator& navigator, ScreenServices& services,
 
 void TitleScreen::init() {
     // One line: the footer is drawn by text() as a single run (a newline in it comes out as a missing glyph), and the row above it is the Quit button.
-    footerText_ = std::string("Falcon ") + FALCON_VERSION_STRING + " - Not affiliated with Mojang Synergies AB";
+    footerText_ = std::string("Silk ") + FALCON_VERSION_STRING + " - Not affiliated with Mojang Synergies AB";
     const TitleScreenLayout l = computeTitleScreenLayout(width_, height_, font().width(footerText_));
     footerX_ = l.copyrightX;
     footerY_ = l.copyrightY;

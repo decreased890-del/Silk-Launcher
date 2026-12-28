@@ -176,12 +176,16 @@ Window::Window(int width, int height, const std::string&, bool background, bool,
         std::string reason;
         if (!gfxBackendUsable(api, &reason)) {
             apiNote_ = std::string(graphicsApiId(api)) + " cannot be used (" + reason + "): drawing with opengl";
+            __android_log_print(ANDROID_LOG_WARN, "Silk", "Graphics API fallback: %s", apiNote_.c_str());
         } else if (gfxStart(api, handle_, !background, !background, reason)) {
             api_ = api;
             backendOwned_ = true;
+            __android_log_print(ANDROID_LOG_INFO, "Silk", "Graphics API ready: %s (%dx%d)",
+                                std::string(graphicsApiId(api)).c_str(), g_egl.width, g_egl.height);
             return;
         } else {
             apiNote_ = std::string(graphicsApiId(api)) + " could not be started (" + reason + "): drawing with opengl";
+            __android_log_print(ANDROID_LOG_WARN, "Silk", "Graphics API fallback: %s", apiNote_.c_str());
         }
     }
 

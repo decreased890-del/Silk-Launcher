@@ -324,7 +324,7 @@ void SelectWorldScreen::joinSelected() {
     // a generated world with the same seed instead (the folder itself is never touched).
     navigator_.push(std::make_unique<ConfirmScreen>(
         navigator_, "This world was made by Minecraft",
-        "Falcon cannot read its blocks yet. It can open a generated world with the same seed instead; "
+        "Silk cannot read its blocks yet. It can open a generated world with the same seed instead; "
         "nothing in the world's folder is changed, and changes you make are not saved.",
         "Play generated world", services_.language.get("gui.cancel"), [this, folder](bool yes) {
             if (yes) services_.startWorld(folder);

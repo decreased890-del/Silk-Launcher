@@ -334,12 +334,305 @@ void Mobs::naturalSpawning(const MobTick& in) {
     if (randomInt(400) == 0) (void)attempt(SpawnCategory::Creature);
 }
 
-// The animals a chunk starts with (NaturalSpawner.spawnMobsForChunkGeneration): a chunk the player comes near for the first time has one chance in ten of a herd on its ground.
+// The animals and structure inhabitants a chunk starts with (NaturalSpawner.spawnMobsForChunkGeneration):
+// - Every newly populated chunk is scanned for generated structures (villages, witch huts, pillager outposts,
+//   woodland mansions, ocean monuments, igloo basements, trial chambers, fortresses, bastions, end cities) so
+//   their vanilla mobs spawn reliably once per structure.
+// - In the Overworld, each chunk also has the vanilla 1-in-10 chance of a passive animal herd on the surface.
 void Mobs::populateChunks(const MobTick& in) {
     if (tickCount_ % 10 != 0 || !in.spawnMobs) return;
     const Level& level = *in.level;
+    const BlockRegistry& registry = blockRegistry();
     const int pcx = chunkOf(fl(in.player[0])), pcz = chunkOf(fl(in.player[2]));
-    const int r = in.renderDistance > 0 ? std::min(in.renderDistance, 6) : 6;
+    const int r = in.renderDistance > 0 ? std::min(in.renderDistance, 8) : 6;
+
+    const auto countNear = [&](std::string_view speciesId, double wx, double wy, double wz, double radius) {
+        const double r2 = radius * radius;
+        int n = 0;
+        for (const Mob& m : mobs_) {
+            if (m.dead() || m.species == nullptr || m.species->id != speciesId) continue;
+            const double dx = m.x - wx, dy = m.y - wy, dz = m.z - wz;
+            if (dx * dx + dy * dy + dz * dz <= r2) ++n;
+        }
+        return n;
+    };
+
+    const auto findOpenSpot = [&](int bx, int by, int bz, bool water, double& ox, double& oy, double& oz) -> bool {
+        const auto okCell = [&](int x, int y, int z) {
+            if (y <= kMinY + 1 || y >= kMaxY - 2) return false;
+            const Block feet = level.block(x, y, z);
+            const Block head = level.block(x, y + 1, z);
+            if (water) {
+                return registry.state(feet).has(kStateWater) && registry.state(head).has(kStateWater);
+            }
+            const Block floor = level.block(x, y - 1, z);
+            const bool solidFloor = !registry.isAir(floor) && !registry.state(floor).has(kStateWater) && !registry.state(floor).has(kStateLava);
+            const bool clearFeet = registry.isAir(feet) || registry.type(feet).name.find("carpet") != std::string::npos;
+            return solidFloor && clearFeet && registry.isAir(head);
+        };
+        if (okCell(bx, by, bz)) {
+            ox = bx + 0.5; oy = static_cast<double>(by); oz = bz + 0.5;
+            return true;
+        }
+        for (int rad = 1; rad <= 4; ++rad) {
+            for (int tries = 0; tries < 8; ++tries) {
+                const int dx = randomInt(rad * 2 + 1) - rad;
+                const int dz = randomInt(rad * 2 + 1) - rad;
+                for (int dy = -2; dy <= 2; ++dy) {
+                    if (okCell(bx + dx, by + dy, bz + dz)) {
+                        ox = bx + dx + 0.5;
+                        oy = static_cast<double>(by + dy);
+                        oz = bz + dz + 0.5;
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    };
+
+    const auto spawnStructureMobs = [&](const Chunk& chunk, int cx, int cz) {
+        const int baseX = cx * 16;
+        const int baseZ = cz * 16;
+        bool hasBell = false;
+        std::array<int, 3> bellPos{};
+        bool hasVillageSeat = false;
+        std::array<int, 3> seatPos{};
+        bool hasWitchHut = false;
+        std::array<int, 3> witchPos{};
+        bool hasOutpost = false;
+        std::array<int, 3> outpostPos{};
+        bool hasMansion = false;
+        std::array<int, 3> mansionPos{};
+        bool hasMonument = false;
+        std::array<int, 3> monumentPos{};
+        bool hasIglooBasement = false;
+        std::array<int, 3> iglooPos{};
+        bool hasTrial = false;
+        std::array<int, 3> trialPos{};
+        bool hasFortressSpawner = false;
+        std::array<int, 3> fortressPos{};
+        bool hasBastion = false;
+        std::array<int, 3> bastionPos{};
+        bool hasEndCity = false;
+        std::array<int, 3> endCityPos{};
+
+        int darkOakCount = 0;
+        int prismarineCount = 0;
+        int purpurCount = 0;
+        int blackstoneBrickCount = 0;
+
+        const auto isInterestingBlock = [&](std::string_view name) {
+            if (in.dimension == 0) {
+                return name == "bell" || name == "composter" || name == "lectern" || name == "smithing_table" ||
+                       name == "blast_furnace" || name == "smoker" || name == "cartography_table" ||
+                       name == "fletching_table" || name == "grindstone" || name == "loom" || name == "stonecutter" ||
+                       (name.size() > 4 && name.compare(name.size() - 4, 4, "_bed") == 0) ||
+                       name == "cauldron" || name == "dark_oak_planks" || name == "dark_oak_log" ||
+                       name == "white_banner" || name == "white_wall_banner" || name == "target" ||
+                       name == "carved_pumpkin" || name == "red_carpet" || name == "white_carpet" ||
+                       name == "sea_lantern" || name == "prismarine" || name == "prismarine_bricks" ||
+                       name == "dark_prismarine" || name == "brewing_stand" || name == "trial_spawner";
+            }
+            if (in.dimension == 1) {
+                return name == "spawner" || name == "gilded_blackstone" || name == "polished_blackstone_bricks";
+            }
+            return name == "purpur_block" || name == "purpur_pillar";
+        };
+
+        for (int s = 0; s < kSectionCount; ++s) {
+            const SectionPtr& sec = chunk.sections[static_cast<std::size_t>(s)];
+            if (!sec || sec->isUniform()) continue;
+            if (sec->packing == Packing::Nibble || sec->packing == Packing::Byte) {
+                bool anyInteresting = false;
+                for (const Block pb : sec->palette) {
+                    if (pb != Block::Air && isInterestingBlock(registry.type(pb).name)) {
+                        anyInteresting = true;
+                        break;
+                    }
+                }
+                if (!anyInteresting) continue;
+            }
+            const int sy = kMinY + s * kSectionSize;
+            for (int ly = 0; ly < kSectionSize; ++ly) {
+                const int wy = sy + ly;
+                for (int lz = 0; lz < kSectionSize; ++lz) {
+                    const int wz = baseZ + lz;
+                    for (int lx = 0; lx < kSectionSize; ++lx) {
+                        const Block b = sec->at(lx, ly, lz);
+                        if (b == Block::Air) continue;
+                        const std::string_view name = registry.type(b).name;
+                        const int wx = baseX + lx;
+                        if (in.dimension == 0) {
+                            if (name == "bell" && !hasBell) {
+                                hasBell = true;
+                                bellPos = {wx, wy, wz};
+                            } else if (!hasVillageSeat &&
+                                       (name == "composter" || name == "lectern" || name == "smithing_table" ||
+                                        name == "blast_furnace" || name == "smoker" || name == "cartography_table" ||
+                                        name == "fletching_table" || name == "grindstone" || name == "loom" ||
+                                        name == "stonecutter" ||
+                                        (name.size() > 4 && name.compare(name.size() - 4, 4, "_bed") == 0))) {
+                                hasVillageSeat = true;
+                                seatPos = {wx, wy + 1, wz};
+                            } else if (name == "cauldron" && !hasWitchHut) {
+                                const std::string_view below = registry.type(level.block(wx, wy - 1, wz)).name;
+                                if (below == "spruce_planks") {
+                                    hasWitchHut = true;
+                                    witchPos = {wx, wy, wz};
+                                }
+                            } else if (name == "dark_oak_planks" || name == "dark_oak_log") {
+                                ++darkOakCount;
+                            } else if ((name == "white_banner" || name == "white_wall_banner" || name == "target" || name == "carved_pumpkin") && !hasOutpost) {
+                                outpostPos = {wx, wy, wz};
+                                hasOutpost = true;
+                            } else if ((name == "red_carpet" || name == "white_carpet") && !hasMansion) {
+                                const std::string_view below = registry.type(level.block(wx, wy - 1, wz)).name;
+                                if (below == "dark_oak_planks" || below == "birch_planks" || below == "oak_planks") {
+                                    hasMansion = true;
+                                    mansionPos = {wx, wy, wz};
+                                }
+                            } else if (name == "sea_lantern" && !hasMonument) {
+                                monumentPos = {wx, wy, wz};
+                                hasMonument = true;
+                            } else if (name == "prismarine" || name == "prismarine_bricks" || name == "dark_prismarine") {
+                                ++prismarineCount;
+                            } else if (name == "brewing_stand" && wy < 56 && !hasIglooBasement) {
+                                hasIglooBasement = true;
+                                iglooPos = {wx, wy, wz};
+                            } else if (name == "trial_spawner" && !hasTrial) {
+                                hasTrial = true;
+                                trialPos = {wx, wy + 1, wz};
+                            }
+                        } else if (in.dimension == 1) {
+                            if (name == "spawner" && !hasFortressSpawner) {
+                                const std::string_view below = registry.type(level.block(wx, wy - 1, wz)).name;
+                                if (below == "nether_bricks") {
+                                    hasFortressSpawner = true;
+                                    fortressPos = {wx, wy + 1, wz};
+                                }
+                            } else if (name == "gilded_blackstone" || name == "polished_blackstone_bricks") {
+                                ++blackstoneBrickCount;
+                                if (!hasBastion) {
+                                    hasBastion = true;
+                                    bastionPos = {wx, wy + 1, wz};
+                                }
+                            }
+                        } else if (in.dimension == 2) {
+                            if (name == "purpur_block" || name == "purpur_pillar") {
+                                ++purpurCount;
+                                if (!hasEndCity) {
+                                    hasEndCity = true;
+                                    endCityPos = {wx, wy + 1, wz};
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        const bool hostileAllowed = in.spawnMonsters && in.difficulty > 0;
+        double ox = 0.0, oy = 0.0, oz = 0.0;
+
+        if (hasBell) {
+            if (countNear("villager", bellPos[0], bellPos[1], bellPos[2], 40.0) < 10) {
+                const int want = 2 + randomInt(2);
+                for (int i = 0; i < want; ++i) {
+                    if (findOpenSpot(bellPos[0], bellPos[1], bellPos[2], false, ox, oy, oz)) spawn("villager", ox, oy, oz, true);
+                }
+            }
+            if (countNear("iron_golem", bellPos[0], bellPos[1], bellPos[2], 48.0) < 1) {
+                if (findOpenSpot(bellPos[0], bellPos[1], bellPos[2], false, ox, oy, oz)) spawn("iron_golem", ox, oy, oz, true);
+            }
+            if (countNear("cat", bellPos[0], bellPos[1], bellPos[2], 40.0) < 3) {
+                if (findOpenSpot(bellPos[0], bellPos[1], bellPos[2], false, ox, oy, oz)) spawn("cat", ox, oy, oz, true);
+            }
+        }
+        if (hasVillageSeat && countNear("villager", seatPos[0], seatPos[1], seatPos[2], 32.0) < 8) {
+            const int want = 1 + randomInt(2);
+            for (int i = 0; i < want; ++i) {
+                if (findOpenSpot(seatPos[0], seatPos[1], seatPos[2], false, ox, oy, oz)) spawn("villager", ox, oy, oz, true);
+            }
+            if (countNear("iron_golem", seatPos[0], seatPos[1], seatPos[2], 48.0) == 0 && randomInt(4) == 0) {
+                if (findOpenSpot(seatPos[0], seatPos[1], seatPos[2], false, ox, oy, oz)) spawn("iron_golem", ox, oy, oz, true);
+            }
+        }
+        if (hasWitchHut) {
+            if (hostileAllowed && countNear("witch", witchPos[0], witchPos[1], witchPos[2], 24.0) == 0) {
+                if (findOpenSpot(witchPos[0], witchPos[1], witchPos[2], false, ox, oy, oz)) spawn("witch", ox, oy, oz, true);
+            }
+            if (countNear("cat", witchPos[0], witchPos[1], witchPos[2], 24.0) == 0) {
+                if (findOpenSpot(witchPos[0], witchPos[1], witchPos[2], false, ox, oy, oz)) spawn("cat", ox, oy, oz, true);
+            }
+        }
+        if (hasOutpost && darkOakCount >= 12 && hostileAllowed && countNear("pillager", outpostPos[0], outpostPos[1], outpostPos[2], 48.0) < 6) {
+            const int want = 3 + randomInt(3);
+            for (int i = 0; i < want; ++i) {
+                if (findOpenSpot(outpostPos[0], outpostPos[1], outpostPos[2], false, ox, oy, oz)) spawn("pillager", ox, oy, oz, true);
+            }
+        }
+        if (hasMansion && darkOakCount >= 20 && hostileAllowed) {
+            if (countNear("vindicator", mansionPos[0], mansionPos[1], mansionPos[2], 32.0) < 6) {
+                const int want = 1 + randomInt(2);
+                for (int i = 0; i < want; ++i) {
+                    if (findOpenSpot(mansionPos[0], mansionPos[1], mansionPos[2], false, ox, oy, oz)) spawn("vindicator", ox, oy, oz, true);
+                }
+            }
+            if (countNear("evoker", mansionPos[0], mansionPos[1], mansionPos[2], 40.0) < 2 && randomInt(3) == 0) {
+                if (findOpenSpot(mansionPos[0], mansionPos[1], mansionPos[2], false, ox, oy, oz)) spawn("evoker", ox, oy, oz, true);
+            }
+        }
+        if (hasMonument && prismarineCount >= 16 && hostileAllowed) {
+            if (countNear("elder_guardian", monumentPos[0], monumentPos[1], monumentPos[2], 64.0) < 3) {
+                if (findOpenSpot(monumentPos[0], monumentPos[1], monumentPos[2], true, ox, oy, oz)) spawn("elder_guardian", ox, oy, oz, true);
+            }
+            if (countNear("guardian", monumentPos[0], monumentPos[1], monumentPos[2], 48.0) < 8) {
+                const int want = 2 + randomInt(2);
+                for (int i = 0; i < want; ++i) {
+                    if (findOpenSpot(monumentPos[0], monumentPos[1], monumentPos[2], true, ox, oy, oz)) spawn("guardian", ox, oy, oz, false);
+                }
+            }
+        }
+        if (hasIglooBasement) {
+            if (countNear("villager", iglooPos[0], iglooPos[1], iglooPos[2], 16.0) == 0) {
+                if (findOpenSpot(iglooPos[0], iglooPos[1], iglooPos[2], false, ox, oy, oz)) spawn("villager", ox, oy, oz, true);
+            }
+            if (hostileAllowed && countNear("zombie_villager", iglooPos[0], iglooPos[1], iglooPos[2], 16.0) == 0) {
+                if (findOpenSpot(iglooPos[0], iglooPos[1], iglooPos[2], false, ox, oy, oz)) spawn("zombie_villager", ox, oy, oz, true);
+            }
+        }
+        if (hasTrial && hostileAllowed && countNear("breeze", trialPos[0], trialPos[1], trialPos[2], 24.0) < 2) {
+            if (findOpenSpot(trialPos[0], trialPos[1], trialPos[2], false, ox, oy, oz)) spawn("breeze", ox, oy, oz, false);
+        }
+        if (hasFortressSpawner && hostileAllowed) {
+            if (countNear("blaze", fortressPos[0], fortressPos[1], fortressPos[2], 32.0) < 4) {
+                for (int i = 0; i < 2; ++i) {
+                    if (findOpenSpot(fortressPos[0], fortressPos[1], fortressPos[2], false, ox, oy, oz)) spawn("blaze", ox, oy, oz, false);
+                }
+            }
+            if (countNear("wither_skeleton", fortressPos[0], fortressPos[1], fortressPos[2], 32.0) < 3) {
+                if (findOpenSpot(fortressPos[0], fortressPos[1], fortressPos[2], false, ox, oy, oz)) spawn("wither_skeleton", ox, oy, oz, false);
+            }
+        }
+        if (hasBastion && blackstoneBrickCount >= 24 && hostileAllowed) {
+            if (countNear("piglin", bastionPos[0], bastionPos[1], bastionPos[2], 36.0) < 6) {
+                for (int i = 0; i < 2; ++i) {
+                    if (findOpenSpot(bastionPos[0], bastionPos[1], bastionPos[2], false, ox, oy, oz)) spawn("piglin", ox, oy, oz, true);
+                }
+            }
+            if (countNear("piglin_brute", bastionPos[0], bastionPos[1], bastionPos[2], 40.0) < 2) {
+                if (findOpenSpot(bastionPos[0], bastionPos[1], bastionPos[2], false, ox, oy, oz)) spawn("piglin_brute", ox, oy, oz, true);
+            }
+        }
+        if (hasEndCity && purpurCount >= 18 && hostileAllowed && countNear("shulker", endCityPos[0], endCityPos[1], endCityPos[2], 32.0) < 5) {
+            const int want = 1 + randomInt(2);
+            for (int i = 0; i < want; ++i) {
+                if (findOpenSpot(endCityPos[0], endCityPos[1], endCityPos[2], false, ox, oy, oz)) spawn("shulker", ox, oy, oz, true);
+            }
+        }
+    };
+
     for (int cx = pcx - r; cx <= pcx + r; ++cx) {
         for (int cz = pcz - r; cz <= pcz + r; ++cz) {
             if (in.isChunkRendered && !in.isChunkRendered(cx, cz)) continue;
@@ -352,6 +645,7 @@ void Mobs::populateChunks(const MobTick& in) {
             }
             if (!ready) continue;
             populated_.emplace(cx, cz);
+            if (const Chunk* chunk = level.chunk({cx, cz})) spawnStructureMobs(*chunk, cx, cz);
             if (in.dimension != 0 || random() >= 0.1f) continue;
             const int x = cx * 16 + randomInt(16), z = cz * 16 + randomInt(16);
             const int top = host_.surfaceY ? host_.surfaceY(x, z) : 80;

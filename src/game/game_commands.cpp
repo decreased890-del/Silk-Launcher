@@ -1088,7 +1088,7 @@ void CommandRunner::summon() {
             setData(target, *data);
         }
     } else {
-        return fail("Falcon has no " + tr("entity.minecraft." + entity) + " yet");
+        return fail("Silk has no " + tr("entity.minecraft." + entity) + " yet");
     }
     say(tr("commands.summon.success", {tr("entity.minecraft." + entity)}));
 }
@@ -1505,8 +1505,8 @@ void CommandRunner::stopSoundCommand() {
 void CommandRunner::cloneBlocks() {
     const Pos begin = position(arg("begin"), true), end = position(arg("end"), true), dest = position(arg("destination"), true);
     if (!begin.ok || !end.ok || !dest.ok) return;
-    if (find("targetDimension") != nullptr || find("sourceDimension") != nullptr) return fail("Falcon cannot clone between dimensions yet");
-    if (has("strict")) return fail("Falcon cannot clone from another dimension's blocks with 'strict' yet (it compares block entities, which are not read here)");
+    if (find("targetDimension") != nullptr || find("sourceDimension") != nullptr) return fail("Silk cannot clone between dimensions yet");
+    if (has("strict")) return fail("Silk cannot clone from another dimension's blocks with 'strict' yet (it compares block entities, which are not read here)");
     const int x0 = static_cast<int>(std::min(begin.x, end.x)), x1 = static_cast<int>(std::max(begin.x, end.x));
     const int y0 = static_cast<int>(std::min(begin.y, end.y)), y1 = static_cast<int>(std::max(begin.y, end.y));
     const int z0 = static_cast<int>(std::min(begin.z, end.z)), z1 = static_cast<int>(std::max(begin.z, end.z));
@@ -1598,7 +1598,7 @@ void CommandRunner::cloneBlocks() {
 // random value <range> | random roll <range> [<sequence>]. The world has one sequence here (the session's own dice), so the sequence name is accepted
 // and ignored; reset is not offered because there is no sequence state to reset.
 void CommandRunner::randomCommand() {
-    if (has("reset")) return fail("Falcon keeps no random sequences to reset");
+    if (has("reset")) return fail("Silk keeps no random sequences to reset");
     const std::string text = arg("range");
     double lo = 0.0, hi = 0.0;
     if (!parseCommandRange(text, true, lo, hi)) return fail("Invalid range '" + text + "'");
@@ -1653,11 +1653,11 @@ void CommandRunner::tagCommand() {
 // ---- /locate (LocateCommand) ------------------------------------------------------------------------------------
 // locate biome/structure: the same bounded nearest-site queries as LocateCommand.
 void CommandRunner::locateCommand() {
-    if (find("poi") != nullptr) return fail("Falcon cannot locate a point of interest: it keeps no points of interest");
+    if (find("poi") != nullptr) return fail("Silk cannot locate a point of interest: it keeps no points of interest");
     if (find("structure") != nullptr) {
         const std::string requested = stripNamespace(arg("structure"));
         const auto& dimension = s.dims_[static_cast<std::size_t>(s.dimension_)];
-        if (dimension.structures == nullptr) return fail("Falcon has no structures in this dimension");
+        if (dimension.structures == nullptr) return fail("Silk has no structures in this dimension");
         if (std::find(dimension.structures->kinds().begin(), dimension.structures->kinds().end(), requested) == dimension.structures->kinds().end())
             return fail(tr("commands.locate.structure.invalid", {requested}));
         int x = 0, z = 0;
@@ -1674,7 +1674,7 @@ void CommandRunner::locateCommand() {
     const std::string shownAs = tag ? asked : tr(biomeNameKey("minecraft:" + stripNamespace(asked)));
     if (wanted.empty()) return fail(tr("commands.locate.biome.not_found", {shownAs}));
     const auto generator = s.dims_[static_cast<std::size_t>(s.dimension_)].generator;
-    if (generator == nullptr) return fail("Falcon has no biome map of this dimension");
+    if (generator == nullptr) return fail("Silk has no biome map of this dimension");
     const int startX = static_cast<int>(std::floor(origin.x)), startZ = static_cast<int>(std::floor(origin.z));
     constexpr int kStep = 32;
     constexpr int kMaxRing = 6400 / kStep;  // 200 rings out: 6400 blocks
@@ -1740,7 +1740,7 @@ void CommandRunner::titleCommand() {
 void CommandRunner::advancementCommand() {
     if (!picksPlayer(arg("targets"))) return;
     const AdvancementTree* tree = s.advancementTree();
-    if (tree == nullptr) return fail("Falcon has not read the game's advancements");
+    if (tree == nullptr) return fail("Silk has not read the game's advancements");
     const bool grant = has("grant");
     if (!grant && !has("revoke")) return unsupported("/advancement with that form");
     if (find("criterion") != nullptr) {  // only <advancement> <criterion>: that one requirement, and the advancement when it was the last
@@ -1817,7 +1817,7 @@ void CommandRunner::advancementCommand() {
 void CommandRunner::recipeCommand() {
     if (!picksPlayer(arg("targets"))) return;
     const RecipeManager* recipes = recipeManager();
-    if (recipes == nullptr) return fail("Falcon has not read the game's recipes");
+    if (recipes == nullptr) return fail("Silk has not read the game's recipes");
     std::vector<std::string> ids;
     if (arg("recipe") == "*") {
         for (const ShapedRecipe& r : recipes->shaped()) ids.push_back(r.id);
@@ -1848,7 +1848,7 @@ void CommandRunner::recipeCommand() {
 void CommandRunner::lootCommand() {
     const std::string where = literals.size() > 1 ? literals[1] : std::string();
     if (where == "give" && !picksPlayer(arg("players"))) return;
-    if (s.loot_ == nullptr) return fail("Falcon has not read the game's loot tables");
+    if (s.loot_ == nullptr) return fail("Silk has not read the game's loot tables");
     std::vector<ItemStack> drops;
     std::string shownTable;  // what the message names: the table that was rolled, or the block it was mined from
     const ItemStack hand = s.inventory_.item(s.inventory_.selected);
@@ -1857,7 +1857,7 @@ void CommandRunner::lootCommand() {
         if (killed.empty()) return;
         bool any = false;
         for (const Target& t : killed) {
-            if (t.player) return fail("Falcon cannot loot a player: only mobs have a loot table here");
+            if (t.player) return fail("Silk cannot loot a player: only mobs have a loot table here");
             const Mob* mob = s.mobSim_ != nullptr ? s.mobSim_->find(t.mobId) : nullptr;
             if (mob == nullptr || mob->species == nullptr || mob->baby()) continue;
             any = true;
@@ -1983,7 +1983,7 @@ void CommandRunner::attributeCommand() {
     const std::string shown = "minecraft:" + id;
     if (field == nullptr) return fail(tr("commands.attribute.failed.no_attribute", {s.services_.playerName, shown}));
     PlayerAttributes& attributes = s.player_.attributes;
-    if (has("modifier")) return fail("Falcon cannot add attribute modifiers from a command yet: the effects own them (see applyEffectAttributes)");
+    if (has("modifier")) return fail("Silk cannot add attribute modifiers from a command yet: the effects own them (see applyEffectAttributes)");
     const double scale = find("scale") != nullptr ? std::atof(arg("scale").c_str()) : 1.0;
     const auto show = [&](double value, const char* key) { say(tr(key, {shown, s.services_.playerName, decimals(value * scale)})); };
     if (has("base")) {

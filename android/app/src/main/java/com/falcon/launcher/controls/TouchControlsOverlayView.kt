@@ -97,6 +97,7 @@ class TouchControlsOverlayView @JvmOverloads constructor(
 
     // Toggle states & joystick WASD state
     private val toggledButtons = mutableSetOf<String>()
+    private val toggledButtonConfigs = mutableMapOf<String, MojoControlButton>()
     private val pressedButtonIds = mutableSetOf<String>()
     private val activeJoyOffsets = mutableMapOf<String, Pair<Float, Float>>()
     private val joyForwardLocked = mutableSetOf<String>()
@@ -105,6 +106,13 @@ class TouchControlsOverlayView @JvmOverloads constructor(
     private var joyS = false
     private var joyD = false
     private var joySprint = false
+
+    // Reference-counted held inputs currently sent to native bridge.
+    // Diffing against the union of all active pointers + toggled buttons + joystick prevents
+    // swiping from W -> W+A or strafing on the joystick from sending spurious RELEASE events that break sprint.
+    private val sentKeys = mutableSetOf<Int>()
+    private val sentMouseButtons = mutableSetOf<Int>()
+    private var visualDirty = false
 
     // Virtual mouse state (when virtualMouseInMenus is on & !cursorCaptured)
     private var vMouseX = 0f
@@ -369,6 +377,7 @@ class TouchControlsOverlayView @JvmOverloads constructor(
         val actionMasked = event.actionMasked
         val actionIndex = event.actionIndex
         val pointerId = event.getPointerId(actionIndex)
+        visualDirty = false
 
         when (actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
@@ -389,7 +398,7 @@ class TouchControlsOverlayView @JvmOverloads constructor(
                 }
             }
         }
-        invalidate()
+        if (visualDirty) invalidate()
         return true
     }
 
@@ -416,10 +425,12 @@ class TouchControlsOverlayView @JvmOverloads constructor(
                 if (openDrawers.contains(hitBtn.drawerId)) openDrawers.remove(hitBtn.drawerId)
                 else openDrawers.add(hitBtn.drawerId)
                 rebuildRects()
+                visualDirty = true
                 return
             }
             pointerToButton[pointerId] = hitBtn
             pressButton(hitBtn.config)
+            visualDirty = true
             if (hitBtn.config.passThruEnabled && cursorCaptured) {
                 pointerPassThruLook[pointerId] = x to y
             }
@@ -433,6 +444,7 @@ class TouchControlsOverlayView @JvmOverloads constructor(
             joyForwardLocked.remove(hitJoy.config.id)
             pointerToJoystick[pointerId] = hitJoy
             updateJoystickFromTouch(hitJoy, x, y)
+            visualDirty = true
             return
         }
 
@@ -445,6 +457,7 @@ class TouchControlsOverlayView @JvmOverloads constructor(
                     NativeBridge.nativeInputKey(key, GlfwKeys.PRESS, 0)
                     NativeBridge.nativeInputKey(key, GlfwKeys.RELEASE, 0)
                     hapticTick()
+                    visualDirty = true
                     return
                 }
             }
@@ -488,14 +501,18 @@ class TouchControlsOverlayView @JvmOverloads constructor(
             if (dx != 0f || dy != 0f) NativeBridge.nativeInputCursorDelta(dx.toDouble(), dy.toDouble())
         }
 
-        // Swipeable button transition (e.g. sliding across D-pad arrows)
+        // Swipeable button transition (e.g. sliding across D-pad arrows).
+        // Swap pointer ownership BEFORE syncing held keys so overlapping keycodes (e.g. W -> W+A)
+        // stay continuously held without ever breaking sprint.
         val activeBtn = pointerToButton[pointerId]
         if (activeBtn != null && activeBtn.config.isSwipeable && !activeBtn.rect.contains(x, y)) {
             val newBtn = findButtonAt(x, y)
             if (newBtn != null && !newBtn.isDrawerToggle && newBtn.config.isSwipeable && newBtn.config.id != activeBtn.config.id) {
-                releaseButton(activeBtn.config)
+                if (!activeBtn.config.isToggle) pressedButtonIds.remove(activeBtn.config.id)
                 pointerToButton[pointerId] = newBtn
                 pressButton(newBtn.config)
+                syncHeldInputs()
+                visualDirty = true
                 hapticTick()
             }
             return
@@ -505,6 +522,7 @@ class TouchControlsOverlayView @JvmOverloads constructor(
         val activeJoy = pointerToJoystick[pointerId]
         if (activeJoy != null) {
             updateJoystickFromTouch(activeJoy, x, y)
+            visualDirty = true
             return
         }
 
@@ -533,6 +551,7 @@ class TouchControlsOverlayView @JvmOverloads constructor(
                 vMouseX = (vMouseX + dx * 1.15f).coerceIn(0f, width.toFloat())
                 vMouseY = (vMouseY + dy * 1.15f).coerceIn(0f, height.toFloat())
                 NativeBridge.nativeInputCursorPos(vMouseX.toDouble(), vMouseY.toDouble())
+                visualDirty = true
             } else {
                 NativeBridge.nativeInputCursorPos(x.toDouble(), y.toDouble())
             }
@@ -545,6 +564,7 @@ class TouchControlsOverlayView @JvmOverloads constructor(
         val btn = pointerToButton.remove(pointerId)
         if (btn != null) {
             releaseButton(btn.config)
+            visualDirty = true
             return
         }
 
@@ -559,6 +579,7 @@ class TouchControlsOverlayView @JvmOverloads constructor(
                 activeJoyOffsets.remove(joy.config.id)
                 applyJoystickKeys(w = false, a = false, s = false, d = false, sprint = false)
             }
+            visualDirty = true
             return
         }
 
@@ -597,67 +618,113 @@ class TouchControlsOverlayView @JvmOverloads constructor(
         if (cfg.isToggle) {
             val nowOn = if (toggledButtons.contains(cfg.id)) {
                 toggledButtons.remove(cfg.id)
+                toggledButtonConfigs.remove(cfg.id)
                 false
             } else {
                 toggledButtons.add(cfg.id)
+                toggledButtonConfigs[cfg.id] = cfg
                 true
             }
-            dispatchKeycodes(cfg, pressed = nowOn)
+            if (nowOn) fireInstantActions(cfg)
+            syncHeldInputs()
             return
         }
         pressedButtonIds.add(cfg.id)
-        dispatchKeycodes(cfg, pressed = true)
+        fireInstantActions(cfg)
+        syncHeldInputs()
     }
 
     private fun releaseButton(cfg: MojoControlButton) {
         if (cfg.isToggle) return
-        pressedButtonIds.remove(cfg.id)
-        dispatchKeycodes(cfg, pressed = false)
+        // Only clear visual pressed state if no other pointer is still holding this button.
+        val stillHeld = pointerToButton.values.any { it.config.id == cfg.id }
+        if (!stillHeld) pressedButtonIds.remove(cfg.id)
+        syncHeldInputs()
     }
 
-    private fun dispatchKeycodes(cfg: MojoControlButton, pressed: Boolean) {
-        if (pressed && cfg.outputText.isNotEmpty()) {
+    private fun fireInstantActions(cfg: MojoControlButton) {
+        if (cfg.outputText.isNotEmpty()) {
             for (ch in cfg.outputText) {
                 NativeBridge.nativeInputChar(ch.code)
             }
         }
         for (code in cfg.activeKeycodes()) {
             when (code) {
-                SpecialKeycodes.SPECIAL_MOUSEPRI ->
-                    NativeBridge.nativeInputMouseButton(GlfwKeys.MOUSE_BUTTON_LEFT, if (pressed) GlfwKeys.PRESS else GlfwKeys.RELEASE)
-                SpecialKeycodes.SPECIAL_MOUSESEC ->
-                    NativeBridge.nativeInputMouseButton(GlfwKeys.MOUSE_BUTTON_RIGHT, if (pressed) GlfwKeys.PRESS else GlfwKeys.RELEASE)
-                SpecialKeycodes.SPECIAL_MOUSEMID ->
-                    NativeBridge.nativeInputMouseButton(GlfwKeys.MOUSE_BUTTON_MIDDLE, if (pressed) GlfwKeys.PRESS else GlfwKeys.RELEASE)
                 SpecialKeycodes.SPECIAL_SCROLLUP ->
-                    if (pressed) NativeBridge.nativeInputScroll(0.0, 1.0)
+                    NativeBridge.nativeInputScroll(0.0, 1.0)
                 SpecialKeycodes.SPECIAL_SCROLLDOWN ->
-                    if (pressed) NativeBridge.nativeInputScroll(0.0, -1.0)
+                    NativeBridge.nativeInputScroll(0.0, -1.0)
                 SpecialKeycodes.SPECIAL_KEYBOARD ->
-                    if (pressed) hostListener?.onToggleSoftKeyboard()
-                SpecialKeycodes.SPECIAL_TOGGLECTRL ->
-                    if (pressed) {
-                        controlsHidden = !controlsHidden
-                        rebuildRects()
-                    }
-                SpecialKeycodes.SPECIAL_VIRTUALMOUSE ->
-                    if (pressed) {
-                        val next = !settings.virtualMouseInMenus
-                        settings = settings.copy(virtualMouseInMenus = next)
-                        hostListener?.onVirtualMouseChanged(next)
-                    }
+                    hostListener?.onToggleSoftKeyboard()
+                SpecialKeycodes.SPECIAL_TOGGLECTRL -> {
+                    controlsHidden = !controlsHidden
+                    rebuildRects()
+                    visualDirty = true
+                }
+                SpecialKeycodes.SPECIAL_VIRTUALMOUSE -> {
+                    val next = !settings.virtualMouseInMenus
+                    settings = settings.copy(virtualMouseInMenus = next)
+                    hostListener?.onVirtualMouseChanged(next)
+                    visualDirty = true
+                }
                 SpecialKeycodes.SPECIAL_MENU ->
-                    if (pressed) hostListener?.onOpenQuickMenu()
-                SpecialKeycodes.SPECIAL_CHAT ->
-                    if (pressed) {
-                        NativeBridge.nativeInputKey(GlfwKeys.KEY_T, GlfwKeys.PRESS, 0)
-                        NativeBridge.nativeInputKey(GlfwKeys.KEY_T, GlfwKeys.RELEASE, 0)
-                        hostListener?.onToggleSoftKeyboard()
-                    }
-                else -> if (code > 0) {
-                    NativeBridge.nativeInputKey(code, if (pressed) GlfwKeys.PRESS else GlfwKeys.RELEASE, 0)
+                    hostListener?.onOpenQuickMenu()
+                SpecialKeycodes.SPECIAL_CHAT -> {
+                    NativeBridge.nativeInputKey(GlfwKeys.KEY_T, GlfwKeys.PRESS, 0)
+                    NativeBridge.nativeInputKey(GlfwKeys.KEY_T, GlfwKeys.RELEASE, 0)
+                    hostListener?.onToggleSoftKeyboard()
                 }
             }
+        }
+    }
+
+    private fun collectHeldCodes(cfg: MojoControlButton, keysOut: MutableSet<Int>, mouseOut: MutableSet<Int>) {
+        for (code in cfg.activeKeycodes()) {
+            when (code) {
+                SpecialKeycodes.SPECIAL_MOUSEPRI -> mouseOut.add(GlfwKeys.MOUSE_BUTTON_LEFT)
+                SpecialKeycodes.SPECIAL_MOUSESEC -> mouseOut.add(GlfwKeys.MOUSE_BUTTON_RIGHT)
+                SpecialKeycodes.SPECIAL_MOUSEMID -> mouseOut.add(GlfwKeys.MOUSE_BUTTON_MIDDLE)
+                else -> if (code > 0) keysOut.add(code)
+            }
+        }
+    }
+
+    private fun syncHeldInputs() {
+        val desiredKeys = mutableSetOf<Int>()
+        val desiredMouse = mutableSetOf<Int>()
+
+        for (btn in pointerToButton.values) {
+            if (!btn.config.isToggle) collectHeldCodes(btn.config, desiredKeys, desiredMouse)
+        }
+        for (cfg in toggledButtonConfigs.values) {
+            collectHeldCodes(cfg, desiredKeys, desiredMouse)
+        }
+        if (joyW) desiredKeys.add(GlfwKeys.KEY_W)
+        if (joyA) desiredKeys.add(GlfwKeys.KEY_A)
+        if (joyS) desiredKeys.add(GlfwKeys.KEY_S)
+        if (joyD) desiredKeys.add(GlfwKeys.KEY_D)
+        if (joySprint) desiredKeys.add(GlfwKeys.KEY_LEFT_CONTROL)
+
+        val keysToRelease = sentKeys.filter { it !in desiredKeys }
+        for (k in keysToRelease) {
+            sentKeys.remove(k)
+            NativeBridge.nativeInputKey(k, GlfwKeys.RELEASE, 0)
+        }
+        val keysToPress = desiredKeys.filter { it !in sentKeys }
+        for (k in keysToPress) {
+            sentKeys.add(k)
+            NativeBridge.nativeInputKey(k, GlfwKeys.PRESS, 0)
+        }
+
+        val mouseToRelease = sentMouseButtons.filter { it !in desiredMouse }
+        for (m in mouseToRelease) {
+            sentMouseButtons.remove(m)
+            NativeBridge.nativeInputMouseButton(m, GlfwKeys.RELEASE)
+        }
+        val mouseToPress = desiredMouse.filter { it !in sentMouseButtons }
+        for (m in mouseToPress) {
+            sentMouseButtons.add(m)
+            NativeBridge.nativeInputMouseButton(m, GlfwKeys.PRESS)
         }
     }
 
@@ -675,7 +742,7 @@ class TouchControlsOverlayView @JvmOverloads constructor(
         val ny = if (mag > 1e-4f) (rawDy / mag) * clampedMag else 0f
         activeJoyOffsets[joy.config.id] = nx to ny
 
-        if (clampedMag < 0.22f) {
+        if (clampedMag < 0.20f) {
             applyJoystickKeys(w = false, a = false, s = false, d = false, sprint = false)
             return
         }
@@ -685,36 +752,38 @@ class TouchControlsOverlayView @JvmOverloads constructor(
         val s = angleDeg in 22.5..157.5
         val d = angleDeg in -67.5..67.5
         val a = angleDeg <= -112.5 || angleDeg >= 112.5
-        val sprint = joy.config.forwardLock && w && !a && !d && mag > 0.88f
+        // Keep sprinting smoothly even when slightly strafing while running forward!
+        val sprint = joy.config.forwardLock && w && !s && mag > 0.78f
         applyJoystickKeys(w, a, s, d, sprint)
     }
 
     private fun applyJoystickKeys(w: Boolean, a: Boolean, s: Boolean, d: Boolean, sprint: Boolean) {
-        if (w != joyW) { joyW = w; NativeBridge.nativeInputKey(GlfwKeys.KEY_W, if (w) GlfwKeys.PRESS else GlfwKeys.RELEASE, 0) }
-        if (a != joyA) { joyA = a; NativeBridge.nativeInputKey(GlfwKeys.KEY_A, if (a) GlfwKeys.PRESS else GlfwKeys.RELEASE, 0) }
-        if (s != joyS) { joyS = s; NativeBridge.nativeInputKey(GlfwKeys.KEY_S, if (s) GlfwKeys.PRESS else GlfwKeys.RELEASE, 0) }
-        if (d != joyD) { joyD = d; NativeBridge.nativeInputKey(GlfwKeys.KEY_D, if (d) GlfwKeys.PRESS else GlfwKeys.RELEASE, 0) }
-        if (sprint != joySprint) { joySprint = sprint; NativeBridge.nativeInputKey(GlfwKeys.KEY_LEFT_CONTROL, if (sprint) GlfwKeys.PRESS else GlfwKeys.RELEASE, 0) }
+        if (w == joyW && a == joyA && s == joyS && d == joyD && sprint == joySprint) return
+        joyW = w
+        joyA = a
+        joyS = s
+        joyD = d
+        joySprint = sprint
+        syncHeldInputs()
     }
 
     fun releaseAllInputs() {
         removeCallbacks(longPressRunnable)
-        for (btn in pointerToButton.values) {
-            if (!btn.config.isToggle) dispatchKeycodes(btn.config, pressed = false)
-        }
         pointerToButton.clear()
         pressedButtonIds.clear()
         pointerPassThruLook.clear()
         pointerToJoystick.clear()
         activeJoyOffsets.clear()
         joyForwardLocked.clear()
-        applyJoystickKeys(w = false, a = false, s = false, d = false, sprint = false)
+        joyW = false; joyA = false; joyS = false; joyD = false; joySprint = false
+        syncHeldInputs()
         if (lookLongPressFired) {
             NativeBridge.nativeInputMouseButton(GlfwKeys.MOUSE_BUTTON_LEFT, GlfwKeys.RELEASE)
             lookLongPressFired = false
         }
         lookPointerId = MotionEvent.INVALID_POINTER_ID
         vMousePointerId = MotionEvent.INVALID_POINTER_ID
+        visualDirty = true
     }
 
     private fun hapticTick() {

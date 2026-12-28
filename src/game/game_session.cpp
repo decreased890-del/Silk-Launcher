@@ -1368,7 +1368,11 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
         } else renderer_.setZoom(player_.x, player_.z, -std::sin(yaw), std::cos(yaw), halfAngle, zoom ? reach : 0);
     }
     renderer_.setLodZoom(1.0f / std::max(0.05f, fovModifier_));  // (the LOD quadtree refines with the zoom, and builds the cone looked through first)
+#ifdef __ANDROID__
+    renderer_.update(player_.x, player_.z, distance, ready_ ? 3.5 : 10.0);
+#else
     renderer_.update(player_.x, player_.z, distance, ready_ ? 1.5 : 6.0);
+#endif
     if (ready_) {  // far tiles are all work for the threads: while some are being made, more of the PC makes them
         // The LOD fill (Real Terrain Distance) is also pure worker work, and it is the slowest thing in the game while it
         // runs: it gets the same extra share, so a ring fills at three quarters of the PC, not half. It asks for its chunks

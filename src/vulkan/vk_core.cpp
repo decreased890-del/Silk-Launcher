@@ -77,6 +77,9 @@ struct Choice {
     VkPhysicalDeviceProperties properties{};
     bool multiDrawIndirect = false;
     bool drawIndirectFirstInstance = false;
+    bool timestampsSupported = false;
+    bool core13 = false;
+    std::vector<const char*> extraExtensions;
     VkFormat depthFormat = VK_FORMAT_D32_SFLOAT;
     VkImageAspectFlags depthAspect = VK_IMAGE_ASPECT_DEPTH_BIT;
 };
@@ -86,25 +89,64 @@ bool suitable(VkPhysicalDevice device, VkSurfaceKHR surface, Choice& out, std::s
     VkPhysicalDeviceProperties props{};
     api::vkGetPhysicalDeviceProperties(device, &props);
     const std::string name = props.deviceName;
-    if (props.apiVersion < VK_API_VERSION_1_3) {
-        why = name + " is Vulkan " + std::to_string(VK_API_VERSION_MAJOR(props.apiVersion)) + "." + std::to_string(VK_API_VERSION_MINOR(props.apiVersion)) + " (1.3 is needed)";
+    if (props.apiVersion < VK_API_VERSION_1_1) {
+        why = name + " is Vulkan " + std::to_string(VK_API_VERSION_MAJOR(props.apiVersion)) + "." + std::to_string(VK_API_VERSION_MINOR(props.apiVersion)) + " (1.1+ is needed)";
         return false;
     }
-    VkPhysicalDeviceVulkan13Features f13{};
-    f13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
-    VkPhysicalDeviceFeatures2 f2{};
-    f2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-    f2.pNext = &f13;
-    api::vkGetPhysicalDeviceFeatures2(device, &f2);
-    if (f13.dynamicRendering == VK_FALSE || f13.synchronization2 == VK_FALSE) {
-        why = name + " has no dynamic rendering / synchronization2";
-        return false;
+
+    std::uint32_t extCount = 0;
+    api::vkEnumerateDeviceExtensionProperties(device, nullptr, &extCount, nullptr);
+    std::vector<VkExtensionProperties> extensions(extCount);
+    api::vkEnumerateDeviceExtensionProperties(device, nullptr, &extCount, extensions.data());
+
+    out.core13 = props.apiVersion >= VK_API_VERSION_1_3;
+    out.extraExtensions.clear();
+    if (out.core13) {
+        VkPhysicalDeviceVulkan13Features f13{};
+        f13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+        VkPhysicalDeviceFeatures2 f2{};
+        f2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        f2.pNext = &f13;
+        api::vkGetPhysicalDeviceFeatures2(device, &f2);
+        if (f13.dynamicRendering == VK_FALSE || f13.synchronization2 == VK_FALSE) {
+            why = name + " has no dynamic rendering / synchronization2";
+            return false;
+        }
+    } else {
+        // Many Android GPUs expose Vulkan 1.1 or 1.2 with KHR dynamic rendering + synchronization2 extensions.
+        if (!extensionPresent(extensions, VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME) ||
+            !extensionPresent(extensions, VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME)) {
+            why = name + " is Vulkan " + std::to_string(VK_API_VERSION_MAJOR(props.apiVersion)) + "." +
+                  std::to_string(VK_API_VERSION_MINOR(props.apiVersion)) + " without VK_KHR_dynamic_rendering / VK_KHR_synchronization2";
+            return false;
+        }
+        VkPhysicalDeviceDynamicRenderingFeaturesKHR fDyn{};
+        fDyn.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR;
+        VkPhysicalDeviceSynchronization2FeaturesKHR fSync{};
+        fSync.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR;
+        fSync.pNext = &fDyn;
+        VkPhysicalDeviceFeatures2 f2{};
+        f2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        f2.pNext = &fSync;
+        api::vkGetPhysicalDeviceFeatures2(device, &f2);
+        if (fDyn.dynamicRendering == VK_FALSE || fSync.synchronization2 == VK_FALSE) {
+            why = name + " has no dynamic rendering / synchronization2";
+            return false;
+        }
+        out.extraExtensions.push_back(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
+        out.extraExtensions.push_back(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
+        for (const char* dep : {
+                 VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME,
+                 VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME,
+                 VK_KHR_MAINTENANCE2_EXTENSION_NAME,
+                 VK_KHR_MULTIVIEW_EXTENSION_NAME,
+                 VK_KHR_SPIRV_1_4_EXTENSION_NAME,
+                 VK_KHR_SHADER_FLOAT_CONTROLS_EXTENSION_NAME,
+             }) {
+            if (extensionPresent(extensions, dep)) out.extraExtensions.push_back(dep);
+        }
     }
     if (surface != VK_NULL_HANDLE) {
-        std::uint32_t count = 0;
-        api::vkEnumerateDeviceExtensionProperties(device, nullptr, &count, nullptr);
-        std::vector<VkExtensionProperties> extensions(count);
-        api::vkEnumerateDeviceExtensionProperties(device, nullptr, &count, extensions.data());
         if (!extensionPresent(extensions, VK_KHR_SWAPCHAIN_EXTENSION_NAME)) {
             why = name + " cannot show frames (no swapchain)";
             return false;
@@ -135,21 +177,25 @@ bool suitable(VkPhysicalDevice device, VkSurfaceKHR surface, Choice& out, std::s
         why = name + " has no depth format";
         return false;
     }
-    // A queue that draws (and shows, when there is a surface).
+    // A queue that draws (and shows, when there is a surface). Prefer one with GPU timestamps, but allow mobile queues without them.
     std::uint32_t families = 0;
     api::vkGetPhysicalDeviceQueueFamilyProperties(device, &families, nullptr);
     std::vector<VkQueueFamilyProperties> list(families);
     api::vkGetPhysicalDeviceQueueFamilyProperties(device, &families, list.data());
     bool found = false;
-    for (std::uint32_t i = 0; i < families && !found; ++i) {
-        if ((list[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) == 0 || list[i].timestampValidBits == 0) continue;
-        if (surface != VK_NULL_HANDLE) {
-            VkBool32 present = VK_FALSE;
-            api::vkGetPhysicalDeviceSurfaceSupportKHR(device, i, surface, &present);
-            if (present == VK_FALSE) continue;
+    for (int pass = 0; pass < 2 && !found; ++pass) {
+        for (std::uint32_t i = 0; i < families && !found; ++i) {
+            if ((list[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) == 0) continue;
+            if (pass == 0 && list[i].timestampValidBits == 0) continue;
+            if (surface != VK_NULL_HANDLE) {
+                VkBool32 present = VK_FALSE;
+                api::vkGetPhysicalDeviceSurfaceSupportKHR(device, i, surface, &present);
+                if (present == VK_FALSE) continue;
+            }
+            out.family = i;
+            out.timestampsSupported = list[i].timestampValidBits != 0;
+            found = true;
         }
-        out.family = i;
-        found = true;
     }
     if (!found) {
         why = name + " has no queue that draws" + (surface != VK_NULL_HANDLE ? " and shows frames" : "");
@@ -251,13 +297,19 @@ bool createInstance(bool presentable, std::string& reason) {
             std::fprintf(stderr, "[vulkan] FALCON_VK_VALIDATION is set but the validation layer is not installed\n");
         }
     }
+    std::uint32_t instanceVersion = VK_API_VERSION_1_1;
+    if (auto enumVer = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(api::vkGetInstanceProcAddr(VK_NULL_HANDLE, "vkEnumerateInstanceVersion"));
+        enumVer != nullptr) {
+        std::uint32_t loaderVer = VK_API_VERSION_1_1;
+        if (enumVer(&loaderVer) == VK_SUCCESS) instanceVersion = std::min<std::uint32_t>(loaderVer, VK_API_VERSION_1_3);
+    }
     VkApplicationInfo app{};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    app.pApplicationName = "Falcon";
+    app.pApplicationName = "Silk";
     app.applicationVersion = 1;
-    app.pEngineName = "Falcon";
+    app.pEngineName = "Silk";
     app.engineVersion = 1;
-    app.apiVersion = VK_API_VERSION_1_3;
+    app.apiVersion = instanceVersion;
     VkInstanceCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     info.pApplicationInfo = &app;
@@ -339,11 +391,13 @@ void createFixedObjects() {
         VkSemaphoreCreateInfo si{};
         si.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
         check(api::vkCreateSemaphore(c.device, &si, nullptr, &f.acquired), "vkCreateSemaphore");
-        VkQueryPoolCreateInfo qi{};
-        qi.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
-        qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
-        qi.queryCount = kQueriesPerFrame;
-        check(api::vkCreateQueryPool(c.device, &qi, nullptr, &f.queryPool), "vkCreateQueryPool");
+        if (c.timestampsSupported) {
+            VkQueryPoolCreateInfo qi{};
+            qi.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+            qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+            qi.queryCount = kQueriesPerFrame;
+            check(api::vkCreateQueryPool(c.device, &qi, nullptr, &f.queryPool), "vkCreateQueryPool");
+        }
     }
 }
 
@@ -572,7 +626,9 @@ void beginFrame() {
     f.samplerSets.clear();
     f.queriesUsed = 0;
     beginRecording(f);
-    api::vkCmdResetQueryPool(f.cmd, f.queryPool, 0, kQueriesPerFrame);
+    if (c.timestampsSupported && f.queryPool != VK_NULL_HANDLE) {
+        api::vkCmdResetQueryPool(f.cmd, f.queryPool, 0, kQueriesPerFrame);
+    }
     c.frameBegun = true;
     ++c.frameNumber;
 }
@@ -780,6 +836,7 @@ bool createCore(GLFWwindow* window, bool presentable, std::string& reason) {
     c.properties = choice.properties;
     c.multiDrawIndirect = choice.multiDrawIndirect;
     c.drawIndirectFirstInstance = choice.drawIndirectFirstInstance;
+    c.timestampsSupported = choice.timestampsSupported;
     c.depthFormat = choice.depthFormat;
     c.depthAspect = choice.depthAspect;
     api::vkGetPhysicalDeviceMemoryProperties(c.physical, &c.memory);
@@ -798,13 +855,21 @@ bool createCore(GLFWwindow* window, bool presentable, std::string& reason) {
     f13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
     f13.dynamicRendering = VK_TRUE;
     f13.synchronization2 = VK_TRUE;
+    VkPhysicalDeviceDynamicRenderingFeaturesKHR fDyn{};
+    fDyn.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR;
+    fDyn.dynamicRendering = VK_TRUE;
+    VkPhysicalDeviceSynchronization2FeaturesKHR fSync{};
+    fSync.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR;
+    fSync.synchronization2 = VK_TRUE;
+    fSync.pNext = &fDyn;
     VkPhysicalDeviceFeatures2 f2{};
     f2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-    f2.pNext = &f13;
+    f2.pNext = choice.core13 ? static_cast<void*>(&f13) : static_cast<void*>(&fSync);
     f2.features.multiDrawIndirect = c.multiDrawIndirect ? VK_TRUE : VK_FALSE;
     f2.features.drawIndirectFirstInstance = c.drawIndirectFirstInstance ? VK_TRUE : VK_FALSE;
     std::vector<const char*> extensions;
     if (c.presentable) extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+    for (const char* ext : choice.extraExtensions) extensions.push_back(ext);
     VkDeviceCreateInfo di{};
     di.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     di.pNext = &f2;

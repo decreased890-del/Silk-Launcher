@@ -1,4 +1,5 @@
 #include "falcon/render/block_models.hpp"
+#include "falcon/render/entity_model.hpp"
 #include "falcon/util/log.hpp"
 #include "falcon/world/chunk.hpp"
 #include "falcon/worldgen/biome.hpp"
@@ -10,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 namespace falcon {
 using nlohmann::json;
@@ -672,7 +674,10 @@ QuadList BlockModels::bakeModel(const std::string& rawName, int xRot, int yRot, 
                 const json& f = fi.value();
                 if (dir < 0 || !f.is_object()) continue;
                 ModelQuad quad;
-                std::string texture = resolve(f.value("texture", std::string("#missing")));
+                // (a face's "texture" is usually a "#slot" name in the model's "textures" map, though the game's heavy core writes "texture" without the '#')
+                std::string raw = f.value("texture", std::string("#missing"));
+                if (!raw.empty() && raw[0] != '#' && model->textures.count(raw) != 0) raw = "#" + raw;
+                std::string texture = resolve(raw);
                 const bool forceTranslucent = !texture.empty() && texture[0] == '~';
                 if (forceTranslucent) texture.erase(0, 1);
                 quad.layer = layerFor(texture);
@@ -782,6 +787,83 @@ std::optional<ItemModelInfo> BlockModels::itemModelInfo(const std::string& rawNa
 QuadList BlockModels::modelQuads(const std::string& model, int xRotation, int yRotation, bool uvlock) const {
     std::lock_guard<std::mutex> lock(bakeMutex_);
     return bakeModel(model, xRotation, yRotation, uvlock);
+}
+
+// A placed chest: the game renders chests as block entities, so their block models hold only a particle texture. Building
+// their geometry here from the game's chest entity model (and cutting each face out of its 64x64 sheet into a layer) lets
+// them sit in the chunk mesh with every other block.
+QuadList BlockModels::chestQuads(Block block) const {
+    const BlockType& type = registry_.typeOf(block);
+    const std::string facing = registry_.get(block, "facing");
+    const std::string half = registry_.get(block, "type");  // "single", "left", "right" (empty for ender chests)
+    const char* layer = half == "left" ? "minecraft:double_chest_left#main" : half == "right" ? "minecraft:double_chest_right#main" : "minecraft:chest#main";
+    std::string error;
+    const auto model = loadEntityModel(resources_.dataRoot(), layer, error);
+    if (!model) return {};
+    // Where the chest's 64x64 sheet lives under textures/entity/chest/ (copper chests keep one sheet per oxidation stage).
+    std::string sheet = "entity/chest/";
+    if (type.name == "trapped_chest") {
+        sheet += "trapped";
+    } else if (type.name == "ender_chest") {
+        sheet += "ender";
+    } else if (type.name.find("copper_chest") != std::string::npos) {
+        std::string stage = "copper";
+        if (type.name.find("exposed_") != std::string::npos) stage = "copper_exposed";
+        else if (type.name.find("weathered_") != std::string::npos) stage = "copper_weathered";
+        else if (type.name.find("oxidized_") != std::string::npos) stage = "copper_oxidized";
+        sheet += stage;
+    } else {
+        sheet += "normal";
+    }
+    if (half == "left") sheet += "_left";
+    else if (half == "right") sheet += "_right";
+    // The entity model faces south (+z) with its origin at the block's (0, 0, 0); turning around the block's centre puts the
+    // latch on the side "facing" names.
+    int yRot = 0;
+    if (facing == "west") yRot = 90;
+    else if (facing == "north") yRot = 180;
+    else if (facing == "east") yRot = 270;
+    QuadList out;
+    const auto addPart = [&](const auto& self, const EntityPart& p, float ox, float oy, float oz) -> void {
+        const float px = ox + p.offset[0], py = oy + p.offset[1], pz = oz + p.offset[2];
+        for (const EntityPolygon& poly : p.polygons) {
+            float u0 = 1.0f, v0 = 1.0f, u1 = 0.0f, v1 = 0.0f;
+            for (int i = 0; i < 4; ++i) {
+                u0 = std::min(u0, poly.vertex[i][3]);
+                u1 = std::max(u1, poly.vertex[i][3]);
+                v0 = std::min(v0, poly.vertex[i][4]);
+                v1 = std::max(v1, poly.vertex[i][4]);
+            }
+            // The sheet is 64x64; each face occupies a whole-pixel rectangle on it.
+            const int sx = static_cast<int>(std::lround(u0 * 64.0f));
+            const int sy = static_cast<int>(std::lround(v0 * 64.0f));
+            const int sw = std::max(1, static_cast<int>(std::lround((u1 - u0) * 64.0f)));
+            const int sh = std::max(1, static_cast<int>(std::lround((v1 - v0) * 64.0f)));
+            BakedQuad q;
+            q.layer = layerFor(sheet + "@" + std::to_string(sx) + "," + std::to_string(sy) + "," + std::to_string(sw) + "," + std::to_string(sh));
+            q.type = RenderType::Opaque;
+            q.cull = kNoCull;
+            q.shade = true;
+            q.ao = true;
+            // The entity model's face winding is the reverse of a block quad's; reading the four corners in reverse puts the
+            // front of each face on the outside of the chest.
+            for (int i = 0; i < 4; ++i) {
+                const int j = 3 - i;
+                const Vec3 pos = variantRotate({(poly.vertex[j][0] + px) / 16.0, (poly.vertex[j][1] + py) / 16.0, (poly.vertex[j][2] + pz) / 16.0}, 0, yRot);
+                q.pos[i] = {static_cast<float>(pos[0]), static_cast<float>(pos[1]), static_cast<float>(pos[2])};
+                const float du = u1 - u0, dv = v1 - v0;
+                q.uv[i] = {du > 0.0f ? (poly.vertex[j][3] - u0) / du : 0.0f, dv > 0.0f ? (poly.vertex[j][4] - v0) / dv : 0.0f};
+            }
+            const Vec3 e1{q.pos[1][0] - q.pos[0][0], q.pos[1][1] - q.pos[0][1], q.pos[1][2] - q.pos[0][2]};
+            const Vec3 e2{q.pos[2][0] - q.pos[0][0], q.pos[2][1] - q.pos[0][1], q.pos[2][2] - q.pos[0][2]};
+            const Vec3 n{e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
+            q.face = nearestFace(n);
+            out.push_back(q);
+        }
+        for (const EntityPart& c : p.children) self(self, c, px, py, pz);
+    };
+    addPart(addPart, *model, 0.0f, 0.0f, 0.0f);
+    return out;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -903,7 +985,25 @@ const StateRender* BlockModels::bake(Block block) const {
         out->type = out->isLava ? RenderType::Opaque : RenderType::Translucent;
         out->tintSource = static_cast<std::uint8_t>(out->isLava ? TintSource::None : TintSource::Water);
     } else if (!info.has(kStateHasModel) && type.name != "end_portal") {
-        out->kind = RenderKind::Nothing;
+        // Chests are block entities in the game, so their block state says "no model", though they sit in the world as solid boxes.
+        const bool isChest = type.name == "chest" || type.name == "trapped_chest" || type.name == "ender_chest" ||
+                             (type.name.size() >= 12 && type.name.compare(type.name.size() - 12, 12, "copper_chest") == 0);
+        if (isChest) {
+            ModelVariant mv;
+            mv.quads = chestQuads(block);
+            if (!mv.quads.empty()) {
+                ModelPart part;
+                part.totalWeight = 1;
+                part.variants.push_back(std::move(mv));
+                out->kind = RenderKind::Model;
+                out->parts.push_back(std::move(part));
+                out->particleLayer = layerFor(type.name == "ender_chest" ? "block/obsidian" : type.name.find("copper") != std::string::npos ? "block/copper_block" : "block/oak_planks");
+            } else {
+                out->kind = RenderKind::Nothing;
+            }
+        } else {
+            out->kind = RenderKind::Nothing;
+        }
     } else if (info.has(kStateAir)) {
         out->kind = RenderKind::Nothing;
     } else {

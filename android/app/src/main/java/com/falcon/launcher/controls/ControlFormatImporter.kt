@@ -10,6 +10,7 @@ import org.json.JSONObject
  *
  * Auto-detects and converts JSON control layouts from:
  *  - MJLauncher / MojoLauncher / PojavLauncher / Amethyst (v1 through v8)
+ *  - Horizon / Goy / Controlify-Android (`custom_buttons` + `layouts` + `key.keyboard.*`)
  *  - Zalith Launcher v1 & Zalith Launcher 2 (ZL2: layers, styles, 0..10000 coords, GLFW_KEY_* names)
  *  - Fold Craft Launcher (FCL: viewGroups, buttonList/directionList, 0..1000 per-mille coords, ROCKER)
  *  - HMCL-PE / Boat / Quartz / Silk Legacy (touch_controls.json)
@@ -70,6 +71,50 @@ object ControlFormatImporter {
         put("VIRTUAL_MOUSE", SpecialKeycodes.SPECIAL_VIRTUALMOUSE); put("SWITCH_MOUSE", SpecialKeycodes.SPECIAL_VIRTUALMOUSE); put("MOUSE_MODE", SpecialKeycodes.SPECIAL_VIRTUALMOUSE)
         put("MENU", SpecialKeycodes.SPECIAL_MENU); put("OPEN_MENU", SpecialKeycodes.SPECIAL_MENU)
         put("CHAT", SpecialKeycodes.SPECIAL_CHAT)
+
+        // Minecraft translation key names & Horizon/Goy action strings (key.keyboard.*, key.mouse.*, action:horizon.*)
+        put("KEY.KEYBOARD.SPACE", GlfwKeys.KEY_SPACE)
+        put("KEY.KEYBOARD.ESCAPE", GlfwKeys.KEY_ESCAPE)
+        put("KEY.KEYBOARD.ENTER", GlfwKeys.KEY_ENTER)
+        put("KEY.KEYBOARD.TAB", GlfwKeys.KEY_TAB)
+        put("KEY.KEYBOARD.BACKSPACE", GlfwKeys.KEY_BACKSPACE)
+        put("KEY.KEYBOARD.LEFT.SHIFT", GlfwKeys.KEY_LEFT_SHIFT)
+        put("KEY.KEYBOARD.RIGHT.SHIFT", GlfwKeys.KEY_RIGHT_SHIFT)
+        put("KEY.KEYBOARD.LEFT.CONTROL", GlfwKeys.KEY_LEFT_CONTROL)
+        put("KEY.KEYBOARD.RIGHT.CONTROL", GlfwKeys.KEY_RIGHT_CONTROL)
+        put("KEY.KEYBOARD.LEFT.ALT", GlfwKeys.KEY_LEFT_ALT)
+        put("KEY.KEYBOARD.RIGHT.ALT", GlfwKeys.KEY_RIGHT_ALT)
+        put("KEY.KEYBOARD.UP", GlfwKeys.KEY_UP)
+        put("KEY.KEYBOARD.DOWN", GlfwKeys.KEY_DOWN)
+        put("KEY.KEYBOARD.LEFT", GlfwKeys.KEY_LEFT)
+        put("KEY.KEYBOARD.RIGHT", GlfwKeys.KEY_RIGHT)
+        put("KEY.KEYBOARD.GRAVE.ACCENT", GlfwKeys.KEY_GRAVE_ACCENT)
+        put("KEY.KEYBOARD.MINUS", GlfwKeys.KEY_MINUS)
+        put("KEY.KEYBOARD.EQUAL", GlfwKeys.KEY_EQUAL)
+        put("KEY.KEYBOARD.SLASH", GlfwKeys.KEY_SLASH)
+        put("KEY.KEYBOARD.UNKNOWN", 0)
+        for (c in 'A'..'Z') {
+            put("KEY.KEYBOARD.$c", GlfwKeys.KEY_A + (c - 'A'))
+        }
+        for (d in '0'..'9') {
+            put("KEY.KEYBOARD.$d", GlfwKeys.KEY_0 + (d - '0'))
+        }
+        for (f in 1..12) {
+            put("KEY.KEYBOARD.F$f", GlfwKeys.KEY_F1 + (f - 1))
+        }
+        put("KEY.MOUSE.LEFT", SpecialKeycodes.SPECIAL_MOUSEPRI)
+        put("KEY.MOUSE.RIGHT", SpecialKeycodes.SPECIAL_MOUSESEC)
+        put("KEY.MOUSE.MIDDLE", SpecialKeycodes.SPECIAL_MOUSEMID)
+        put("KEY.MOUSE.4", SpecialKeycodes.SPECIAL_MOUSEPRI)
+        put("KEY.MOUSE.5", SpecialKeycodes.SPECIAL_MOUSESEC)
+        put("MOUSE.VIRTUAL.TOGGLE", SpecialKeycodes.SPECIAL_VIRTUALMOUSE)
+        put("ACTION:HORIZON.TOGGLE_CONTROLS", SpecialKeycodes.SPECIAL_TOGGLECTRL)
+        put("ACTION:HORIZON.TOGGLE_KEYBOARD", SpecialKeycodes.SPECIAL_KEYBOARD)
+        put("ACTION:HORIZON.TOGGLE_VIRTUAL_MOUSE", SpecialKeycodes.SPECIAL_VIRTUALMOUSE)
+        put("ACTION:HORIZON.OPEN_MENU", SpecialKeycodes.SPECIAL_MENU)
+        put("ACTION:HORIZON.OPEN_CHAT", SpecialKeycodes.SPECIAL_CHAT)
+        put("ACTION:HORIZON.SCROLL_UP", SpecialKeycodes.SPECIAL_SCROLLUP)
+        put("ACTION:HORIZON.SCROLL_DOWN", SpecialKeycodes.SPECIAL_SCROLLDOWN)
     }
 
     /** Strip single-line and multi-line comments safely outside quoted JSON strings. */
@@ -130,7 +175,7 @@ object ControlFormatImporter {
 
     private fun parseColor(raw: Any?, fallback: Int): Int {
         return when (raw) {
-            is Number -> raw.toInt()
+            is Number -> raw.toLong().toInt()
             is String -> {
                 val s = raw.trim()
                 if (s.isEmpty()) return fallback
@@ -162,22 +207,27 @@ object ControlFormatImporter {
             return importMojoPojav(root, fallbackName)
         }
 
-        // 2. Zalith Launcher 2 (ZL2: layers + styles + 0..10000 coords)
+        // 2. Horizon / Goy / Controlify-Android (custom_buttons + layouts + button_visibility)
+        if (root.has("custom_buttons") || (root.has("layouts") && root.has("button_visibility"))) {
+            return importHorizonGoy(root, fallbackName)
+        }
+
+        // 3. Zalith Launcher 2 (ZL2: layers + styles + 0..10000 coords)
         if (root.has("layers") && root.optJSONArray("layers") != null) {
             return importZalith2(root, fallbackName)
         }
 
-        // 3. Fold Craft Launcher (FCL: viewGroups or viewData)
+        // 4. Fold Craft Launcher (FCL: viewGroups or viewData)
         if (root.has("viewGroups") || root.has("viewData")) {
             return importFcl(root, fallbackName)
         }
 
-        // 4. Silk legacy touch_controls.json (movePadXFrac + buttons with xFrac/yFrac)
+        // 5. Silk legacy touch_controls.json (movePadXFrac + buttons with xFrac/yFrac)
         if (root.has("buttons") && (root.has("movePadXFrac") || root.has("presetName"))) {
             return importSilkLegacy(root, fallbackName)
         }
 
-        // 5. Zalith v1 / HMCL-PE / Boat / Quartz / Generic ("buttons" or "controls" or "controlDataList")
+        // 6. Zalith v1 / HMCL-PE / Boat / Quartz / Generic ("buttons" or "controls" or "controlDataList")
         val arr = root.optJSONArray("controlDataList")
             ?: root.optJSONArray("buttons")
             ?: root.optJSONArray("controls")
@@ -186,7 +236,169 @@ object ControlFormatImporter {
             return importGenericButtonArray(arr, root.optString("name", fallbackName).ifBlank { fallbackName }, "Zalith / HMCL-PE / Generic")
         }
 
-        throw IllegalArgumentException("Unrecognized control JSON format. Supported: MJLauncher, MojoLauncher, PojavLauncher, Amethyst, Zalith (v1/ZL2), Fold Craft Launcher (FCL), HMCL-PE, Boat, Quartz, Silk.")
+        throw IllegalArgumentException("Unrecognized control JSON format. Supported: MJLauncher, MojoLauncher, PojavLauncher, Amethyst, Horizon/Goy, Zalith (v1/ZL2), Fold Craft Launcher (FCL), HMCL-PE, Boat, Quartz, Silk.")
+    }
+
+    // ---- 2. Horizon / Goy / Controlify-Android --------------------------------------------------------------------------------------------------------
+
+    private fun friendlyLabelForKey(key: String): String {
+        val k = key.trim().lowercase()
+        return when {
+            k.isEmpty() || k == "key.keyboard.unknown" -> "KEY"
+            k == "key.mouse.left" -> "PRI"
+            k == "key.mouse.right" -> "SEC"
+            k == "key.mouse.middle" -> "MID"
+            k == "key.keyboard.space" -> "JUMP"
+            k == "key.keyboard.left.shift" || k == "key.keyboard.right.shift" -> "SNEAK"
+            k == "key.keyboard.left.control" || k == "key.keyboard.right.control" -> "SPRINT"
+            k == "key.keyboard.escape" -> "ESC"
+            k == "key.keyboard.enter" -> "ENT"
+            k == "key.keyboard.tab" -> "TAB"
+            k == "mouse.virtual.toggle" || k.contains("virtual_mouse") -> "MOUSE"
+            k.contains("toggle_controls") -> "GUI"
+            k.contains("toggle_keyboard") -> "KB"
+            k.startsWith("key.keyboard.") -> k.removePrefix("key.keyboard.").uppercase()
+            else -> k.substringAfterLast('.').substringAfterLast(':').uppercase().take(6)
+        }
+    }
+
+    private fun importHorizonGoy(root: JSONObject, fallbackName: String): ImportResult {
+        val name = root.optString("preset_name", "").ifBlank { fallbackName }
+        val globalScale = root.optDouble("button_scale", 1.0).toFloat().coerceIn(0.5f, 2.0f)
+        val buttons = mutableListOf<MojoControlButton>()
+        val joysticks = mutableListOf<MojoControlJoystick>()
+
+        // Built-in Horizon joystick slot is layouts[0][0], governed by button_visibility[0] (0/1 = visible, 2 = hidden)
+        val visArr = root.optJSONArray("button_visibility")
+        val joyVis = if (visArr != null && visArr.length() > 0) visArr.optInt(0, 2) else 2
+        val topLayouts = root.optJSONArray("layouts")
+        val firstLayout = topLayouts?.optJSONArray(0)
+        val joyObj = firstLayout?.optJSONObject(0)
+        if (joyObj != null && (joyVis != 2 || joyObj.optBoolean("visible_in_game", false))) {
+            val center = joyObj.optJSONArray("center")
+            val cx = (center?.optDouble(0, 0.145) ?: 0.145).toFloat().coerceIn(0.05f, 0.95f)
+            val cy = (center?.optDouble(1, 0.72) ?: 0.72).toFloat().coerceIn(0.08f, 0.95f)
+            val sizeNorm = joyObj.optDouble("size", 0.32).toFloat().coerceIn(0.12f, 0.65f)
+            val sizeDp = (sizeNorm * 430f * globalScale).coerceIn(96f, 240f)
+            val opacity = joyObj.optDouble("opacity", 0.75).toFloat().coerceIn(0.15f, 1.0f)
+            val rawBg = parseColor(joyObj.opt("button_color"), Color.argb(95, 18, 22, 34))
+            val bgColor = Color.argb((Color.alpha(rawBg) * 0.45f).toInt().coerceIn(45, 160), Color.red(rawBg), Color.green(rawBg), Color.blue(rawBg))
+            val strokeColor = parseColor(joyObj.opt("stroke_color"), Color.argb(175, 255, 255, 255))
+            joysticks.add(
+                MojoControlJoystick(
+                    id = "horizon_joy_0",
+                    name = "MOVE",
+                    xFrac = cx,
+                    yFrac = cy,
+                    sizeDp = sizeDp,
+                    opacity = opacity,
+                    bgColor = bgColor,
+                    strokeColor = strokeColor,
+                    strokeWidthDp = joyObj.optDouble("stroke_size", 1.6).toFloat().coerceIn(0.5f, 6f),
+                    forwardLock = root.optBoolean("sprint_with_joystick", true),
+                    absolute = !root.optBoolean("dynamic_joystick", false),
+                    isHideable = true,
+                    displayInGame = true,
+                    displayInMenu = false
+                )
+            )
+        }
+
+        // Custom buttons
+        val customArr = root.optJSONArray("custom_buttons")
+        if (customArr != null) {
+            for (i in 0 until customArr.length()) {
+                val obj = customArr.optJSONObject(i) ?: continue
+                if (obj.optBoolean("hidden", false)) continue
+                val btnLayouts = obj.optJSONArray("layouts")
+                val l0 = btnLayouts?.optJSONObject(0) ?: continue
+
+                val alwaysVisible = obj.optBoolean("always_visible", false)
+                val visInGame = l0.optBoolean("visible_in_game", true) || alwaysVisible
+                val visInMenu = l0.optBoolean("visible_in_menu", false) || alwaysVisible
+                if (!visInGame && !visInMenu) continue
+
+                val keyFields = listOf(
+                    obj.optString("key", ""),
+                    obj.optString("second_key", ""),
+                    obj.optString("third_key", ""),
+                    obj.optString("fourth_key", "")
+                )
+                val keys = mutableListOf<Int>()
+                for (kf in keyFields) {
+                    if (kf.isBlank()) continue
+                    val code = parseKeycode(kf)
+                    if (code != 0 && code !in keys) keys.add(code)
+                    if (keys.size >= 4) break
+                }
+                while (keys.size < 4) keys.add(0)
+
+                val center = l0.optJSONArray("center")
+                val xFrac = (center?.optDouble(0, 0.5) ?: 0.5).toFloat().coerceIn(0.02f, 0.98f)
+                val yFrac = (center?.optDouble(1, 0.5) ?: 0.5).toFloat().coerceIn(0.02f, 0.98f)
+
+                val sizeNorm = l0.optDouble("size", 0.13).toFloat().coerceIn(0.04f, 0.45f)
+                val widthRatio = l0.optDouble("width_ratio", 1.0).toFloat().coerceIn(0.35f, 4.0f)
+                val heightRatio = l0.optDouble("height_ratio", 1.0).toFloat().coerceIn(0.35f, 4.0f)
+                val baseDp = sizeNorm * 380f * globalScale
+                val widthDp = (baseDp * widthRatio).coerceIn(24f, 220f)
+                val heightDp = (baseDp * heightRatio).coerceIn(20f, 220f)
+
+                val shape = l0.optInt("shape", 0)
+                val roundness = l0.optDouble("roundness", 10.0).toFloat().coerceIn(0f, 80f)
+                val cornerRadiusDp = if (shape == 1) minOf(widthDp, heightDp) * 0.5f else roundness
+
+                val opacity = l0.optDouble("opacity", 0.85).toFloat().coerceIn(0.10f, 1.0f)
+                val rawBg = parseColor(l0.opt("button_color"), Color.argb(135, 18, 22, 34))
+                val bgColor = if (Color.alpha(rawBg) > 175) {
+                    Color.argb(145, Color.red(rawBg), Color.green(rawBg), Color.blue(rawBg))
+                } else rawBg
+                val strokeColor = parseColor(l0.opt("stroke_color"), Color.argb(180, 255, 255, 255))
+                val strokeWidthDp = l0.optDouble("stroke_size", 1.5).toFloat().coerceIn(0f, 6f)
+
+                val label = obj.optString("custom_label", "").trim().ifEmpty {
+                    friendlyLabelForKey(keyFields.firstOrNull { it.isNotBlank() } ?: "")
+                }
+
+                buttons.add(
+                    MojoControlButton(
+                        id = "hzn_btn_$i",
+                        name = label,
+                        keycodes = keys,
+                        xFrac = xFrac,
+                        yFrac = yFrac,
+                        widthDp = widthDp,
+                        heightDp = heightDp,
+                        opacity = opacity,
+                        bgColor = bgColor,
+                        strokeColor = strokeColor,
+                        strokeWidthDp = strokeWidthDp,
+                        cornerRadiusDp = cornerRadiusDp,
+                        isToggle = l0.optBoolean("toggleable", false),
+                        passThruEnabled = l0.optBoolean("passthrough", false),
+                        isSwipeable = l0.optBoolean("swipeable", false),
+                        isHideable = !alwaysVisible,
+                        displayInGame = visInGame,
+                        displayInMenu = visInMenu
+                    )
+                )
+            }
+        }
+
+        if (buttons.isEmpty() && joysticks.isEmpty()) {
+            throw IllegalArgumentException("Horizon/Goy layout contains no visible buttons or joysticks.")
+        }
+
+        val layout = MojoControlLayout(
+            version = 8,
+            scaledAt = 100f,
+            name = name,
+            sourceFormat = "Horizon / Goy",
+            showHotbarStrip = true,
+            buttons = buttons,
+            joysticks = joysticks
+        )
+        return ImportResult(layout, "Horizon / Goy")
     }
 
     // ---- 1. MJLauncher / MojoLauncher / PojavLauncher / Amethyst (v1–v8) -----------------------------------------------------------------------------
