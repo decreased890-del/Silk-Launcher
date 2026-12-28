@@ -946,7 +946,7 @@ bool readLightLayer(Reader& r, NibbleArray& out) {
     const int size = r.varint();
     if (!r.ok || size < 0) return false;
     const auto length = static_cast<std::size_t>(size);
-    if (length != out.data.size()) {
+    if (length != out.data.size() || r.left() < out.data.size()) {
         r.skip(std::min(length, r.left()));
         r.ok = false;
         return false;

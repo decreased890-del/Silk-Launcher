@@ -164,6 +164,9 @@ bool Connection::readExact(std::uint8_t* out, std::size_t n) {
     std::size_t got = 0;
     while (got < n) {
         const auto r = static_cast<int>(::recv(asSocket(socket_), reinterpret_cast<char*>(out + got), static_cast<std::size_t>(n - got), 0));
+#ifndef _WIN32
+        if (r < 0 && errno == EINTR) continue;
+#endif
         if (r <= 0) return false;
         if (decrypting_.load(std::memory_order_acquire)) receiveCipher_.decrypt(out + got, static_cast<std::size_t>(r));
         got += static_cast<std::size_t>(r);
@@ -277,6 +280,9 @@ void Connection::transmit(Bytes& bytes) {
     std::size_t sent = 0;
     while (sent < bytes.size()) {
         const auto r = static_cast<int>(::send(asSocket(socket_), reinterpret_cast<const char*>(bytes.data() + sent), static_cast<std::size_t>(bytes.size() - sent), kSendFlags));
+#ifndef _WIN32
+        if (r < 0 && errno == EINTR) continue;
+#endif
         if (r <= 0) {
             setClosed("the connection was closed");
             return;

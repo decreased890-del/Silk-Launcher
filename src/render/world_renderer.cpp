@@ -1253,6 +1253,12 @@ void WorldRenderer::requestMeshes(ChunkPos pos) {
 void WorldRenderer::acceptChunk(ChunkPos pos, std::shared_ptr<Chunk> chunk, std::shared_ptr<worldgen::LodChunkSummary> summary) {
     // A chunk from a server comes with the light the server worked out, so there is nothing to light here (requestLight leaves it alone).
     const bool litByServer = chunk->light != nullptr;
+    if (litByServer) {
+        lightRequested_.erase(pos);
+        ++lightStamps_[pos];  // invalidate any stale worker light job for an earlier chunk at this position
+    } else if (remote_) {
+        lightRequested_.erase(pos);  // allow re-lighting if the server replaced an earlier chunk at this position
+    }
     level_.putChunk(pos, std::move(chunk));
     if (summary) publishRealSummary(pos, std::move(summary));
     // This chunk may complete the surroundings of itself and of its eight neighbours: they can be lit now, and a chunk that already has its light can be meshed.
@@ -1635,6 +1641,10 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
                     dropSections(old);
                     level_.removeChunk(old);
                 }
+                lightRequested_.clear();
+                lightStamps_.clear();
+                meshRequested_.clear();
+                meshPending_.clear();
                 realSummaries_.clear();
                 realDirty_.clear();
                 if (lod_) lod_->clearRealChunks();

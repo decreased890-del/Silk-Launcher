@@ -1,4 +1,4 @@
-﻿#include "falcon/net/multiplayer_client.hpp"
+#include "falcon/net/multiplayer_client.hpp"
 #include "falcon/world/boat.hpp"
 #include "falcon/util/log.hpp"
 
@@ -91,7 +91,17 @@ bool skipBlockEntities(Reader& r) {
         r.u8();      // the x and z of the block, four bits each
         r.i16();     // y
         r.varint();  // the type of the block entity
-        if (r.boolean()) (void)readNetworkNbt(r);
+        // OPTIONAL_COMPOUND_TAG on ClientboundLevelChunkPacketData$BlockEntityInfo uses FriendlyByteBuf.writeNbt
+        // (0x00 for null, 0x0A + compound payload when present — no leading boolean). Also tolerate a boolean-prefixed
+        // 0x01 0x0A form if a server/proxy wraps it with ByteBufCodecs.optional.
+        if (r.left() == 0) {
+            r.ok = false;
+            return false;
+        }
+        if (*r.here() == 0x01 && r.left() >= 2 && r.here()[1] == 0x0A) {
+            r.u8();  // consume optional-present boolean
+        }
+        (void)readNetworkNbt(r);
     }
     return r.ok;
 }
@@ -414,7 +424,7 @@ void MultiplayerClient::startEncryption(Reader& r, RemoteHandler& h) {
         return;
     }
     if (authenticate && account_.accessToken.empty()) {
-        fail("this server checks accounts (online mode): start Falcon from the Falcon Launcher, which signs in with your Minecraft account", &h);
+        fail("this server checks accounts (online mode): sign in with a Microsoft/Minecraft account in Silk Launcher", &h);
         return;
     }
     if (!randomBytes(exchange_.secret, sizeof exchange_.secret)) {
@@ -1056,7 +1066,7 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             const int levels = r.varint();
             for (int i = 0; i < levels && r.ok && i < 1024; ++i) (void)r.string();
             r.varint();   // the most players
-            r.varint();   // the chunk radius
+            const int loginChunkRadius = r.varint();   // the chunk radius
             r.varint();   // the simulation distance
             r.boolean();
             r.boolean();
@@ -1070,6 +1080,7 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
                 joinStage_ = JoinStage{};
             }
             clearWorld(h);
+            if (r.ok && loginChunkRadius >= 0) serverChunkRadius_ = std::min(loginChunkRadius, 128);
             // ServerboundClientInformationPacket again, now that the player is in the world: the configuration phase's copy is what
             // a server keeps for the player it is about to create, and this one is what tells it the client's view distance for the
             // world it is in (it is what the client's own option is; the server sizes the chunks it streams from it).

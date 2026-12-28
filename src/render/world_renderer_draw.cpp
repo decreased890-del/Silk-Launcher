@@ -455,7 +455,11 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
         if (v.section->translucentVertices > 0) translucentOrder_.push_back(&v);
     }
     if (occlusionNow) {  // (the scan leaves visible_ sorted by distance already, the traversal only roughly)
-        std::sort(translucentOrder_.begin(), translucentOrder_.end(), [](const VisibleSection* a, const VisibleSection* b) { return a->distance2 > b->distance2; });
+        std::sort(translucentOrder_.begin(), translucentOrder_.end(), [](const VisibleSection* a, const VisibleSection* b) {
+            const float da = std::isfinite(a->distance2) ? a->distance2 : 0.0f;
+            const float db = std::isfinite(b->distance2) ? b->distance2 : 0.0f;
+            return da != db ? da > db : a < b;
+        });
     } else {
         std::reverse(translucentOrder_.begin(), translucentOrder_.end());
     }

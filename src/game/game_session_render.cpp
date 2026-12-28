@@ -705,7 +705,8 @@ void GameSession::renderLoading(GuiGraphics& g, int guiWidth, int guiHeight, flo
     }
 
     // The text sits above the map (map radius * 2 + three lines up from the middle); the bar right under the text.
-    const std::string text = services_.language.get("multiplayer.downloadingTerrain");
+    const std::string rawText = services_.language.get("multiplayer.downloadingTerrain");
+    const std::string text = (rawText.empty() || rawText == "multiplayer.downloadingTerrain") ? "Loading terrain..." : rawText;
     const int textY = cy - kMapRadius * 2 - kLineHeight * 3;
     g.text(text, static_cast<float>(cx - g.textWidth(text) / 2), static_cast<float>(textY), kWhite);
     const int barX = cx - kBarWidth / 2, barY = textY + kLineHeight + 3;

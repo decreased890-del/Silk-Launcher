@@ -1382,6 +1382,9 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
     // saved is not worth the hitch; the working set is only trimmed once, after the initial load, from the client loop.)
     if (spawnFixupPending_ && ready_) settleSpawn();
     if (!ready_) {
+        // While a remote connection is still in handshake/login/configuration, let MultiplayerClient's own
+        // joinStage_ timers govern progress instead of burning the Play-phase terrain load timeout.
+        if (remote_ && !remote_->inPlay()) return;
         // The game's LevelLoadTracker: wait for the chunks around the spawn, then for the section the player is in to be on the GPU
         // (nobody should open their eyes in empty space), and give up waiting after 30 seconds so this can never stay for good.
         loadElapsed_ += dt;
@@ -1442,6 +1445,19 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
                                   static_cast<int>(renderer_.chunkLoadState(here)), renderer_.level().chunks().size());
             }
         }
+#ifdef __ANDROID__
+        else if (remote_) {
+            static double lastAndroidNetLog = -10.0;
+            if (loadElapsed_ < lastAndroidNetLog) lastAndroidNetLog = -10.0;
+            if (loadElapsed_ - lastAndroidNetLog >= 2.0) {
+                lastAndroidNetLog = loadElapsed_;
+                const ChunkPos here{chunkOf(static_cast<int>(std::floor(player_.x))), chunkOf(static_cast<int>(std::floor(player_.z)))};
+                falcon::log::info("net", "loading %.1fs: progress=%.2f gate=%d chunks=%zu playerChunkState=%d sectionReady=%d teleported=%d",
+                                  loadElapsed_, progress_, gateRadius, renderer_.level().chunks().size(),
+                                  static_cast<int>(renderer_.chunkLoadState(here)), playerSection ? 1 : 0, remoteTeleported_ ? 1 : 0);
+            }
+        }
+#endif
         return;
     }
 

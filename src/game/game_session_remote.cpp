@@ -539,6 +539,11 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         renderer_.forgetAllChunks();
         loadedSent_ = false;
         remoteTeleported_ = false;
+        if (!ready_) {
+            loadElapsed_ = 0.0;
+            progress_ = 0.0f;
+            smoothedProgress_ = 0.0f;
+        }
         if (boat_ || ridingEntity_ >= 0) leaveVehicle();
         // The old world's boss bars go with it: a server sends its own after the login (and again after a respawn), as if the player had just arrived there.
         removeServerBossBars(overlays_);
