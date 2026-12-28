@@ -13,17 +13,36 @@ val falconAbis: List<String> = (findProperty("falconAbis") as String?)
 
 val requireOwnership: String = (findProperty("falconRequireOwnership") as String?) ?: "OFF"
 
+val releaseKeystorePath: String? = (findProperty("silkKeystoreFile") as String?)
+    ?.takeIf { it.isNotBlank() }
+    ?: System.getenv("KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
+val releaseKeystorePassword: String? = (findProperty("silkKeystorePassword") as String?)
+    ?.takeIf { it.isNotBlank() }
+    ?: System.getenv("KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+val releaseKeyAlias: String? = (findProperty("silkKeyAlias") as String?)
+    ?.takeIf { it.isNotBlank() }
+    ?: System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() }
+val releaseKeyPassword: String? = (findProperty("silkKeyPassword") as String?)
+    ?.takeIf { it.isNotBlank() }
+    ?: System.getenv("KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+    ?: releaseKeystorePassword
+val hasReleaseSigning: Boolean = !releaseKeystorePath.isNullOrBlank() &&
+    file(releaseKeystorePath).exists() &&
+    !releaseKeystorePassword.isNullOrBlank() &&
+    !releaseKeyAlias.isNullOrBlank() &&
+    !releaseKeyPassword.isNullOrBlank()
+
 android {
     namespace = "com.falcon.launcher"
     compileSdk = 35
     ndkVersion = "27.2.12479018"
 
     defaultConfig {
-        applicationId = "com.falcon.launcher"
+        applicationId = "sl.as.silklauncher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10503
-        versionName = "1.5.3"
+        versionCode = 10504
+        versionName = "1.5.4"
 
         ndk {
             abiFilters += falconAbis
@@ -44,6 +63,20 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
+
     buildTypes {
         debug {
             isMinifyEnabled = false
@@ -56,8 +89,12 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // Fallback to debug keystore if no release signing config is provided so CI / local release APKs build cleanly.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                // Fallback to debug keystore if no release signing config is provided so local release APKs still build.
+                signingConfigs.getByName("debug")
+            }
         }
     }
 

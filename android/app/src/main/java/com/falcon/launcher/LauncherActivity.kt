@@ -387,12 +387,14 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
                 ))
                 if (info.reason == ApplicationExitInfo.REASON_CRASH_NATIVE || info.reason == ApplicationExitInfo.REASON_CRASH) {
                     runCatching {
-                        info.traceInputStream?.bufferedReader()?.use { reader ->
-                            var lines = 0
-                            while (lines < 35) {
-                                val line = reader.readLine() ?: break
-                                sb.append("  ").append(line).append('\n')
-                                lines++
+                        val bytes = info.traceInputStream?.use { it.readBytes() }
+                        if (bytes != null && bytes.isNotEmpty()) {
+                            if (info.reason == ApplicationExitInfo.REASON_CRASH_NATIVE && looksLikeProtobuf(bytes)) {
+                                sb.append(decodeAndroidTombstoneProto(bytes))
+                            } else {
+                                bytes.toString(StandardCharsets.UTF_8).lineSequence().take(35).forEach { line ->
+                                    sb.append("  ").append(line).append('\n')
+                                }
                             }
                         }
                     }
@@ -400,6 +402,195 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
             }
             File(logsDir, "android_exit_info.log").writeText(sb.toString())
         }
+    }
+
+    private fun looksLikeProtobuf(bytes: ByteArray): Boolean {
+        val sample = bytes.size.coerceAtMost(64)
+        var nonPrintable = 0
+        for (i in 0 until sample) {
+            val b = bytes[i].toInt() and 0xFF
+            if (b < 0x09 || (b in 0x0E..0x1F) || b == 0x7F) nonPrintable++
+        }
+        return nonPrintable >= 3
+    }
+
+    private fun decodeAndroidTombstoneProto(data: ByteArray): String {
+        class Reader(val buf: ByteArray, var pos: Int, val end: Int) {
+            fun hasMore() = pos < end
+            fun readVarint(): Long {
+                var result = 0L
+                var shift = 0
+                while (pos < end && shift < 64) {
+                    val b = buf[pos++].toInt() and 0xFF
+                    result = result or ((b and 0x7F).toLong() shl shift)
+                    if ((b and 0x80) == 0) return result
+                    shift += 7
+                }
+                return result
+            }
+            fun readBytesSlice(): Pair<Int, Int> {
+                val len = readVarint().toInt().coerceAtLeast(0).coerceAtMost(end - pos)
+                val start = pos
+                pos += len
+                return start to (start + len)
+            }
+            fun readString(): String {
+                val (s, e) = readBytesSlice()
+                return String(buf, s, e - s, StandardCharsets.UTF_8)
+            }
+            fun skip(wireType: Int) {
+                when (wireType) {
+                    0 -> readVarint()
+                    1 -> pos = (pos + 8).coerceAtMost(end)
+                    2 -> readBytesSlice()
+                    5 -> pos = (pos + 4).coerceAtMost(end)
+                    else -> pos = end
+                }
+            }
+        }
+
+        var crashTid = -1L
+        var sigName = ""
+        var sigCode = ""
+        var hasFaultAddr = false
+        var faultAddr = 0L
+        var abortMsg = ""
+        val causes = mutableListOf<String>()
+        var crashThreadName = ""
+        val frames = mutableListOf<String>()
+        var firstThreadName = ""
+        val firstFrames = mutableListOf<String>()
+
+        fun parseThread(start: Int, end: Int): Pair<Pair<Long, String>, List<String>> {
+            val r = Reader(data, start, end)
+            var id = -1L
+            var name = ""
+            val bt = mutableListOf<String>()
+            while (r.hasMore()) {
+                val tag = r.readVarint()
+                val field = (tag ushr 3).toInt()
+                val wire = (tag and 7L).toInt()
+                when {
+                    field == 1 && wire == 0 -> id = r.readVarint()
+                    field == 2 && wire == 2 -> name = r.readString()
+                    field == 4 && wire == 2 -> {
+                        val (fs, fe) = r.readBytesSlice()
+                        val fr = Reader(data, fs, fe)
+                        var relPc = 0L
+                        var fnName = ""
+                        var fnOff = 0L
+                        var fileName = ""
+                        while (fr.hasMore()) {
+                            val ft = fr.readVarint()
+                            val ff = (ft ushr 3).toInt()
+                            val fw = (ft and 7L).toInt()
+                            when {
+                                ff == 1 && fw == 0 -> relPc = fr.readVarint()
+                                ff == 3 && fw == 2 -> fnName = fr.readString()
+                                ff == 4 && fw == 0 -> fnOff = fr.readVarint()
+                                ff == 5 && fw == 2 -> fileName = fr.readString()
+                                else -> fr.skip(fw)
+                            }
+                        }
+                        if (bt.size < 28) {
+                            val shortFile = fileName.substringAfterLast('/')
+                            val fnPart = if (fnName.isNotEmpty()) " ($fnName+$fnOff)" else ""
+                            bt.add(String.format(Locale.US, "#%02d pc 0x%016x  %s%s", bt.size, relPc, shortFile.ifEmpty { "<unknown>" }, fnPart))
+                        }
+                    }
+                    else -> r.skip(wire)
+                }
+            }
+            return (id to name) to bt
+        }
+
+        val root = Reader(data, 0, data.size)
+        while (root.hasMore()) {
+            val tag = root.readVarint()
+            val field = (tag ushr 3).toInt()
+            val wire = (tag and 7L).toInt()
+            when {
+                field == 6 && wire == 0 -> crashTid = root.readVarint()
+                field == 10 && wire == 2 -> {
+                    val (ss, se) = root.readBytesSlice()
+                    val sr = Reader(data, ss, se)
+                    while (sr.hasMore()) {
+                        val st = sr.readVarint()
+                        val sf = (st ushr 3).toInt()
+                        val sw = (st and 7L).toInt()
+                        when {
+                            sf == 2 && sw == 2 -> sigName = sr.readString()
+                            sf == 4 && sw == 2 -> sigCode = sr.readString()
+                            sf == 8 && sw == 0 -> hasFaultAddr = sr.readVarint() != 0L
+                            sf == 9 && sw == 0 -> faultAddr = sr.readVarint()
+                            else -> sr.skip(sw)
+                        }
+                    }
+                }
+                field == 14 && wire == 2 -> abortMsg = root.readString()
+                field == 15 && wire == 2 -> {
+                    val (cs, ce) = root.readBytesSlice()
+                    val cr = Reader(data, cs, ce)
+                    while (cr.hasMore()) {
+                        val ct = cr.readVarint()
+                        val cf = (ct ushr 3).toInt()
+                        val cw = (ct and 7L).toInt()
+                        if (cf == 1 && cw == 2) causes.add(cr.readString()) else cr.skip(cw)
+                    }
+                }
+                field == 16 && wire == 2 -> {
+                    val (ms, me) = root.readBytesSlice()
+                    val mr = Reader(data, ms, me)
+                    var keyTid = -1L
+                    var valStart = -1
+                    var valEnd = -1
+                    while (mr.hasMore()) {
+                        val mt = mr.readVarint()
+                        val mf = (mt ushr 3).toInt()
+                        val mw = (mt and 7L).toInt()
+                        when {
+                            mf == 1 && mw == 0 -> keyTid = mr.readVarint()
+                            mf == 2 && mw == 2 -> {
+                                val (vs, ve) = mr.readBytesSlice()
+                                valStart = vs
+                                valEnd = ve
+                            }
+                            else -> mr.skip(mw)
+                        }
+                    }
+                    if (valStart >= 0) {
+                        val isCrash = (crashTid >= 0 && keyTid == crashTid)
+                        if (isCrash || firstFrames.isEmpty()) {
+                            val ((tid, tname), bt) = parseThread(valStart, valEnd)
+                            if (isCrash || (crashTid >= 0 && tid == crashTid)) {
+                                crashThreadName = tname
+                                frames.clear()
+                                frames.addAll(bt)
+                            } else if (firstFrames.isEmpty()) {
+                                firstThreadName = tname
+                                firstFrames.addAll(bt)
+                            }
+                        }
+                    }
+                }
+                else -> root.skip(wire)
+            }
+        }
+
+        val out = StringBuilder()
+        if (sigName.isNotEmpty()) {
+            out.append("  signal: ").append(sigName)
+            if (sigCode.isNotEmpty()) out.append(" (").append(sigCode).append(')')
+            if (hasFaultAddr) out.append(String.format(Locale.US, " fault_addr=0x%016x", faultAddr))
+            out.append('\n')
+        }
+        if (abortMsg.isNotEmpty()) out.append("  abort: ").append(abortMsg).append('\n')
+        for (c in causes.take(3)) out.append("  cause: ").append(c).append('\n')
+        val usedName = crashThreadName.ifEmpty { firstThreadName }
+        val usedFrames = if (frames.isNotEmpty()) frames else firstFrames
+        if (usedName.isNotEmpty()) out.append("  thread: ").append(usedName).append(" (tid=").append(crashTid).append(")\n")
+        for (f in usedFrames) out.append("  ").append(f).append('\n')
+        return out.toString()
     }
 
     override fun onDestroy() {

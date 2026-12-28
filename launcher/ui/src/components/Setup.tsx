@@ -25,7 +25,7 @@ export function Setup({ state }: { state: LauncherState }) {
           <header className="setup-banner">
             <img src={falconLogo} alt="" width={46} height={46} draggable={false} />
             <div>
-              <h1>Setting up Falcon</h1>
+              <h1>Setting up Silk Launcher</h1>
               <p>{error ? 'Fix what is below and try again.' : 'This only happens once and takes a few seconds.'}</p>
             </div>
           </header>

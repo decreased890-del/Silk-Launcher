@@ -40,7 +40,7 @@ export function SignIn({ state }: { state: LauncherState }) {
         <section className="auth-card">
           <header className="auth-banner">
             <img className="auth-logo" src={falconLogo} alt="" width={64} height={64} draggable={false} />
-            <h1>{waiting ? 'Finish in the Microsoft window' : 'Sign in to Falcon'}</h1>
+            <h1>{waiting ? 'Finish in the Microsoft window' : 'Sign in to Silk Launcher'}</h1>
           </header>
           <div className="auth-body">
             {waiting ? (

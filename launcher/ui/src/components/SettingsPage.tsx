@@ -218,7 +218,7 @@ export function SettingsPage({ state }: { state: LauncherState }) {
 
       <section className="card">
         <h2>About</h2>
-        <Row title="Falcon Launcher" description={`Version ${state.app.version}${state.app.mock ? ' · demo mode' : ''}`}>
+        <Row title="Silk Launcher" description={`Version ${state.app.version}${state.app.mock ? ' · demo mode' : ''}`}>
           <span className="muted">Minecraft {state.app.gameVersion}</span>
         </Row>
       </section>

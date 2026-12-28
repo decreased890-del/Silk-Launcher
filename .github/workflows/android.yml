@@ -50,8 +50,28 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
+      - name: Prepare Release Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > /tmp/silk-release.keystore
+            if [ ! -s /tmp/silk-release.keystore ]; then
+              echo "::error::Decoded /tmp/silk-release.keystore is empty! Check KEYSTORE_BASE64 secret."
+              exit 1
+            fi
+            echo "KEYSTORE_FILE=/tmp/silk-release.keystore" >> "$GITHUB_ENV"
+            echo "::notice title=ReleaseSigning::Release keystore decoded ($(stat -c%s /tmp/silk-release.keystore) bytes)"
+          else
+            echo "::warning title=DebugSigningFallback::KEYSTORE_BASE64 secret is empty; falling back to debug keystore."
+          fi
+
       - name: Build Release APK
         working-directory: android
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -o pipefail
           OK=0
@@ -79,7 +99,7 @@ jobs:
           for i, l in enumerate(lines):
               if len(l) > 450:
                   continue
-              if re.search(r'(:\d+:\d+:\s*(fatal )?error:|\be:\s+file://|ld\.lld:\s*error:|undefined symbol:|duplicate symbol:|CMake Error|Execution failed for task|AAPT:\s*error:|R8:|Missing class)', l):
+              if re.search(r'(:\d+:\d+:\s*(fatal )?error:|\be:\s+file://|ld\.lld:\s*error:|undefined symbol:|duplicate symbol:|CMake Error|Execution failed for task|AAPT:\s*error:|R8:|Missing class|keystore|signing)', l, re.I):
                   start = max(0, i - 1)
                   end = min(len(lines), i + 5)
                   block = "".join(x for x in lines[start:end] if len(x) <= 450).strip()
@@ -102,10 +122,22 @@ jobs:
             exit 1
           fi
 
-      - name: Verify APK Contents
+      - name: Cleanup Release Keystore
+        if: always()
+        run: rm -f /tmp/silk-release.keystore
+
+      - name: Verify APK Contents & Signature
         run: |
+          APK="android/app/build/outputs/apk/release/app-release.apk"
+          APKSIGNER="${ANDROID_HOME}/build-tools/35.0.0/apksigner"
+          AAPT2="${ANDROID_HOME}/build-tools/35.0.0/aapt2"
+          "$APKSIGNER" verify --print-certs "$APK"
+          BADGING=$("$AAPT2" dump badging "$APK" | head -n 5)
+          echo "$BADGING"
+          echo "$BADGING" | grep -q "name='sl.as.silklauncher'"
+          "$AAPT2" dump badging "$APK" | grep -q "application-label:'Silk Launcher'"
           python3 - <<'PY'
-          import zipfile, sys
+          import zipfile
           apk = "android/app/build/outputs/apk/release/app-release.apk"
           with zipfile.ZipFile(apk) as z:
               names = set(z.namelist())
@@ -113,14 +145,14 @@ jobs:
               assert "lib/x86_64/libfalcon_android.so" in names, "missing x86_64 .so"
               html = z.read("assets/launcher/index.html").decode("utf-8", errors="replace")
               assert "Continue with Offline Account" in html, "offline UI missing in APK index.html!"
-              assert "Falcon needs a Microsoft account" not in html, "stale SignIn text still in APK!"
-              print(f"::notice title=ApkVerified::Verified APK ({len(html)} bytes index.html, offline UI present, arm64-v8a + x86_64 .so present)")
+              assert "Silk Launcher" in html, "Silk Launcher branding missing in APK index.html!"
+              print(f"::notice title=ApkVerified::Verified Silk Launcher APK (sl.as.silklauncher, {len(html)} bytes index.html, arm64-v8a + x86_64 .so)")
           PY
 
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: FalconLauncher-Android-1.5.1
+          name: SilkLauncher-Android
           path: android/app/build/outputs/apk/release/*.apk
 
       - name: Publish Direct Download APK Release
@@ -131,26 +163,26 @@ jobs:
           RELEASE_APK="android/app/build/outputs/apk/release/app-release.apk"
           VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' android/app/build.gradle.kts | head -n1)
           SHORT_SHA="${GITHUB_SHA::7}"
-          VERSIONED_NAME="FalconLauncher-Android-${VERSION}-${SHORT_SHA}.apk"
+          VERSIONED_NAME="SilkLauncher-Android-${VERSION}-${SHORT_SHA}.apk"
           cp "$RELEASE_APK" "/tmp/${VERSIONED_NAME}"
-          cp "$RELEASE_APK" "/tmp/FalconLauncher-Android-release.apk"
+          cp "$RELEASE_APK" "/tmp/SilkLauncher-Android-release.apk"
 
           VERSION_TAG="android-v${VERSION}"
           if gh release view "$VERSION_TAG" >/dev/null 2>&1; then
             gh release upload "$VERSION_TAG" "/tmp/${VERSIONED_NAME}" --clobber
           else
             gh release create "$VERSION_TAG" "/tmp/${VERSIONED_NAME}" \
-              --title "Falcon Launcher Android v${VERSION}" \
-              --notes "Android build v${VERSION} (${SHORT_SHA}, arm64-v8a + x86_64) of Falcon Launcher with Offline Account support on the first screen + bundled Falcon C++20 Minecraft: Java Edition (26.4) client and customizable touch controls." \
+              --title "Silk Launcher Android v${VERSION}" \
+              --notes "Signed Android build v${VERSION} (${SHORT_SHA}, package sl.as.silklauncher, arm64-v8a + x86_64) of Silk Launcher with Offline Account support + bundled C++20 Minecraft: Java Edition (26.4) client and customizable touch controls." \
               --prerelease
           fi
 
           LATEST_TAG="android-latest"
           if gh release view "$LATEST_TAG" >/dev/null 2>&1; then
-            gh release upload "$LATEST_TAG" "/tmp/FalconLauncher-Android-release.apk" "/tmp/${VERSIONED_NAME}" --clobber
+            gh release upload "$LATEST_TAG" "/tmp/SilkLauncher-Android-release.apk" "/tmp/${VERSIONED_NAME}" --clobber
           else
-            gh release create "$LATEST_TAG" "/tmp/FalconLauncher-Android-release.apk" "/tmp/${VERSIONED_NAME}" \
-              --title "Falcon Launcher Android (Latest Build)" \
-              --notes "Latest automated Android build (arm64-v8a + x86_64) of Falcon Launcher + bundled Falcon C++20 Minecraft: Java Edition (26.4) client with Offline Account & customizable touch controls." \
+            gh release create "$LATEST_TAG" "/tmp/SilkLauncher-Android-release.apk" "/tmp/${VERSIONED_NAME}" \
+              --title "Silk Launcher Android (Latest Build)" \
+              --notes "Latest automated signed Android build (package sl.as.silklauncher, arm64-v8a + x86_64) of Silk Launcher + bundled C++20 Minecraft: Java Edition (26.4) client with Offline Account & customizable touch controls." \
               --prerelease
           fi

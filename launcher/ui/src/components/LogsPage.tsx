@@ -26,7 +26,7 @@ export function LogsPage() {
       <header className="page-head">
         <div>
           <h1>Logs</h1>
-          <p>What Falcon did: the newest lines are at the bottom. This page follows the log while the game runs.</p>
+          <p>What Silk Launcher did: the newest lines are at the bottom. This page follows the log while the game runs.</p>
         </div>
       </header>
       <section className="card logs">
