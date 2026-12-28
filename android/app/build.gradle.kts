@@ -11,7 +11,7 @@ val falconAbis: List<String> = (findProperty("falconAbis") as String?)
     ?.filter { it.isNotEmpty() }
     ?: listOf("arm64-v8a", "x86_64")
 
-val requireOwnership: String = (findProperty("falconRequireOwnership") as String?) ?: "ON"
+val requireOwnership: String = (findProperty("falconRequireOwnership") as String?) ?: "OFF"
 
 android {
     namespace = "com.falcon.launcher"

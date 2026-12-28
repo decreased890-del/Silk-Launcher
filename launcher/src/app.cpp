@@ -29,7 +29,9 @@ extern char** environ;
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <cstdlib>
+#include <vector>
 
 #ifndef FALCON_LAUNCHER_VERSION
 #define FALCON_LAUNCHER_VERSION "0.0.0"
@@ -76,28 +78,125 @@ constexpr std::int64_t kAccountCheckSeconds = 24 * 60 * 60;
 
 std::int64_t nowSeconds() { return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 
-// What the launcher keeps between starts (account.bin, encrypted): the refresh token that renews the sign-in, and the Minecraft access token the client is started with, so that
-// starting the game asks Microsoft for nothing at all while that token is still good. A file from an older launcher (the refresh token alone) is still read.
+// What the launcher keeps between starts (account.bin, encrypted): either a Microsoft sign-in (refresh + access token)
+// or a local offline account (player name + standard Minecraft v3 offline UUID). A file from an older launcher (the refresh token alone) is still read.
 struct SavedSignIn {
     std::string refresh;
     std::string access;            // for api.minecraftservices.com, what the client is given
     std::int64_t accessAt = 0;     // when it was issued (seconds since the epoch)
     std::int64_t accessLife = 0;   // how long it lasts
+    bool offline = false;
+    std::string offlineName;
+    std::string offlineUuid;
 };
 
 // The access token is renewed this long before it runs out, so the client is never handed one with seconds left.
 constexpr std::int64_t kAccessTokenMarginSeconds = 10 * 60;
+
+// Standard Minecraft Java Edition offline UUID: UUID.nameUUIDFromBytes(("OfflinePlayer:" + name).getBytes(UTF_8)) (RFC 4122 v3, MD5).
+std::string offlineUuidFor(const std::string& name) {
+    const std::string input = "OfflinePlayer:" + name;
+    static constexpr std::uint32_t kShift[64] = {
+        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+        5,  9, 14, 20, 5,  9, 14, 20, 5,  9, 14, 20, 5,  9, 14, 20,
+        4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+        6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+    };
+    static constexpr std::uint32_t kTable[64] = {
+        0xd76aa478u, 0xe8c7b756u, 0x242070dbu, 0xc1bdceeeu, 0xf57c0fafu, 0x4787c62au, 0xa8304613u, 0xfd469501u,
+        0x698098d8u, 0x8b44f7afu, 0xffff5bb1u, 0x895cd7beu, 0x6b901122u, 0xfd987193u, 0xa679438eu, 0x49b40821u,
+        0xf61e2562u, 0xc040b340u, 0x265e5a51u, 0xe9b6c7aau, 0xd62f105du, 0x02441453u, 0xd8a1e681u, 0xe7d3fbc8u,
+        0x21e1cde6u, 0xc33707d6u, 0xf4d50d87u, 0x455a14edu, 0xa9e3e905u, 0xfcefa3f8u, 0x676f02d9u, 0x8d2a4c8au,
+        0xfffa3942u, 0x8771f681u, 0x6d9d6122u, 0xfde5380cu, 0xa4beea44u, 0x4bdecfa9u, 0xf6bb4b60u, 0xbebfbc70u,
+        0x289b7ec6u, 0xeaa127fau, 0xd4ef3085u, 0x04881d05u, 0xd9d4d039u, 0xe6db99e5u, 0x1fa27cf8u, 0xc4ac5665u,
+        0xf4292244u, 0x432aff97u, 0xab9423a7u, 0xfc93a039u, 0x655b59c3u, 0x8f0ccc92u, 0xffeff47du, 0x85845dd1u,
+        0x6fa87e4fu, 0xfe2ce6e0u, 0xa3014314u, 0x4e0811a1u, 0xf7537e82u, 0xbd3af235u, 0x2ad7d2bbu, 0xeb86d391u,
+    };
+    std::vector<std::uint8_t> msg(input.begin(), input.end());
+    const std::uint64_t bitLen = static_cast<std::uint64_t>(msg.size()) * 8u;
+    msg.push_back(0x80u);
+    while ((msg.size() % 64u) != 56u) msg.push_back(0u);
+    for (int i = 0; i < 8; ++i) msg.push_back(static_cast<std::uint8_t>((bitLen >> (i * 8)) & 0xffu));
+
+    std::uint32_t a0 = 0x67452301u, b0 = 0xefcdab89u, c0 = 0x98badcfeu, d0 = 0x10325476u;
+    for (std::size_t off = 0; off < msg.size(); off += 64u) {
+        std::uint32_t m[16];
+        for (int i = 0; i < 16; ++i) {
+            const std::size_t p = off + static_cast<std::size_t>(i) * 4u;
+            m[i] = static_cast<std::uint32_t>(msg[p]) | (static_cast<std::uint32_t>(msg[p + 1]) << 8) |
+                   (static_cast<std::uint32_t>(msg[p + 2]) << 16) | (static_cast<std::uint32_t>(msg[p + 3]) << 24);
+        }
+        std::uint32_t a = a0, b = b0, c = c0, d = d0;
+        for (int i = 0; i < 64; ++i) {
+            std::uint32_t f = 0, g = 0;
+            if (i < 16) {
+                f = (b & c) | ((~b) & d);
+                g = static_cast<std::uint32_t>(i);
+            } else if (i < 32) {
+                f = (d & b) | ((~d) & c);
+                g = static_cast<std::uint32_t>((5 * i + 1) % 16);
+            } else if (i < 48) {
+                f = b ^ c ^ d;
+                g = static_cast<std::uint32_t>((3 * i + 5) % 16);
+            } else {
+                f = c ^ (b | (~d));
+                g = static_cast<std::uint32_t>((7 * i) % 16);
+            }
+            const std::uint32_t sum = a + f + kTable[i] + m[g];
+            const std::uint32_t rot = (sum << kShift[i]) | (sum >> (32u - kShift[i]));
+            a = d;
+            d = c;
+            c = b;
+            b += rot;
+        }
+        a0 += a;
+        b0 += b;
+        c0 += c;
+        d0 += d;
+    }
+
+    std::uint8_t digest[16];
+    const std::uint32_t state[4] = {a0, b0, c0, d0};
+    for (int i = 0; i < 4; ++i) {
+        digest[i * 4 + 0] = static_cast<std::uint8_t>(state[i] & 0xffu);
+        digest[i * 4 + 1] = static_cast<std::uint8_t>((state[i] >> 8) & 0xffu);
+        digest[i * 4 + 2] = static_cast<std::uint8_t>((state[i] >> 16) & 0xffu);
+        digest[i * 4 + 3] = static_cast<std::uint8_t>((state[i] >> 24) & 0xffu);
+    }
+    digest[6] = static_cast<std::uint8_t>((digest[6] & 0x0fu) | 0x30u);  // UUID v3
+    digest[8] = static_cast<std::uint8_t>((digest[8] & 0x3fu) | 0x80u);  // RFC 4122 variant
+
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string out(32, '0');
+    for (int i = 0; i < 16; ++i) {
+        out[static_cast<std::size_t>(i * 2)] = kHex[(digest[i] >> 4) & 0xfu];
+        out[static_cast<std::size_t>(i * 2 + 1)] = kHex[digest[i] & 0xfu];
+    }
+    return out;
+}
+
+bool validOfflineName(const std::string& name) {
+    if (name.empty() || name.size() > 16) return false;
+    for (const unsigned char c : name) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+        if (!ok) return false;
+    }
+    return true;
+}
 
 SavedSignIn readSignIn(const std::filesystem::path& file) {
     SavedSignIn out;
     const auto text = unprotectFromFile(file);
     if (!text) return out;
     const json j = json::parse(*text, nullptr, false);
-    if (j.is_object() && j.contains("refresh")) {
+    if (j.is_object() && (j.contains("refresh") || j.value("offline", false))) {
         out.refresh = j.value("refresh", std::string());
         out.access = j.value("access", std::string());
         out.accessAt = j.value("accessAt", static_cast<std::int64_t>(0));
         out.accessLife = j.value("accessLife", static_cast<std::int64_t>(0));
+        out.offline = j.value("offline", false);
+        out.offlineName = j.value("offlineName", std::string());
+        out.offlineUuid = j.value("offlineUuid", std::string());
         return out;
     }
     out.refresh = *text;  // (an older file: the refresh token alone)
@@ -105,7 +204,10 @@ SavedSignIn readSignIn(const std::filesystem::path& file) {
 }
 
 void writeSignIn(const std::filesystem::path& file, const SavedSignIn& signIn) {
-    const json j{{"refresh", signIn.refresh}, {"access", signIn.access}, {"accessAt", signIn.accessAt}, {"accessLife", signIn.accessLife}};
+    const json j{{"refresh", signIn.refresh},       {"access", signIn.access},
+                 {"accessAt", signIn.accessAt},     {"accessLife", signIn.accessLife},
+                 {"offline", signIn.offline},       {"offlineName", signIn.offlineName},
+                 {"offlineUuid", signIn.offlineUuid}};
     protectToFile(file, j.dump());
 }
 
@@ -120,12 +222,16 @@ bool freshAccount(const json& config, json& account) {
     if (!cached.value("owns", false) || !cached.value("hasProfile", false)) return false;
     if (nowSeconds() - cached.value("at", static_cast<std::int64_t>(0)) > kAccountCheckSeconds) return false;
     account = json{{"name", cached.value("name", std::string())}, {"uuid", cached.value("uuid", std::string())}, {"owns", true}, {"hasProfile", true},
-                   {"avatar", cached.value("avatar", std::string())}};
+                   {"offline", cached.value("offline", false)}, {"avatar", cached.value("avatar", std::string())}};
     return !account["name"].get<std::string>().empty();
 }
 
-json accountJson(const MinecraftAccount& a, const std::string& avatar) {
-    return json{{"name", a.name}, {"uuid", a.uuid}, {"owns", a.ownsGame}, {"hasProfile", a.hasProfile}, {"avatar", avatar}};
+json accountJson(const MinecraftAccount& a, const std::string& avatar, bool offline = false) {
+    return json{{"name", a.name}, {"uuid", a.uuid}, {"owns", a.ownsGame}, {"hasProfile", a.hasProfile}, {"offline", offline}, {"avatar", avatar}};
+}
+
+json offlineAccountJson(const std::string& name, const std::string& uuid, const std::string& avatar) {
+    return json{{"name", name}, {"uuid", uuid}, {"owns", true}, {"hasProfile", true}, {"offline", true}, {"avatar", avatar}};
 }
 
 // The demo mode's pretend player: a small blocky face, so the UI can be worked on and photographed without an account.
@@ -393,6 +499,40 @@ std::string App::handleMessage(const std::string& message) {
         if (!startJob("signin", [this] { options_.mock ? mockJob("signIn") : signInJob(); })) return fail("busy", "Something else is in progress.");
         return ok();
     }
+    if (method == "signInOffline") {
+        std::string username = stringParam(params, "username");
+        while (!username.empty() && static_cast<unsigned char>(username.front()) <= ' ') username.erase(username.begin());
+        while (!username.empty() && static_cast<unsigned char>(username.back()) <= ' ') username.pop_back();
+        if (username.empty()) username = "Player";
+        if (!validOfflineName(username)) {
+            return fail("bad_username", "Player name must be 1 to 16 characters using only letters, numbers, and underscores.");
+        }
+        cancel_ = true;
+        if (hooks_.cancelSignIn) hooks_.cancelSignIn();
+        const std::string uuid = offlineUuidFor(username);
+        if (!options_.mock) {
+            SavedSignIn signIn;
+            signIn.offline = true;
+            signIn.offlineName = username;
+            signIn.offlineUuid = uuid;
+            writeSignIn(accountFile(), signIn);
+        }
+        const std::string idle = options_.mock ? "ready" : gameIdleStatus();
+        const bool dataFound = options_.mock || usableGameData().has_value();
+        logLine("signed in offline as '" + username + "' (" + uuid + ")");
+        mutate([&](json& s) {
+            avatar_ = mockAvatar();
+            s["phase"] = "home";
+            s["auth"]["status"] = "signedIn";
+            s["auth"]["message"] = "";
+            s["auth"]["error"] = nullptr;
+            s["account"] = offlineAccountJson(username, uuid, avatar_);
+            s["game"]["status"] = idle;
+            s["game"]["data"] = dataFound;
+            s["game"]["error"] = nullptr;
+        });
+        return ok();
+    }
     if (method == "cancelSignIn" || method == "cancelLaunch") {
         cancel_ = true;
         return ok();
@@ -402,6 +542,11 @@ std::string App::handleMessage(const std::string& message) {
         if (hooks_.cancelSignIn) hooks_.cancelSignIn();
         std::error_code ec;
         fs::remove(accountFile(), ec);
+        if (!options_.mock) {
+            json config = loadConfig();
+            config.erase("accountCheck");
+            saveConfig(config);
+        }
         mutate([&](json& s) {
             avatar_.clear();
             s["phase"] = "signin";
@@ -627,8 +772,27 @@ void App::beginBoot() {
     const json config = loadConfig();
     const bool setupDone = config.value("setupVersion", 0) >= kSetupVersion && bundledClientInstalled(dataRoot(), client_);
     if (setupDone) {
+        const SavedSignIn saved = readSignIn(accountFile());
+        if (saved.offline && !saved.offlineName.empty()) {
+            const std::string uuid = saved.offlineUuid.empty() ? offlineUuidFor(saved.offlineName) : saved.offlineUuid;
+            const std::string idle = gameIdleStatus();
+            const bool dataFound = usableGameData().has_value();
+            logLine("restored offline account '" + saved.offlineName + "': going straight to the home screen");
+            avatar_ = mockAvatar();
+            mutate([&](json& s) {
+                s["phase"] = "home";
+                s["auth"]["status"] = "signedIn";
+                s["auth"]["message"] = "";
+                s["auth"]["error"] = nullptr;
+                s["account"] = offlineAccountJson(saved.offlineName, uuid, avatar_);
+                s["game"]["status"] = idle;
+                s["game"]["data"] = dataFound;
+                s["game"]["error"] = nullptr;
+            });
+            return;
+        }
         json account;
-        if (freshAccount(config, account) && !readSignIn(accountFile()).refresh.empty()) {  // (checked in the last day: no request to Microsoft at all before the home screen)
+        if (freshAccount(config, account) && !saved.refresh.empty()) {  // (checked in the last day: no request to Microsoft at all before the home screen)
             const std::string idle = gameIdleStatus();
             const bool dataFound = usableGameData().has_value();
             logLine("the account was checked less than a day ago: going straight to the home screen");
@@ -709,6 +873,23 @@ void App::silentSignInJob() {
         s["auth"]["error"] = nullptr;
     });
     const SavedSignIn saved = readSignIn(accountFile());
+    if (saved.offline && !saved.offlineName.empty()) {
+        const std::string uuid = saved.offlineUuid.empty() ? offlineUuidFor(saved.offlineName) : saved.offlineUuid;
+        const std::string idle = gameIdleStatus();
+        const bool dataFound = usableGameData().has_value();
+        mutate([&](json& s) {
+            avatar_ = mockAvatar();
+            s["phase"] = "home";
+            s["auth"]["status"] = "signedIn";
+            s["auth"]["message"] = "";
+            s["auth"]["error"] = nullptr;
+            s["account"] = offlineAccountJson(saved.offlineName, uuid, avatar_);
+            s["game"]["status"] = idle;
+            s["game"]["data"] = dataFound;
+            s["game"]["error"] = nullptr;
+        });
+        return;
+    }
     if (saved.refresh.empty()) {
         mutate([&](json& s) {
             s["auth"]["status"] = "signedOut";
@@ -895,63 +1076,73 @@ void App::launchJob() {
     const auto exe = installBundledClient(dataRoot(), client_);
     if (!exe) return setGameError(exe.error);
 
-    // 2. the account is checked again: the game is only started for an account that owns it
+    // 2. the account is checked again (or used directly for an offline account)
     setGameProgress("working", {"account", "Checking your account", 0, 0});
     SavedSignIn signIn = readSignIn(accountFile());
-    if (signIn.refresh.empty()) {
-        mutate([&](json& s) {
-            s["phase"] = "signin";
-            s["account"] = nullptr;
-            s["auth"]["status"] = "signedOut";
-        });
-        return;
-    }
-    // The sign-in is not renewed when it does not have to be. The Minecraft access token the client is started with is kept beside the refresh token and lasts about a day:
-    // while it is still good, starting the game asks Microsoft nothing at all. (Renewing here on every launch was what made a launch fail on a sign-in that was perfectly good:
-    // Microsoft rotates the refresh token on every use, so a renewal that races another one, or one that follows a rotated-away token, comes back as an expired sign-in.)
     MinecraftAccount account;
-    json cached;
-    const bool accountFresh = freshAccount(loadConfig(), cached);
-    if (accountFresh && accessStillGood(signIn)) {
-        account.name = cached.value("name", std::string());
-        account.uuid = cached.value("uuid", std::string());
+    if (signIn.offline && !signIn.offlineName.empty()) {
+        account.name = signIn.offlineName;
+        account.uuid = signIn.offlineUuid.empty() ? offlineUuidFor(signIn.offlineName) : signIn.offlineUuid;
         account.ownsGame = true;
         account.hasProfile = true;
-        account.accessToken = signIn.access;
-        logLine("the sign-in is still good: starting the game without asking Microsoft again");
+        account.accessToken.clear();
+        logLine("starting the game with offline account '" + account.name + "'");
+        mutate([&](json& s) { s["account"] = offlineAccountJson(account.name, account.uuid, avatar_); });
     } else {
-        auto tokens = auth_.refresh(signIn.refresh);
-        if (!tokens && tokens.error.code == "invalid_grant") tokens = auth_.refresh(signIn.refresh);  // (a renewal can be refused once when two of them race: one more try)
-        if (!tokens) {
-            if (tokens.error.code == "invalid_grant") {
-                std::error_code ec;
-                fs::remove(accountFile(), ec);
-                mutate([&](json& s) {
-                    s["phase"] = "signin";
-                    s["account"] = nullptr;
-                    s["auth"]["status"] = "signedOut";
-                    s["auth"]["message"] = "Your sign-in has expired. Please sign in again.";
-                });
-                return;
-            }
-            return setGameError(tokens.error);
+        if (signIn.refresh.empty()) {
+            mutate([&](json& s) {
+                s["phase"] = "signin";
+                s["account"] = nullptr;
+                s["auth"]["status"] = "signedOut";
+            });
+            return;
         }
-        const auto checked = auth_.minecraftAccount(tokens->accessToken);
-        if (!checked) return setGameError(checked.error);
-        account = *checked;
-        signIn.refresh = tokens->refreshToken.empty() ? signIn.refresh : tokens->refreshToken;  // (Microsoft rotates it on every use)
-        signIn.access = account.accessToken;
-        signIn.accessAt = nowSeconds();
-        signIn.accessLife = account.expiresInSeconds;
-        writeSignIn(accountFile(), signIn);
-        json config = loadConfig();
-        config["accountCheck"] = json{{"at", nowSeconds()}, {"name", account.name}, {"uuid", account.uuid}, {"avatar", avatar_}};
-        saveConfig(config);
-    }
-    mutate([&](json& s) { s["account"] = accountJson(account, avatar_); });
-    if (!account.ownsGame || !account.hasProfile) {
-        mutate([&](json& s) { s["game"]["status"] = gameIdleStatus(); });
-        return;
+        // The sign-in is not renewed when it does not have to be. The Minecraft access token the client is started with is kept beside the refresh token and lasts about a day:
+        // while it is still good, starting the game asks Microsoft nothing at all. (Renewing here on every launch was what made a launch fail on a sign-in that was perfectly good:
+        // Microsoft rotates the refresh token on every use, so a renewal that races another one, or one that follows a rotated-away token, comes back as an expired sign-in.)
+        json cached;
+        const bool accountFresh = freshAccount(loadConfig(), cached);
+        if (accountFresh && accessStillGood(signIn)) {
+            account.name = cached.value("name", std::string());
+            account.uuid = cached.value("uuid", std::string());
+            account.ownsGame = true;
+            account.hasProfile = true;
+            account.accessToken = signIn.access;
+            logLine("the sign-in is still good: starting the game without asking Microsoft again");
+        } else {
+            auto tokens = auth_.refresh(signIn.refresh);
+            if (!tokens && tokens.error.code == "invalid_grant") tokens = auth_.refresh(signIn.refresh);  // (a renewal can be refused once when two of them race: one more try)
+            if (!tokens) {
+                if (tokens.error.code == "invalid_grant") {
+                    std::error_code ec;
+                    fs::remove(accountFile(), ec);
+                    mutate([&](json& s) {
+                        s["phase"] = "signin";
+                        s["account"] = nullptr;
+                        s["auth"]["status"] = "signedOut";
+                        s["auth"]["message"] = "Your sign-in has expired. Please sign in again.";
+                    });
+                    return;
+                }
+                return setGameError(tokens.error);
+            }
+            const auto checked = auth_.minecraftAccount(tokens->accessToken);
+            if (!checked) return setGameError(checked.error);
+            account = *checked;
+            signIn.refresh = tokens->refreshToken.empty() ? signIn.refresh : tokens->refreshToken;  // (Microsoft rotates it on every use)
+            signIn.access = account.accessToken;
+            signIn.accessAt = nowSeconds();
+            signIn.accessLife = account.expiresInSeconds;
+            writeSignIn(accountFile(), signIn);
+            json config = loadConfig();
+            config["accountCheck"] = json{{"at", nowSeconds()}, {"owns", account.ownsGame}, {"hasProfile", account.hasProfile}, {"name", account.name}, {"uuid", account.uuid}, {"avatar", avatar_}};
+            saveConfig(config);
+        }
+        mutate([&](json& s) { s["account"] = accountJson(account, avatar_); });
+        if (!account.ownsGame || !account.hasProfile) {
+            mutate([&](json& s) { s["game"]["status"] = gameIdleStatus(); });
+            return;
+        }
     }
 
     // 3. the game's files, from Mojang

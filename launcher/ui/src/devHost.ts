@@ -161,6 +161,19 @@ export function createDevHost(deliver: (message: unknown) => void): { send: (mes
         }, 1200);
         return;
       }
+      if (request.method === 'signInOffline') {
+        const name = String(request.params?.username ?? 'Player').trim() || 'Player';
+        state = {
+          ...state,
+          phase: 'home',
+          auth: { ...state.auth, status: 'signedIn', message: '', error: null },
+          account: { name, uuid: '00000000000030008000000000000000', owns: true, hasProfile: true, offline: true, avatar: '' },
+          game: { ...state.game, status: 'ready', error: null },
+        };
+        deliver({ event: 'state', state });
+        deliver({ id: request.id, ok: true, result: {} });
+        return;
+      }
       if (request.method === 'enableShader') {
         const packId = String(request.params?.id ?? '');
         state = { ...state, shaders: { ...state.shaders, enabled: packId } };

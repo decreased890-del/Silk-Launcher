@@ -120,8 +120,8 @@ function Overview({ state }: { state: LauncherState }) {
               <Avatar name={account.name} avatar={account.avatar} size={56} />
               <div>
                 <div className="account-name">{account.name}</div>
-                <div className="owns">
-                  <Check size={13} /> Owns Java Edition
+                <div className={`owns ${account.offline ? 'offline' : ''}`}>
+                  <Check size={13} /> {account.offline ? 'Offline account' : 'Owns Java Edition'}
                 </div>
               </div>
             </div>
@@ -133,6 +133,9 @@ function Overview({ state }: { state: LauncherState }) {
             </dl>
             <div className="btn-row">
               <CopyButton text={dashedUuid(account.uuid)} label="Copy ID" />
+              <button className="btn small" onClick={() => void call('signOut')}>
+                Switch account
+              </button>
             </div>
           </section>
         )}

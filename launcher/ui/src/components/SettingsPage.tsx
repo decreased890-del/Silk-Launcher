@@ -31,11 +31,28 @@ export function SettingsPage({ state }: { state: LauncherState }) {
   const isAndroid = state.app.platform === 'android';
   const [androidCfg, setAndroidCfg] = useState<AndroidSettings>(() => getAndroidSettings());
   const [resetDone, setResetDone] = useState(false);
+  const [offlineDraft, setOfflineDraft] = useState(account?.name ?? 'Player');
+  const [offlineStatus, setOfflineStatus] = useState('');
 
   const updateAndroid = <K extends keyof AndroidSettings>(key: K, value: AndroidSettings[K]) => {
     const next = { ...androidCfg, [key]: value };
     setAndroidCfg(next);
     saveAndroidSettings(next);
+  };
+
+  const saveOfflineName = async () => {
+    const trimmed = offlineDraft.trim();
+    if (!/^[A-Za-z0-9_]{1,16}$/.test(trimmed)) {
+      setOfflineStatus('Use 1–16 letters, numbers, or _');
+      return;
+    }
+    try {
+      await call('signInOffline', { username: trimmed });
+      setOfflineStatus('Saved');
+      setTimeout(() => setOfflineStatus(''), 1800);
+    } catch (err) {
+      setOfflineStatus(err instanceof Error ? err.message : 'Could not update name');
+    }
   };
 
   return (
@@ -163,7 +180,7 @@ export function SettingsPage({ state }: { state: LauncherState }) {
               <Avatar name={account.name} avatar={account.avatar} size={40} />
               <div>
                 <div className="setting-title">{account.name}</div>
-                <div className="setting-desc">Signed in with Microsoft</div>
+                <div className="setting-desc">{account.offline ? 'Offline account' : 'Signed in with Microsoft'}</div>
               </div>
             </div>
             <div className="setting-control">
@@ -172,6 +189,30 @@ export function SettingsPage({ state }: { state: LauncherState }) {
               </button>
             </div>
           </div>
+          {account.offline && (
+            <Row title="Change offline player name" description={offlineStatus || '1–16 characters (letters, numbers, underscore).'}>
+              <div className="offline-rename">
+                <input
+                  className="offline-input small"
+                  type="text"
+                  maxLength={16}
+                  value={offlineDraft}
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  aria-label="Offline player name"
+                  onChange={(e) => {
+                    setOfflineDraft(e.target.value);
+                    if (offlineStatus) setOfflineStatus('');
+                  }}
+                />
+                <button className="btn small brand" onClick={() => void saveOfflineName()}>
+                  Save
+                </button>
+              </div>
+            </Row>
+          )}
         </section>
       )}
 

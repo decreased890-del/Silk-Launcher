@@ -51,7 +51,7 @@ function AccountMenu({ account }: { account: Account }) {
             <Avatar name={account.name} avatar={account.avatar} size={40} />
             <div className="popover-who">
               <strong>{account.name}</strong>
-              <span>Minecraft: Java Edition</span>
+              <span>{account.offline ? 'Offline account' : 'Minecraft: Java Edition'}</span>
             </div>
           </div>
           <button

@@ -862,7 +862,7 @@ target_sources(falcon_core PRIVATE "${FALCON_MARK_CPP}")
 # Android native shared library (Launcher core + bundled Falcon client + JNI bridge)
 # ---------------------------------------------------------------------------
 if(ANDROID)
-    option(FALCON_ANDROID_REQUIRE_OWNERSHIP "Verify Minecraft: Java Edition ownership when launching on Android (matches desktop release launcher)" ON)
+    option(FALCON_ANDROID_REQUIRE_OWNERSHIP "Verify Minecraft: Java Edition ownership when launching on Android (OFF allows offline accounts)" OFF)
     add_library(falcon_android SHARED
         android/cpp/falcon_android_jni.cpp
         src/main.cpp
