@@ -572,7 +572,7 @@ std::vector<std::string> GameSession::debugLines() const {
 void GameSession::refreshSystemLines() {
     if (systemMemory_.total == 0) systemMemory_ = systemMemory();
     if (!gpuLines_.empty()) return;
-    const auto glString = [](GLenum name) {
+    const auto glString = [](gl::GLenum name) {
         const char* text = reinterpret_cast<const char*>(gl::GetString(name));
         return std::string(text != nullptr ? text : "");
     };

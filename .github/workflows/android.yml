@@ -75,11 +75,16 @@ jobs:
           with open("/tmp/gradle-build.log", errors="replace") as f:
               lines = f.readlines()
           hits = []
+          # Pass 1: exact compiler / linker / Kotlin / CMake error lines (never huge command lines)
           for i, l in enumerate(lines):
-              if re.search(r'(\berror:|FAILED:|FAILURE:|e: file://|CMake Error|ld\.lld:|undefined symbol|Execution failed for task)', l, re.I):
+              if len(l) > 450:
+                  continue
+              if re.search(r'(:\d+:\d+:\s*(fatal )?error:|\be:\s+file://|ld\.lld:\s*error:|undefined symbol:|duplicate symbol:|CMake Error|Execution failed for task|AAPT:\s*error:|R8:|Missing class)', l):
                   start = max(0, i - 1)
-                  end = min(len(lines), i + 4)
-                  hits.append("".join(lines[start:end]).strip())
+                  end = min(len(lines), i + 5)
+                  block = "".join(x for x in lines[start:end] if len(x) <= 450).strip()
+                  if block:
+                      hits.append(block)
           seen = set()
           emitted = 0
           for h in hits:
@@ -90,7 +95,8 @@ jobs:
               emitted += 1
               if emitted >= 8: break
           if emitted == 0:
-              tail = "".join(lines[-40:]).replace("%", "%25").replace("\r", "").replace("\n", "%0A")[:1500]
+              tail = "".join(x for x in lines[-60:] if len(x) <= 450)[-1400:]
+              tail = tail.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
               print(f"::error title=BuildTail::{tail}")
           PY
             exit 1

@@ -5,6 +5,10 @@
 // windowing, EGL/GLES3, Vulkan surface creation, and touch/hardware input live in src/platform/window.cpp
 // and src/platform/android_bridge.cpp on Android.
 
+#if defined(__ANDROID__) && !defined(GLFW_INCLUDE_NONE)
+#include <GLES3/gl3.h>
+#endif
+
 #define GLFW_TRUE  1
 #define GLFW_FALSE 0
 
