@@ -10,7 +10,7 @@ import java.io.File
 
 /**
  * Manages multiple named MJLauncher-compatible control layouts stored under
- * `<falconData>/control_layouts/*.json`, with seamless migration from legacy `touch_controls.json`.
+ * `<falconData>/control_layouts/` as `.json` files, with seamless migration from legacy `touch_controls.json`.
  */
 object ControlLayoutManager {
 

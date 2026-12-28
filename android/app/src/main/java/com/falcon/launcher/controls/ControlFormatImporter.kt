@@ -72,7 +72,7 @@ object ControlFormatImporter {
         put("CHAT", SpecialKeycodes.SPECIAL_CHAT)
     }
 
-    /** Strip // line comments and /* block comments */ safely outside quoted JSON strings. */
+    /** Strip single-line and multi-line comments safely outside quoted JSON strings. */
     fun stripJsonComments(raw: String): String {
         val sb = StringBuilder(raw.length)
         var i = 0
