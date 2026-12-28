@@ -52,26 +52,140 @@ jobs:
 
       - name: Prepare Signing Keystore
         env:
-          KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 || secrets.KEYSTORE_BASE64 || secrets.ANDROID_KEYSTORE_BASE64 || secrets.RELEASE_KEYSTORE_BASE64 || secrets.SIGNING_KEY || secrets.KEYSTORE }}
+          DEBUG_KS_B64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          DEBUG_KS_PASS: ${{ secrets.DEBUG_KEYSTORE_PASSWORD || secrets.DEBUG_STORE_PASSWORD }}
+          DEBUG_KS_ALIAS: ${{ secrets.DEBUG_KEY_ALIAS }}
+          DEBUG_KS_KEYPASS: ${{ secrets.DEBUG_KEY_PASSWORD }}
+          PRIMARY_KS_B64: ${{ secrets.KEYSTORE_BASE64 || secrets.ANDROID_KEYSTORE_BASE64 || secrets.RELEASE_KEYSTORE_BASE64 || secrets.SIGNING_KEY || secrets.KEYSTORE }}
+          PRIMARY_KS_PASS: ${{ secrets.KEYSTORE_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD || secrets.STORE_PASSWORD }}
+          PRIMARY_KS_ALIAS: ${{ secrets.KEY_ALIAS || secrets.ANDROID_KEY_ALIAS || secrets.ALIAS }}
+          PRIMARY_KS_KEYPASS: ${{ secrets.KEY_PASSWORD || secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > /tmp/silk-signing.keystore
-            if [ ! -s /tmp/silk-signing.keystore ]; then
-              echo "::error::Decoded /tmp/silk-signing.keystore is empty! Check your keystore Repository Secret."
-              exit 1
-            fi
-            echo "KEYSTORE_FILE=/tmp/silk-signing.keystore" >> "$GITHUB_ENV"
-            echo "::notice title=CustomSigning::Signing keystore decoded ($(stat -c%s /tmp/silk-signing.keystore) bytes)"
-          else
-            echo "::warning title=DefaultDebugKey::No signing keystore secret found; using default Gradle debug keystore."
-          fi
+          cat > /tmp/CheckKeystore.java <<'JAVA'
+          import java.io.*;
+          import java.nio.file.*;
+          import java.security.*;
+          import java.security.cert.X509Certificate;
+          import java.util.*;
+
+          public class CheckKeystore {
+              static String trimLine(String s) {
+                  if (s == null) return "";
+                  return s.replace("\r", "").replace("\n", "");
+              }
+
+              static boolean tryCandidate(String label, String b64, List<String> storePasses,
+                                          List<String> aliases, List<String> keyPasses,
+                                          Path outFile, Path envFile) throws Exception {
+                  if (b64 == null || b64.trim().isEmpty()) return false;
+                  byte[] decoded = Base64.getDecoder().decode(b64.replaceAll("\\s+", ""));
+                  if (decoded.length == 0) return false;
+                  Files.write(outFile, decoded);
+
+                  LinkedHashSet<String> spSet = new LinkedHashSet<>();
+                  for (String p : storePasses) {
+                      String t = trimLine(p);
+                      if (!t.isEmpty()) spSet.add(t);
+                  }
+
+                  for (String sp : spSet) {
+                      KeyStore ks;
+                      try {
+                          ks = KeyStore.getInstance(outFile.toFile(), sp.toCharArray());
+                      } catch (Exception e) {
+                          continue;
+                      }
+                      LinkedHashSet<String> aliasSet = new LinkedHashSet<>();
+                      for (String a : aliases) {
+                          String t = trimLine(a);
+                          if (!t.isEmpty()) aliasSet.add(t);
+                      }
+                      Enumeration<String> en = ks.aliases();
+                      while (en.hasMoreElements()) {
+                          String a = en.nextElement();
+                          if (ks.isKeyEntry(a)) aliasSet.add(a);
+                      }
+
+                      LinkedHashSet<String> kpSet = new LinkedHashSet<>();
+                      for (String k : keyPasses) {
+                          String t = trimLine(k);
+                          if (!t.isEmpty()) kpSet.add(t);
+                      }
+                      kpSet.add(sp);
+
+                      for (String al : aliasSet) {
+                          if (!ks.containsAlias(al) || !ks.isKeyEntry(al)) continue;
+                          for (String kp : kpSet) {
+                              try {
+                                  Key key = ks.getKey(al, kp.toCharArray());
+                                  if (key == null) continue;
+                                  X509Certificate cert = (X509Certificate) ks.getCertificate(al);
+                                  String subj = cert != null ? cert.getSubjectX500Principal().getName() : "unknown";
+                                  StringBuilder sb = new StringBuilder();
+                                  sb.append("KEYSTORE_FILE=").append(outFile.toAbsolutePath()).append("\n");
+                                  sb.append("KEYSTORE_PASSWORD=").append(sp).append("\n");
+                                  sb.append("KEY_ALIAS=").append(al).append("\n");
+                                  sb.append("KEY_PASSWORD=").append(kp).append("\n");
+                                  Files.writeString(envFile, sb.toString(), StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+                                  System.out.println("::notice title=CustomSigning::Verified " + label + " (" + decoded.length + " bytes, subject=" + subj + ")");
+                                  return true;
+                              } catch (Exception ignored) {
+                              }
+                          }
+                      }
+                  }
+                  System.out.println("::warning title=KeystoreSkipped::Candidate " + label + " (" + decoded.length + " bytes) could not be unlocked with provided credentials; trying fallback.");
+                  Files.deleteIfExists(outFile);
+                  return false;
+              }
+
+              public static void main(String[] args) throws Exception {
+                  Path out = Paths.get("/tmp/silk-signing.keystore");
+                  Path ghEnv = Paths.get(System.getenv("GITHUB_ENV"));
+
+                  String dB64 = System.getenv("DEBUG_KS_B64");
+                  String dPass = System.getenv("DEBUG_KS_PASS");
+                  String dAlias = System.getenv("DEBUG_KS_ALIAS");
+                  String dKeyPass = System.getenv("DEBUG_KS_KEYPASS");
+
+                  String pB64 = System.getenv("PRIMARY_KS_B64");
+                  String pPass = System.getenv("PRIMARY_KS_PASS");
+                  String pAlias = System.getenv("PRIMARY_KS_ALIAS");
+                  String pKeyPass = System.getenv("PRIMARY_KS_KEYPASS");
+
+                  boolean ok = tryCandidate(
+                      "DEBUG_KEYSTORE_BASE64",
+                      dB64,
+                      Arrays.asList(dPass, "android", pPass),
+                      Arrays.asList(dAlias, "androiddebugkey", pAlias),
+                      Arrays.asList(dKeyPass, "android", dPass, pKeyPass, pPass),
+                      out, ghEnv
+                  );
+                  if (!ok) {
+                      ok = tryCandidate(
+                          "KEYSTORE_BASE64",
+                          pB64,
+                          Arrays.asList(pPass, "android", dPass),
+                          Arrays.asList(pAlias, dAlias),
+                          Arrays.asList(pKeyPass, pPass, "android"),
+                          out, ghEnv
+                      );
+                  }
+                  if (!ok && ((dB64 != null && !dB64.trim().isEmpty()) || (pB64 != null && !pB64.trim().isEmpty()))) {
+                      System.err.println("::error title=KeystoreAuthFailed::Signing keystore secret is present but could not be unlocked with the configured password/alias secrets.");
+                      System.exit(1);
+                  }
+                  if (!ok) {
+                      System.out.println("::warning title=DefaultDebugKey::No signing keystore secret found; using default Gradle debug keystore.");
+                  }
+              }
+          }
+          JAVA
+          java /tmp/CheckKeystore.java
+          rm -f /tmp/CheckKeystore.java
 
       - name: Build Debug APK
         working-directory: android
-        env:
-          KEYSTORE_PASSWORD: ${{ secrets.DEBUG_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD || secrets.STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.DEBUG_KEY_ALIAS || secrets.KEY_ALIAS || secrets.ANDROID_KEY_ALIAS || secrets.ALIAS }}
-          KEY_PASSWORD: ${{ secrets.DEBUG_KEY_PASSWORD || secrets.KEY_PASSWORD || secrets.ANDROID_KEY_PASSWORD || secrets.KEYSTORE_PASSWORD }}
         run: |
           set -o pipefail
           OK=0
@@ -144,8 +258,10 @@ jobs:
               assert "lib/arm64-v8a/libfalcon_android.so" in names, "missing arm64-v8a .so"
               assert "lib/x86_64/libfalcon_android.so" in names, "missing x86_64 .so"
               html = z.read("assets/launcher/index.html").decode("utf-8", errors="replace")
-              assert "Continue with Offline Account" in html, "offline UI missing in APK index.html!"
+              assert "CONTINUE OFFLINE" in html, "offline UI missing in APK index.html!"
               assert "Silk Launcher" in html, "Silk Launcher branding missing in APK index.html!"
+              assert "INSTALL & PLAY" in html, "Install & Play button missing in APK index.html!"
+              assert "data:image/jpeg;base64," in html, "Horizon wallpaper missing in APK index.html!"
               print(f"::notice title=ApkVerified::Verified Silk Launcher Debug APK ({os.path.getsize(apk)} bytes, sl.as.silklauncher, arm64-v8a + x86_64 .so)")
           PY
 
