@@ -18,7 +18,7 @@ add_custom_command(OUTPUT "${falcon_cacert}"
     COMMAND ${CMAKE_COMMAND} "-DIN=${CMAKE_SOURCE_DIR}/certs/cacert.pem" "-DOUT=${falcon_cacert}" -P "${CMAKE_CURRENT_LIST_DIR}/embed_certs.cmake"
     DEPENDS "${CMAKE_SOURCE_DIR}/certs/cacert.pem" "${CMAKE_CURRENT_LIST_DIR}/embed_certs.cmake"
     VERBATIM)
-target_sources(falcon_base PRIVATE src/platform/tls_mbed.cpp src/platform/http1.cpp "${falcon_cacert}")
+target_sources(falcon_base PRIVATE src/platform/tls_mbed.cpp "${falcon_cacert}")
 target_include_directories(falcon_base PRIVATE "${CMAKE_BINARY_DIR}/generated")
 target_compile_definitions(falcon_base PUBLIC FALCON_USE_MBEDTLS=1)
 target_link_libraries(falcon_base PUBLIC mbedtls mbedx509 mbedcrypto)

@@ -5,6 +5,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 concurrency:
   group: android-${{ github.ref }}
   cancel-in-progress: true
@@ -50,7 +53,35 @@ jobs:
       - name: Build Debug & Release APKs
         working-directory: android
         run: |
-          gradle assembleDebug assembleRelease --stacktrace
+          set -o pipefail
+          if ! gradle assembleDebug assembleRelease --stacktrace --console=plain 2>&1 | tee /tmp/gradle-build.log; then
+            echo "=== Capturing build error summary ==="
+            python3 - <<'PY'
+          import re
+          with open("/tmp/gradle-build.log", errors="replace") as f:
+              lines = f.readlines()
+          hits = []
+          for i, l in enumerate(lines):
+              if re.search(r'(\berror:|FAILED:|FAILURE:|e: file://|CMake Error|ld\.lld:|undefined symbol|Execution failed for task)', l, re.I):
+                  start = max(0, i - 1)
+                  end = min(len(lines), i + 4)
+                  hits.append("".join(lines[start:end]).strip())
+          # Deduplicate and emit top 8 errors as GitHub Actions annotations
+          seen = set()
+          emitted = 0
+          for h in hits:
+              if h in seen: continue
+              seen.add(h)
+              msg = h.replace("%", "%25").replace("\r", "").replace("\n", "%0A")[:1200]
+              print(f"::error title=BuildFailure::{msg}")
+              emitted += 1
+              if emitted >= 8: break
+          if emitted == 0:
+              tail = "".join(lines[-40:]).replace("%", "%25").replace("\r", "").replace("\n", "%0A")[:1500]
+              print(f"::error title=BuildTail::{tail}")
+          PY
+            exit 1
+          fi
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
@@ -63,3 +94,22 @@ jobs:
         with:
           name: FalconLauncher-Android-release
           path: android/app/build/outputs/apk/release/*.apk
+
+      - name: Publish Direct Download APK Release
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RELEASE_APK="android/app/build/outputs/apk/release/app-release.apk"
+          DEBUG_APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          cp "$RELEASE_APK" /tmp/FalconLauncher-Android-release.apk
+          cp "$DEBUG_APK" /tmp/FalconLauncher-Android-debug.apk
+          TAG="android-latest"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" /tmp/FalconLauncher-Android-release.apk /tmp/FalconLauncher-Android-debug.apk --clobber
+          else
+            gh release create "$TAG" /tmp/FalconLauncher-Android-release.apk /tmp/FalconLauncher-Android-debug.apk \
+              --title "Falcon Launcher Android (Latest Build)" \
+              --notes "Latest automated Android build of Falcon Launcher + bundled Falcon C++20 Minecraft: Java Edition (26.4) client with customizable touch controls." \
+              --prerelease
+          fi
