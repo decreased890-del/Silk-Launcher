@@ -2,15 +2,21 @@
 
 #include "falcon/platform/sampling_profiler.hpp"
 #include "falcon/platform/system_info.hpp"
+#include "falcon/util/log.hpp"
 
 #include <algorithm>
 #include <condition_variable>
 #include <cstdint>
+#include <exception>
 #include <functional>
 #include <mutex>
 #include <queue>
 #include <thread>
 #include <vector>
+
+#ifdef __ANDROID__
+#include <pthread.h>
+#endif
 
 namespace falcon {
 
@@ -24,7 +30,28 @@ namespace falcon {
 class PriorityPool {
 public:
     explicit PriorityPool(unsigned threads) : active_(std::max(1u, threads)) {
-        for (unsigned i = 0; i < std::max(1u, threads); ++i) workers_.emplace_back([this, i] { run(i); });
+        const unsigned count = std::max(1u, threads);
+#ifdef __ANDROID__
+        // Android Bionic std::thread defaults to a 1 MB stack, which overflows during Overworld
+        // chunk generation, cave/ore/structure decoration, and deep JSON density evaluation.
+        // Spawn worker threads with a 4 MB stack via pthread_attr_setstacksize.
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setstacksize(&attr, 4u * 1024u * 1024u);
+        for (unsigned i = 0; i < count; ++i) {
+            auto* arg = new WorkerArg{this, i};
+            pthread_t tid{};
+            if (pthread_create(&tid, &attr, &PriorityPool::pthreadEntry, arg) == 0) {
+                pthreads_.push_back(tid);
+            } else {
+                delete arg;
+                workers_.emplace_back([this, i] { run(i); });
+            }
+        }
+        pthread_attr_destroy(&attr);
+#else
+        for (unsigned i = 0; i < count; ++i) workers_.emplace_back([this, i] { run(i); });
+#endif
     }
     ~PriorityPool() {
         {
@@ -32,6 +59,9 @@ public:
             stopping_ = true;
         }
         wake_.notify_all();
+#ifdef __ANDROID__
+        for (pthread_t tid : pthreads_) pthread_join(tid, nullptr);
+#endif
         for (std::thread& worker : workers_) worker.join();
     }
     PriorityPool(const PriorityPool&) = delete;
@@ -70,7 +100,13 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         return queue_.size();
     }
-    [[nodiscard]] unsigned threadCount() const { return static_cast<unsigned>(workers_.size()); }
+    [[nodiscard]] unsigned threadCount() const {
+#ifdef __ANDROID__
+        return static_cast<unsigned>(pthreads_.size() + workers_.size());
+#else
+        return static_cast<unsigned>(workers_.size());
+#endif
+    }
     // How many of the threads take jobs (1 .. threadCount()). A thread that is in the middle of a job finishes it first.
     void setActive(unsigned active) {
         {
@@ -123,7 +159,13 @@ private:
                 queue_.pop();
                 ++running_;
             }
-            task.job();
+            try {
+                task.job();
+            } catch (const std::exception& e) {
+                falcon::log::writef(falcon::log::Level::Error, "worker", "worker job exception: %s", e.what());
+            } catch (...) {
+                falcon::log::write(falcon::log::Level::Error, "worker", "worker job threw unknown exception");
+            }
             {
                 std::lock_guard<std::mutex> lock(mutex_);
                 --running_;
@@ -131,6 +173,22 @@ private:
             idle_.notify_all();
         }
     }
+
+#ifdef __ANDROID__
+    struct WorkerArg {
+        PriorityPool* self;
+        unsigned index;
+    };
+    static void* pthreadEntry(void* raw) {
+        auto* arg = static_cast<WorkerArg*>(raw);
+        PriorityPool* self = arg->self;
+        const unsigned index = arg->index;
+        delete arg;
+        self->run(index);
+        return nullptr;
+    }
+    std::vector<pthread_t> pthreads_;
+#endif
 
     mutable std::mutex mutex_;
     std::condition_variable wake_;

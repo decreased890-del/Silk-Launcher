@@ -10,6 +10,10 @@
 #include <type_traits>
 #include <vector>
 
+#ifdef __ANDROID__
+#include <pthread.h>
+#endif
+
 namespace falcon {
 
 // A few worker threads that run submitted jobs in the order they were submitted. Used to do the
@@ -25,7 +29,23 @@ namespace falcon {
 class TaskPool {
 public:
     explicit TaskPool(unsigned threads) {
-        for (unsigned i = 0; i < std::max(1u, threads); ++i) workers_.emplace_back([this] { run(); });
+        const unsigned count = std::max(1u, threads);
+#ifdef __ANDROID__
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setstacksize(&attr, 4u * 1024u * 1024u);
+        for (unsigned i = 0; i < count; ++i) {
+            pthread_t tid{};
+            if (pthread_create(&tid, &attr, &TaskPool::pthreadEntry, this) == 0) {
+                pthreads_.push_back(tid);
+            } else {
+                workers_.emplace_back([this] { run(); });
+            }
+        }
+        pthread_attr_destroy(&attr);
+#else
+        for (unsigned i = 0; i < count; ++i) workers_.emplace_back([this] { run(); });
+#endif
     }
     ~TaskPool() {
         {
@@ -33,6 +53,9 @@ public:
             stopping_ = true;
         }
         wake_.notify_all();
+#ifdef __ANDROID__
+        for (pthread_t tid : pthreads_) pthread_join(tid, nullptr);
+#endif
         for (std::thread& worker : workers_) worker.join();
     }
     TaskPool(const TaskPool&) = delete;
@@ -65,6 +88,14 @@ private:
             job();
         }
     }
+
+#ifdef __ANDROID__
+    static void* pthreadEntry(void* raw) {
+        static_cast<TaskPool*>(raw)->run();
+        return nullptr;
+    }
+    std::vector<pthread_t> pthreads_;
+#endif
 
     std::mutex mutex_;
     std::condition_variable wake_;

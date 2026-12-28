@@ -330,7 +330,8 @@ std::uint16_t BlockModels::layerFor(const std::string& texture) const {
     name = stripNamespace(name);
     std::lock_guard<std::mutex> lock(textureMutex_);
     if (const auto it = layerOf_.find(name); it != layerOf_.end()) return it->second;
-    if (layers_.size() >= 4000) return 0;
+    const std::size_t maxLayers = static_cast<std::size_t>(std::clamp(gl::maxArrayTextureLayers(), 256, 4000));
+    if (layers_.size() >= maxLayers) return 0;
     Image tile;
     Image strip;  // the whole picture, when it is a strip of animation frames
     if (name == "block/end_portal" || name == "block/end_gateway") {  // (no picture in the data: the game draws their starfield with a shader; this is the fallback)
@@ -445,17 +446,20 @@ void BlockModels::uploadPending() {
     std::lock_guard<std::mutex> lock(textureMutex_);
     if (!pendingFlag_.load(std::memory_order_acquire)) return;
     if (static_cast<int>(layers_.size()) > arrayCapacity_) {
+        const int maxLayers = std::clamp(gl::maxArrayTextureLayers(), 256, 4000);
         int capacity = std::max(256, arrayCapacity_);
-        while (capacity < static_cast<int>(layers_.size())) capacity *= 2;
+        while (capacity < static_cast<int>(layers_.size()) && capacity < maxLayers) capacity *= 2;
+        capacity = std::min(capacity, maxLayers);
         array_ = TextureArray2D(tile_, capacity);
         arrayCapacity_ = capacity;
         uploaded_ = 0;
     }
-    for (std::size_t i = uploaded_; i < layers_.size(); ++i) {
+    const std::size_t uploadLimit = std::min(layers_.size(), static_cast<std::size_t>(arrayCapacity_));
+    for (std::size_t i = uploaded_; i < uploadLimit; ++i) {
         array_.setLayer(static_cast<int>(i), layers_[i]);
         array_.setLayerMips(static_cast<int>(i), layerMips_[i]);  // (the game's mip levels, not the GPU's box filter)
     }
-    uploaded_ = layers_.size();
+    uploaded_ = uploadLimit;
     pendingFlag_.store(false, std::memory_order_release);
 }
 

@@ -343,13 +343,13 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         if (clientStarted.compareAndSet(false, true)) {
             val args = intent.getStringArrayExtra(EXTRA_ARGS) ?: arrayOf("Falcon")
             val token = intent.getStringExtra(EXTRA_ACCESS_TOKEN) ?: ""
-            gameThread = Thread({
+            gameThread = Thread(null, {
                 val exitCode = NativeBridge.nativeGameRun(args, token)
                 runOnUiThread {
                     setResult(if (exitCode == 0) RESULT_OK else RESULT_CANCELED)
                     finish()
                 }
-            }, "FalconClient").apply {
+            }, "FalconClient", 8L * 1024L * 1024L).apply {
                 priority = Thread.MAX_PRIORITY
                 start()
             }

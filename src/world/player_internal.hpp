@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace falcon {
 namespace player_detail {
@@ -30,8 +31,8 @@ inline double signum(double v) { return v > 0.0 ? 1.0 : v < 0.0 ? -1.0 : 0.0; }
 
 // A 65536-entry float table, indexed by the angle in 1/10430.378 radians.
 struct SinTable {
-    std::array<float, 65536> value;
-    SinTable() {
+    std::vector<float> value;
+    SinTable() : value(65536) {
         for (std::size_t i = 0; i < value.size(); ++i) value[i] = static_cast<float>(std::sin(static_cast<double>(i) / 10430.378350470453));
     }
 };

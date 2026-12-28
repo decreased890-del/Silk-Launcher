@@ -2,6 +2,7 @@
 
 #ifdef __ANDROID__
 #include <EGL/egl.h>
+#include <GLES3/gl3.h>
 #include <dlfcn.h>
 #else
 #define GLFW_INCLUDE_NONE
@@ -25,6 +26,7 @@ int contextMajor = 0;
 int contextMinor = 0;
 namespace {
 bool gOpenGl31 = false;
+int gMaxArrayTextureLayers = 2048;
 
 #ifdef __ANDROID__
 void* glesLib() {
@@ -145,12 +147,6 @@ void load() {
         throw std::runtime_error("OpenGL ES 3.0 is required; missing entry points:" + missing);
     }
 
-#define FALCON_GL_LOAD_OPTIONAL(ret, name, args) name = reinterpret_cast<PFN_##name>(resolveGles("gl" #name));
-    FALCON_GL_OPTIONAL_FUNCTIONS(FALCON_GL_LOAD_OPTIONAL)
-#undef FALCON_GL_LOAD_OPTIONAL
-    if (DrawElementsBaseVertex == nullptr) {
-        DrawElementsBaseVertex = reinterpret_cast<PFN_DrawElementsBaseVertex>(resolveGles("glDrawElementsBaseVertexEXT"));
-    }
     const char* version = reinterpret_cast<const char*>(GetString(VERSION));
     contextMajor = 3;
     contextMinor = 0;
@@ -159,6 +155,39 @@ void load() {
         if (es != nullptr) std::sscanf(es + 10, "%d.%d", &contextMajor, &contextMinor);
         else std::sscanf(version, "%d.%d", &contextMajor, &contextMinor);
     }
+
+#define FALCON_GL_LOAD_OPTIONAL(ret, name, args) name = reinterpret_cast<PFN_##name>(resolveGles("gl" #name));
+    FALCON_GL_OPTIONAL_FUNCTIONS(FALCON_GL_LOAD_OPTIONAL)
+#undef FALCON_GL_LOAD_OPTIONAL
+
+    // Core GLES 3.x does not include GL_TIME_ELAPSED timer queries (requires EXT_disjoint_timer_query);
+    // leaving GetQueryObjectui64v null makes WorldRenderer::measureGpu cleanly skip GPU timer queries.
+    GetQueryObjectui64v = nullptr;
+    MultiDrawElementsIndirect = nullptr;
+    MultiDrawElementsBaseVertex = nullptr;
+
+    // On Android, eglGetProcAddress can return a non-null dispatch trampoline even when the context
+    // is only GLES 3.0/3.1 and lacks glDrawElementsBaseVertex. Only expose it when GLES >= 3.2 or
+    // the OES/EXT extension is explicitly advertised; otherwise Falcon uses its VertexAttribPointer fallback.
+    const char* extensions = reinterpret_cast<const char*>(GetString(GL_EXTENSIONS));
+    const bool hasBaseVertexExt = extensions != nullptr &&
+        (std::strstr(extensions, "GL_OES_draw_elements_base_vertex") != nullptr ||
+         std::strstr(extensions, "GL_EXT_draw_elements_base_vertex") != nullptr);
+    const bool hasBaseVertexCore = (contextMajor > 3 || (contextMajor == 3 && contextMinor >= 2));
+    if (hasBaseVertexCore || hasBaseVertexExt) {
+        if (DrawElementsBaseVertex == nullptr) {
+            DrawElementsBaseVertex = reinterpret_cast<PFN_DrawElementsBaseVertex>(resolveGles("glDrawElementsBaseVertexOES"));
+        }
+        if (DrawElementsBaseVertex == nullptr) {
+            DrawElementsBaseVertex = reinterpret_cast<PFN_DrawElementsBaseVertex>(resolveGles("glDrawElementsBaseVertexEXT"));
+        }
+    } else {
+        DrawElementsBaseVertex = nullptr;
+    }
+
+    ::GLint maxLayers = 256;
+    ::glGetIntegerv(GL_MAX_ARRAY_TEXTURE_LAYERS, &maxLayers);
+    gMaxArrayTextureLayers = maxLayers >= 256 ? static_cast<int>(maxLayers) : 256;
 #else
 #define FALCON_GL_LOAD(ret, name, args)                                                  \
     name = reinterpret_cast<PFN_##name>(glfwGetProcAddress("gl" #name));               \
@@ -208,13 +237,16 @@ bool multiDrawIndirectAvailable() {
 
 bool computeShadersAvailable() {
 #ifdef __ANDROID__
-    return DispatchCompute != nullptr && (contextMajor > 3 || (contextMajor == 3 && contextMinor >= 1));
+    // Shaders are currently adapted to GLSL ES 3.00 (#version 300 es); keep compute shaders disabled on Android.
+    return false;
 #else
     if (gOpenGl31) return false;
     static const bool forcedOff = std::getenv("FALCON_NO_COMPUTE") != nullptr;
     return !forcedOff && DispatchCompute != nullptr && (contextMajor > 4 || (contextMajor == 4 && contextMinor >= 3));
 #endif
 }
+
+int maxArrayTextureLayers() { return gMaxArrayTextureLayers; }
 
 bool vrsAvailable() {
 #ifdef __ANDROID__

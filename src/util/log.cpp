@@ -603,14 +603,6 @@ std::vector<std::string> androidStackHere() {
     return stack;
 }
 
-void signalHandler(int signal) {
-    if (state().crashing.exchange(true)) _exit(3);
-    const char* name = signal == SIGABRT ? "abort() was called (a failed check, or the runtime gave up)" : signal == SIGSEGV ? "invalid memory access (segmentation fault)"
-                       : signal == SIGBUS ? "bus error" : signal == SIGFPE ? "arithmetic error" : "illegal instruction";
-    finishCrash(name, "", androidStackHere(), "");
-    _exit(3);
-}
-
 #else
 
 void signalHandler(int signal) {
@@ -826,6 +818,11 @@ void installCrashHandler(std::function<void(const std::filesystem::path&)> notif
 #ifdef _WIN32
     SetUnhandledExceptionFilter(unhandledException);  // (an access violation, a stack overflow, a division by zero ... with where and what)
     std::signal(SIGABRT, signalHandler);              // (abort(): the runtime's own failed checks; the others stay with the filter, which knows more)
+#elif defined(__ANDROID__)
+    // Do NOT overwrite Android ART's SIGSEGV/SIGBUS/SIGILL/SIGFPE signal handlers (libsigchain / FaultManager):
+    // ART uses SIGSEGV during normal Java/JNI execution (implicit null checks, stack overflow probes, GC barriers).
+    // Replacing SIGSEGV here hijacks ART's fault handler and turns normal ART events into immediate _exit(3) crashes.
+    // Uncaught C++ exceptions are still captured via std::set_terminate(terminateHandler) and androidClientMain's catch.
 #else
     struct sigaction action {};
     action.sa_handler = signalHandler;

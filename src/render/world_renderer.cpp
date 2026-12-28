@@ -644,9 +644,13 @@ WorldRenderer::WorldRenderer(BlockModels& models, std::int64_t seed, TerrainStyl
     gl::BufferData(gl::ELEMENT_ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(indices.size() * sizeof(std::uint32_t)), indices.data(), gl::STATIC_DRAW);
     gl::BindVertexArray(0);
 
-    // The shared vertex arena: one buffer, one vertex array. Start at 2M vertices (40 MB) for low RAM usage;
-    // it grows in 2M chunks as needed (growing copies the buffer, a brief stall). This is much friendlier to low-end GPUs.
+    // The shared vertex arena: one buffer, one vertex array. Start smaller on Android (10 MB) to stay
+    // well within mobile unified RAM budgets; grows smoothly on demand.
+#ifdef __ANDROID__
+    arenaCapacity_ = 512u * 1024u;
+#else
     arenaCapacity_ = 2u * 1024u * 1024u;
+#endif
     gl::GenBuffers(1, &arenaBuffer_);
     gl::BindBuffer(gl::ARRAY_BUFFER, arenaBuffer_);
     gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(arenaCapacity_ * sizeof(MeshVertex)), nullptr, gl::STATIC_DRAW);

@@ -50,24 +50,38 @@ inline unsigned everyCore() { return std::max(2u, logicalCores()); }
 // needs it. The cap only keeps a very wide PC from oversubscribing memory bandwidth.
 inline unsigned workerCount() {
     const unsigned cores = logicalCores();
+#ifdef __ANDROID__
+    // Mobile SoCs share RAM across CPU/GPU and have strict LMK budgets; keep concurrent chunk
+    // generation workers modest so peak working memory stays low after joining a world.
+    return std::clamp(cores / 2u, 1u, 3u);
+#else
     if (fps_test::useAllCores()) return std::clamp(cores, 3u, 32u);
     const unsigned leave = cores >= 6 ? 2u : (cores >= 2 ? 1u : 0u);
     return std::clamp(cores - leave, 1u, 24u);
+#endif
 }
 // ... and while the world loads (the loading screen: nothing else is going on) every processor but one,
 // at below-normal priority.
 inline unsigned loadWorkerCount() {
     const unsigned cores = logicalCores();
+#ifdef __ANDROID__
+    return std::clamp(cores / 2u, 2u, 4u);
+#else
     if (fps_test::useAllCores()) return std::clamp(cores, 3u, 32u);
     return std::clamp(std::max(cores > 1 ? cores - 1 : 1u, std::min(cores, 2u)), workerCount(), 32u);
+#endif
 }
 // ... and while LOD tiles are being made (just arrived, or flying fast): the same, until the tiles are there. One tile is shared out over those
 // threads (render/lod_renderer.cpp hands each a band of its rows), so the horizon fills in at the rate of the slowest band rather than of one tile. The threads run at
 // below-normal priority.
 inline unsigned lodWorkerCount() {
     const unsigned cores = logicalCores();
+#ifdef __ANDROID__
+    return std::clamp(cores / 2u, 1u, 3u);
+#else
     if (fps_test::useAllCores()) return std::clamp(cores, 3u, 32u);
     return std::clamp(cores > 1 ? cores - 1 : 1u, workerCount(), 32u);
+#endif
 }
 
 // A body that glides with elytra: the body leans over as it picks up speed (in the first 10 ticks), turns toward where it
