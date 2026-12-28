@@ -52,7 +52,7 @@ jobs:
 
       - name: Prepare Release Keystore
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 || secrets.ANDROID_KEYSTORE_BASE64 || secrets.RELEASE_KEYSTORE_BASE64 || secrets.SIGNING_KEY || secrets.KEYSTORE }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
             printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > /tmp/silk-release.keystore
@@ -63,15 +63,15 @@ jobs:
             echo "KEYSTORE_FILE=/tmp/silk-release.keystore" >> "$GITHUB_ENV"
             echo "::notice title=ReleaseSigning::Release keystore decoded ($(stat -c%s /tmp/silk-release.keystore) bytes)"
           else
-            echo "::warning title=DebugSigningFallback::KEYSTORE_BASE64 secret is empty; falling back to debug keystore."
+            echo "::warning title=DebugSigningFallback::No keystore secret (KEYSTORE_BASE64 / ANDROID_KEYSTORE_BASE64 / SIGNING_KEY / KEYSTORE) is set in Repository Secrets; falling back to debug keystore."
           fi
 
       - name: Build Release APK
         working-directory: android
         env:
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD || secrets.STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS || secrets.ANDROID_KEY_ALIAS || secrets.ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.ANDROID_KEY_PASSWORD || secrets.KEYSTORE_PASSWORD }}
         run: |
           set -o pipefail
           OK=0

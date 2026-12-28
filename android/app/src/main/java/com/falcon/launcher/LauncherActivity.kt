@@ -561,7 +561,10 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
                     if (valStart >= 0) {
                         val isCrash = (crashTid >= 0 && keyTid == crashTid)
                         if (isCrash || firstFrames.isEmpty()) {
-                            val ((tid, tname), bt) = parseThread(valStart, valEnd)
+                            val parsed = parseThread(valStart, valEnd)
+                            val tid = parsed.first.first
+                            val tname = parsed.first.second
+                            val bt = parsed.second
                             if (isCrash || (crashTid >= 0 && tid == crashTid)) {
                                 crashThreadName = tname
                                 frames.clear()
