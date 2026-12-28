@@ -4,7 +4,26 @@
 
 namespace falcon {
 
-CullWorker::CullWorker() { thread_ = std::thread([this] { loop(); }); }
+CullWorker::CullWorker() {
+#ifdef __ANDROID__
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 2u * 1024u * 1024u);
+    auto entry = +[](void* raw) -> void* {
+        pthread_setname_np(pthread_self(), "FalconCull");
+        static_cast<CullWorker*>(raw)->loop();
+        return nullptr;
+    };
+    if (pthread_create(&pthread_, &attr, entry, this) == 0) {
+        hasPthread_ = true;
+    } else {
+        thread_ = std::thread([this] { loop(); });
+    }
+    pthread_attr_destroy(&attr);
+#else
+    thread_ = std::thread([this] { loop(); });
+#endif
+}
 
 CullWorker::~CullWorker() { stop(); }
 
@@ -53,6 +72,12 @@ void CullWorker::stop() {
         stopping_ = true;
     }
     cv_.notify_all();
+#ifdef __ANDROID__
+    if (hasPthread_) {
+        pthread_join(pthread_, nullptr);
+        hasPthread_ = false;
+    }
+#endif
     if (thread_.joinable()) thread_.join();
 }
 

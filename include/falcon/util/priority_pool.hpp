@@ -37,7 +37,7 @@ public:
         // Spawn worker threads with a 4 MB stack via pthread_attr_setstacksize.
         pthread_attr_t attr;
         pthread_attr_init(&attr);
-        pthread_attr_setstacksize(&attr, 4u * 1024u * 1024u);
+        pthread_attr_setstacksize(&attr, 6u * 1024u * 1024u);
         for (unsigned i = 0; i < count; ++i) {
             auto* arg = new WorkerArg{this, i};
             pthread_t tid{};
@@ -180,6 +180,7 @@ private:
         unsigned index;
     };
     static void* pthreadEntry(void* raw) {
+        pthread_setname_np(pthread_self(), "FalconWorker");
         auto* arg = static_cast<WorkerArg*>(raw);
         PriorityPool* self = arg->self;
         const unsigned index = arg->index;

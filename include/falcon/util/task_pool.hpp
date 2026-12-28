@@ -91,6 +91,7 @@ private:
 
 #ifdef __ANDROID__
     static void* pthreadEntry(void* raw) {
+        pthread_setname_np(pthread_self(), "FalconTask");
         static_cast<TaskPool*>(raw)->run();
         return nullptr;
     }

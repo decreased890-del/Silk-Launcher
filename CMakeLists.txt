@@ -890,7 +890,7 @@ if(ANDROID)
     endif()
     target_link_libraries(falcon_android PRIVATE falcon::core falcon_stb falcon_warnings android log EGL GLESv3)
     # 16 KB ELF page alignment required for Android 15+ devices
-    target_link_options(falcon_android PRIVATE "-Wl,-z,max-page-size=16384")
+    target_link_options(falcon_android PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--export-dynamic")
     return()
 endif()
 

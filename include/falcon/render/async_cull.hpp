@@ -12,6 +12,10 @@
 #include <mutex>
 #include <thread>
 
+#ifdef __ANDROID__
+#include <pthread.h>
+#endif
+
 namespace falcon {
 
 // The planes of `frustum`, with each plane moved `blocks` further out (so near-camera things behind the view are still kept) and
@@ -63,6 +67,10 @@ private:
     // Declared last, and only started in the constructor body: the thread uses every member above, so they must all be built
     // before it runs (members are built in declaration order, and a started thread does not wait for the rest of the constructor).
     std::thread thread_;
+#ifdef __ANDROID__
+    pthread_t pthread_{};
+    bool hasPthread_ = false;
+#endif
 };
 
 }  // namespace falcon

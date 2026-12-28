@@ -20,6 +20,10 @@
 #include <unordered_set>
 #include <vector>
 
+#ifdef __ANDROID__
+#include <pthread.h>
+#endif
+
 namespace falcon {
 
 // One drawable part of an item's picture: a model file and the colours of its tint indices.
@@ -216,6 +220,10 @@ private:
     bool busy_ = false;
     bool stopping_ = false;
     std::thread worker_;
+#ifdef __ANDROID__
+    pthread_t workerPthread_{};
+    bool hasWorkerPthread_ = false;
+#endif
 };
 
 }  // namespace falcon

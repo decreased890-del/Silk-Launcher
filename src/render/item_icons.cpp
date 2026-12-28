@@ -595,6 +595,12 @@ ItemIcons::~ItemIcons() {
         queue_.clear();
     }
     wake_.notify_all();
+#ifdef __ANDROID__
+    if (hasWorkerPthread_) {
+        pthread_join(workerPthread_, nullptr);
+        hasWorkerPthread_ = false;
+    }
+#endif
     if (worker_.joinable()) worker_.join();
 }
 
@@ -642,7 +648,26 @@ void ItemIcons::prefetch(const ItemStack& stack) {
     std::lock_guard<std::mutex> lock(queueMutex_);
     if (ready_.count(key) != 0 || !queued_.insert(key).second) return;
     queue_.push_back(std::move(job));
+#ifdef __ANDROID__
+    if (!hasWorkerPthread_ && !worker_.joinable()) {
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setstacksize(&attr, 4u * 1024u * 1024u);
+        auto entry = +[](void* raw) -> void* {
+            pthread_setname_np(pthread_self(), "FalconIcons");
+            static_cast<ItemIcons*>(raw)->workerLoop();
+            return nullptr;
+        };
+        if (pthread_create(&workerPthread_, &attr, entry, this) == 0) {
+            hasWorkerPthread_ = true;
+        } else {
+            worker_ = std::thread([this] { workerLoop(); });
+        }
+        pthread_attr_destroy(&attr);
+    }
+#else
     if (!worker_.joinable()) worker_ = std::thread([this] { workerLoop(); });
+#endif
     wake_.notify_one();
 }
 

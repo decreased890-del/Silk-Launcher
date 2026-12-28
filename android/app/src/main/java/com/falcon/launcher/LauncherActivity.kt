@@ -486,9 +486,9 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
                             val fw = (ft and 7L).toInt()
                             when {
                                 ff == 1 && fw == 0 -> relPc = fr.readVarint()
-                                ff == 3 && fw == 2 -> fnName = fr.readString()
-                                ff == 4 && fw == 0 -> fnOff = fr.readVarint()
-                                ff == 5 && fw == 2 -> fileName = fr.readString()
+                                ff == 4 && fw == 2 -> fnName = fr.readString()
+                                ff == 5 && fw == 0 -> fnOff = fr.readVarint()
+                                ff == 6 && fw == 2 -> fileName = fr.readString()
                                 else -> fr.skip(fw)
                             }
                         }

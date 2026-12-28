@@ -3,6 +3,7 @@
 #include "falcon/audio/ogg.hpp"
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -10,6 +11,10 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+#ifdef __ANDROID__
+#include <pthread.h>
+#endif
 
 struct ma_device;  // miniaudio
 
@@ -97,7 +102,7 @@ private:
         float volume = 1.0f;
     };
     struct Music {
-        std::unique_ptr<OggStream> stream;
+        std::shared_ptr<OggStream> stream;
         std::vector<float> buffer;  // decoded, interleaved
         std::size_t bufferFrames = 0;
         double position = 0.0;
@@ -109,6 +114,11 @@ private:
     void mixVoice(Voice& voice, float* out, int frames, bool& finished) const;
     void mixMusic(float* out, int frames);
     void refillMusic();
+#ifdef __ANDROID__
+    void startMusicDecoder();
+    void stopMusicDecoder();
+    void musicDecoderLoop();
+#endif
 
     // Device worker: one background thread at a time runs queued refresh/select requests.
     void startWorkerLocked();  // deviceMutex_ must be held
@@ -119,6 +129,13 @@ private:
     mutable std::mutex mutex_;  // the mixer: voices_, music_ and the steps that depend on the rate
     std::vector<Voice> voices_;
     std::unique_ptr<Music> music_;
+#ifdef __ANDROID__
+    std::condition_variable musicCv_;
+    std::uint64_t musicGen_ = 0;
+    bool musicDecoderStop_ = false;
+    bool hasMusicDecoder_ = false;
+    pthread_t musicDecoderThread_{};
+#endif
 
     ma_device* device_ = nullptr;  // touched only by the constructor, the worker and the destructor
     bool offline_ = false;

@@ -59,6 +59,9 @@ std::string nameOf(ma_device* device) {
 AudioEngine::AudioEngine(Mode mode, int offlineSampleRate) {
     if (mode == Mode::Deferred) {  // opened later by selectDevice()
         sampleRate_ = 48000;
+#ifdef __ANDROID__
+        startMusicDecoder();
+#endif
         return;
     }
     if (mode == Mode::Offline) {
@@ -69,6 +72,9 @@ AudioEngine::AudioEngine(Mode mode, int offlineSampleRate) {
         return;
     }
 
+#ifdef __ANDROID__
+    startMusicDecoder();
+#endif
     ma_device* device = createDevice(this, nullptr, error_);
     if (device == nullptr) return;
     deviceName_ = nameOf(device);
@@ -93,6 +99,9 @@ AudioEngine::~AudioEngine() {
     }
     if (worker_.joinable()) worker_.join();  // a switch in flight finishes first
     destroyDevice(device_);                   // stops the callback before we tear anything down
+#ifdef __ANDROID__
+    stopMusicDecoder();
+#endif
 }
 
 // ---- output devices ---------------------------------------------------------------------
@@ -282,11 +291,38 @@ void AudioEngine::playMusic(std::unique_ptr<OggStream> stream, float volume) {
     if (!available_ || !stream) return;
     auto music = std::make_unique<Music>();
     music->volume = volume;
-
-    std::lock_guard<std::mutex> lock(mutex_);
     music->step = static_cast<double>(stream->sampleRate()) / sampleRate_.load();
-    music->stream = std::move(stream);
-    music_ = std::move(music);
+    music->stream = std::shared_ptr<OggStream>(std::move(stream));
+#ifdef __ANDROID__
+    // Pre-decode initial frames on the caller thread so the realtime AAudio/OpenSL callback
+    // never runs stb_vorbis on its tiny OS callback stack.
+    if (!offline_) {
+        const auto channels = static_cast<std::size_t>(music->stream->channels());
+        for (int c = 0; c < 2 && !music->endOfStream; ++c) {
+            const std::size_t old = music->buffer.size();
+            music->buffer.resize(old + static_cast<std::size_t>(kMusicChunkFrames) * channels);
+            const int got = music->stream->read(music->buffer.data() + old, kMusicChunkFrames);
+            music->buffer.resize(old + static_cast<std::size_t>(std::max(got, 0)) * channels);
+            if (got <= 0) {
+                music->endOfStream = true;
+            } else {
+                music->bufferFrames += static_cast<std::size_t>(got);
+            }
+        }
+    }
+#endif
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        music->step = static_cast<double>(music->stream->sampleRate()) / sampleRate_.load();
+        music_ = std::move(music);
+#ifdef __ANDROID__
+        ++musicGen_;
+#endif
+    }
+#ifdef __ANDROID__
+    musicCv_.notify_one();
+#endif
 }
 
 void AudioEngine::setMusicVolume(float volume) {
@@ -295,8 +331,16 @@ void AudioEngine::setMusicVolume(float volume) {
 }
 
 void AudioEngine::stopMusic() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    music_.reset();
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        music_.reset();
+#ifdef __ANDROID__
+        ++musicGen_;
+#endif
+    }
+#ifdef __ANDROID__
+    musicCv_.notify_one();
+#endif
 }
 
 bool AudioEngine::musicPlaying() const {
@@ -338,6 +382,71 @@ void AudioEngine::mixVoice(Voice& voice, float* out, int frames, bool& finished)
     }
 }
 
+#ifdef __ANDROID__
+void AudioEngine::startMusicDecoder() {
+    if (hasMusicDecoder_) return;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 2u * 1024u * 1024u);
+    auto entry = +[](void* raw) -> void* {
+        pthread_setname_np(pthread_self(), "FalconMusic");
+        static_cast<AudioEngine*>(raw)->musicDecoderLoop();
+        return nullptr;
+    };
+    if (pthread_create(&musicDecoderThread_, &attr, entry, this) == 0) {
+        hasMusicDecoder_ = true;
+    }
+    pthread_attr_destroy(&attr);
+}
+
+void AudioEngine::stopMusicDecoder() {
+    if (!hasMusicDecoder_) return;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        musicDecoderStop_ = true;
+    }
+    musicCv_.notify_all();
+    pthread_join(musicDecoderThread_, nullptr);
+    hasMusicDecoder_ = false;
+}
+
+void AudioEngine::musicDecoderLoop() {
+    std::vector<float> tmp;
+    for (;;) {
+        std::shared_ptr<OggStream> stream;
+        std::size_t channels = 2;
+        std::uint64_t gen = 0;
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            musicCv_.wait(lock, [this] {
+                return musicDecoderStop_ ||
+                       (music_ && !music_->endOfStream &&
+                        music_->bufferFrames < static_cast<std::size_t>(kMusicChunkFrames) * 4);
+            });
+            if (musicDecoderStop_) return;
+            stream = music_->stream;
+            channels = static_cast<std::size_t>(stream->channels());
+            gen = musicGen_;
+        }
+        tmp.resize(static_cast<std::size_t>(kMusicChunkFrames) * channels);
+        const int got = stream->read(tmp.data(), kMusicChunkFrames);
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (music_ && musicGen_ == gen) {
+                if (got <= 0) {
+                    music_->endOfStream = true;
+                } else {
+                    const std::size_t samples = static_cast<std::size_t>(got) * channels;
+                    music_->buffer.insert(music_->buffer.end(), tmp.begin(),
+                                          tmp.begin() + static_cast<std::ptrdiff_t>(samples));
+                    music_->bufferFrames += static_cast<std::size_t>(got);
+                }
+            }
+        }
+    }
+}
+#endif
+
 void AudioEngine::refillMusic() {
     Music& m = *music_;
     const auto channels = static_cast<std::size_t>(m.stream->channels());
@@ -351,6 +460,14 @@ void AudioEngine::refillMusic() {
         m.position -= static_cast<double>(consumed);
     }
 
+#ifdef __ANDROID__
+    if (!offline_ && hasMusicDecoder_) {
+        if (!m.endOfStream && m.bufferFrames < static_cast<std::size_t>(kMusicChunkFrames) * 4) {
+            musicCv_.notify_one();
+        }
+        return;
+    }
+#endif
     while (!m.endOfStream && m.bufferFrames < static_cast<std::size_t>(kMusicChunkFrames) * 2) {
         const std::size_t old = m.buffer.size();
         m.buffer.resize(old + static_cast<std::size_t>(kMusicChunkFrames) * channels);
@@ -372,8 +489,8 @@ void AudioEngine::mixMusic(float* out, int frames) {
     for (int i = 0; i < frames; ++i) {
         if (static_cast<std::size_t>(m.position) + 2 >= m.bufferFrames) refillMusic();
         const auto i0 = static_cast<std::size_t>(m.position);
-        if (i0 >= m.bufferFrames) {  // ran out of data: the track has finished
-            music_.reset();
+        if (i0 >= m.bufferFrames) {  // ran out of data: either finished or decoder catching up
+            if (m.endOfStream) music_.reset();
             return;
         }
         const std::size_t i1 = std::min(i0 + 1, m.bufferFrames - 1);
