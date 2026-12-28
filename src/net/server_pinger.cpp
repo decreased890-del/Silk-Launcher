@@ -24,12 +24,16 @@
 #include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
-#include <arpa/nameser.h>
 #include <poll.h>
-#include <resolv.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
+#ifdef __ANDROID__
+#include <dlfcn.h>
+#else
+#include <arpa/nameser.h>
+#include <resolv.h>
+#endif
 #endif
 
 namespace falcon {
@@ -334,6 +338,88 @@ std::optional<ServerAddress> lookupSrv(const std::string& host) {
         }
     }
     DnsRecordListFree(records, DnsFreeRecordList);
+    return best;
+#elif defined(__ANDROID__)
+    // Android 10+ (API 29+) provides android_res_nquery / android_res_nresult in libandroid.so; load dynamically so minSdk 26 still links cleanly.
+    using ResNqueryFn = int (*)(std::uint64_t, const char*, int, int, std::uint32_t);
+    using ResNresultFn = int (*)(int, int*, std::uint8_t*, std::size_t);
+    static const auto resNquery = reinterpret_cast<ResNqueryFn>(dlsym(RTLD_DEFAULT, "android_res_nquery"));
+    static const auto resNresult = reinterpret_cast<ResNresultFn>(dlsym(RTLD_DEFAULT, "android_res_nresult"));
+    if (resNquery == nullptr || resNresult == nullptr) return std::nullopt;
+    const std::string name = "_minecraft._tcp." + host;
+    const int fd = resNquery(0 /* NETWORK_UNSPECIFIED */, name.c_str(), 1 /* IN */, 33 /* SRV */, 0);
+    if (fd < 0) return std::nullopt;
+    pollfd pfd{fd, POLLIN, 0};
+    if (poll(&pfd, 1, 5000) <= 0) {
+        ::close(fd);
+        return std::nullopt;
+    }
+    int rcode = 0;
+    unsigned char answer[4096];
+    const int length = resNresult(fd, &rcode, answer, sizeof(answer));
+    if (length < 12 || rcode != 0) return std::nullopt;
+    const auto skipDnsName = [&](int offset) -> int {
+        int jumps = 0;
+        while (offset < length && jumps < 16) {
+            const unsigned char len = answer[offset];
+            if (len == 0) return offset + 1;
+            if ((len & 0xC0) == 0xC0) return (offset + 2 <= length) ? offset + 2 : -1;
+            offset += 1 + len;
+            ++jumps;
+        }
+        return -1;
+    };
+    const auto readDnsName = [&](int offset) -> std::string {
+        std::string out;
+        int jumps = 0;
+        while (offset >= 0 && offset < length && jumps < 32) {
+            const unsigned char len = answer[offset];
+            if (len == 0) break;
+            if ((len & 0xC0) == 0xC0) {
+                if (offset + 1 >= length) break;
+                offset = ((len & 0x3F) << 8) | answer[offset + 1];
+                ++jumps;
+                continue;
+            }
+            if (offset + 1 + len > length) break;
+            if (!out.empty()) out.push_back('.');
+            out.append(reinterpret_cast<const char*>(answer + offset + 1), len);
+            offset += 1 + len;
+        }
+        return out;
+    };
+    const int qdCount = (answer[4] << 8) | answer[5];
+    const int anCount = (answer[6] << 8) | answer[7];
+    int pos = 12;
+    for (int i = 0; i < qdCount && pos >= 0; ++i) {
+        pos = skipDnsName(pos);
+        if (pos < 0 || pos + 4 > length) return std::nullopt;
+        pos += 4;
+    }
+    std::optional<ServerAddress> best;
+    int bestPriority = 0x10000;
+    int bestWeight = -1;
+    for (int i = 0; i < anCount && pos >= 0 && pos < length; ++i) {
+        pos = skipDnsName(pos);
+        if (pos < 0 || pos + 10 > length) break;
+        const int type = (answer[pos] << 8) | answer[pos + 1];
+        const int rdlen = (answer[pos + 8] << 8) | answer[pos + 9];
+        pos += 10;
+        if (pos + rdlen > length) break;
+        if (type == 33 /* SRV */ && rdlen >= 7) {
+            const int priority = (answer[pos] << 8) | answer[pos + 1];
+            const int weight = (answer[pos + 2] << 8) | answer[pos + 3];
+            const int port = (answer[pos + 4] << 8) | answer[pos + 5];
+            std::string targetName = readDnsName(pos + 6);
+            while (!targetName.empty() && targetName.back() == '.') targetName.pop_back();
+            if (!targetName.empty() && (priority < bestPriority || (priority == bestPriority && weight > bestWeight))) {
+                bestPriority = priority;
+                bestWeight = weight;
+                best = ServerAddress{targetName, port};
+            }
+        }
+        pos += rdlen;
+    }
     return best;
 #else
     // The system's resolver (res_query, in libc since glibc 2.34 and in libresolv before): the answer is a DNS message to read the SRV records out of.

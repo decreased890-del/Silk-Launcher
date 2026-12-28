@@ -1,5 +1,10 @@
 #include "vk_core.hpp"
 
+#ifdef __ANDROID__
+#include <android/native_window.h>
+#include <vulkan/vulkan_android.h>
+#endif
+
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 
@@ -218,6 +223,10 @@ bool createInstance(bool presentable, std::string& reason) {
     Core& c = g_core;
     std::vector<const char*> extensions;
     if (presentable) {
+#ifdef __ANDROID__
+        extensions.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
+        extensions.push_back(VK_KHR_ANDROID_SURFACE_EXTENSION_NAME);
+#else
         std::uint32_t count = 0;
         const char** required = glfwGetRequiredInstanceExtensions(&count);
         if (required == nullptr) {
@@ -225,6 +234,7 @@ bool createInstance(bool presentable, std::string& reason) {
             return false;
         }
         for (std::uint32_t i = 0; i < count; ++i) extensions.push_back(required[i]);
+#endif
     }
     std::vector<const char*> layers;
     c.validation = false;
@@ -740,7 +750,20 @@ bool createCore(GLFWwindow* window, bool presentable, std::string& reason) {
         return false;
     }
     if (c.presentable) {
+#ifdef __ANDROID__
+        auto createAndroidSurface = reinterpret_cast<PFN_vkCreateAndroidSurfaceKHR>(api::vkGetInstanceProcAddr(c.instance, "vkCreateAndroidSurfaceKHR"));
+        if (createAndroidSurface == nullptr) {
+            reason = "Vulkan instance does not expose vkCreateAndroidSurfaceKHR";
+            destroyCore();
+            return false;
+        }
+        VkAndroidSurfaceCreateInfoKHR surfInfo{};
+        surfInfo.sType = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR;
+        surfInfo.window = reinterpret_cast<ANativeWindow*>(window);
+        const VkResult r = createAndroidSurface(c.instance, &surfInfo, nullptr, &c.surface);
+#else
         const VkResult r = glfwCreateWindowSurface(c.instance, window, nullptr, &c.surface);
+#endif
         if (r != VK_SUCCESS) {
             reason = std::string("the window has no Vulkan surface (") + api::resultName(r) + ")";
             destroyCore();

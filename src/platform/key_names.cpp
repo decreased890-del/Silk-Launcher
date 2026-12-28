@@ -35,11 +35,18 @@ char32_t upperCase(char32_t c) {
 
 std::string layoutKeyName(int glfwKey) {
     if (!isMainBlockKey(glfwKey)) return {};
+#ifdef __ANDROID__
+    if (glfwKey >= GLFW_KEY_A && glfwKey <= GLFW_KEY_Z) return std::string(1, static_cast<char>('A' + (glfwKey - GLFW_KEY_A)));
+    if (glfwKey >= GLFW_KEY_0 && glfwKey <= GLFW_KEY_9) return std::string(1, static_cast<char>('0' + (glfwKey - GLFW_KEY_0)));
+    if (glfwKey >= 32 && glfwKey < 127) return std::string(1, static_cast<char>(glfwKey));
+    return {};
+#else
     const char* name = glfwGetKeyName(glfwKey, 0);
     if (name == nullptr) return {};
     const std::vector<char32_t> chars = decodeUtf8(name);
     if (chars.size() != 1) return {};  // only a single character counts as the key's name
     return encodeUtf8(upperCase(chars[0]));
+#endif
 }
 
 }  // namespace falcon

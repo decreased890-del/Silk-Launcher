@@ -1,7 +1,11 @@
 #include "vk_api.hpp"
 
+#ifdef __ANDROID__
+#include <dlfcn.h>
+#else
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
+#endif
 
 namespace falcon::vulkan::api {
 
@@ -22,6 +26,18 @@ VkDevice g_device = VK_NULL_HANDLE;
 
 bool loadGlobal(std::string& reason) {
     if (vkGetInstanceProcAddr != nullptr) return true;
+#ifdef __ANDROID__
+    static void* lib = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+    if (lib == nullptr) {
+        reason = "no Vulkan loader on this Android device (libvulkan.so)";
+        return false;
+    }
+    vkGetInstanceProcAddr = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(lib, "vkGetInstanceProcAddr"));
+    if (vkGetInstanceProcAddr == nullptr) {
+        reason = "libvulkan.so does not export vkGetInstanceProcAddr";
+        return false;
+    }
+#else
     if (glfwVulkanSupported() == GLFW_FALSE) {
         reason = "no Vulkan loader on this PC (vulkan-1.dll / libvulkan.so.1)";
         return false;
@@ -32,6 +48,7 @@ bool loadGlobal(std::string& reason) {
         reason = "the Vulkan loader does not give out vkGetInstanceProcAddr";
         return false;
     }
+#endif
     std::string missing;
 #define FALCON_VK_LOAD(name)                                                                            \
     name = reinterpret_cast<PFN_##name>(vkGetInstanceProcAddr(VK_NULL_HANDLE, #name));                \

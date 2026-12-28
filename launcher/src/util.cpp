@@ -8,10 +8,15 @@
 #include <shellapi.h>
 #else
 #include "falcon/platform/dirs.hpp"
+#ifdef __ANDROID__
+#include "falcon/platform/dialog.hpp"
+#endif
 
 #include <fcntl.h>
+#if !defined(FALCON_USE_MBEDTLS) && !defined(__ANDROID__)
 #include <openssl/rand.h>
 #include <spawn.h>
+#endif
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -173,6 +178,17 @@ std::string randomHex(std::size_t byteCount) {
             CryptReleaseContext(provider, 0);
         }
     }
+#elif defined(FALCON_USE_MBEDTLS) || defined(__ANDROID__)
+    int fd = open("/dev/urandom", O_RDONLY);
+    if (fd >= 0) {
+        std::size_t filled = 0;
+        while (filled < byteCount) {
+            const ssize_t n = read(fd, bytes.data() + filled, byteCount - filled);
+            if (n <= 0) break;
+            filled += static_cast<std::size_t>(n);
+        }
+        close(fd);
+    }
 #else
     RAND_bytes(reinterpret_cast<unsigned char*>(bytes.data()), static_cast<int>(byteCount));
 #endif
@@ -219,7 +235,7 @@ bool readFile(const fs::path& path, std::string& out) {
     return true;
 }
 
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__ANDROID__)
 namespace {
 
 // xdg-open (Linux) or open (a Mac) starts the program the desktop has for an address or a folder. (No shell: the argument is never read as a command.)
@@ -261,6 +277,8 @@ void openInBrowser(const std::string& url) {
     if (!isSafeWebUrl(url)) return;
 #ifdef _WIN32
     ShellExecuteW(nullptr, L"open", widen(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+#elif defined(__ANDROID__)
+    falcon::openWebAddress(url);
 #else
     openWithDesktop(url);
 #endif
@@ -269,6 +287,8 @@ void openInBrowser(const std::string& url) {
 void openFolder(const fs::path& folder) {
 #ifdef _WIN32
     ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+#elif defined(__ANDROID__)
+    falcon::openFolderInFileManager(folder.string());
 #else
     openWithDesktop(folder.string());
 #endif

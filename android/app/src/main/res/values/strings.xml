@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Falcon Launcher</string>
+    <string name="sign_in_title">Sign in with Microsoft</string>
+    <string name="controls_editor_title">Touch Controls Editor</string>
+</resources>

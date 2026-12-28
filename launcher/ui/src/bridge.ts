@@ -1,6 +1,6 @@
-import type { LauncherState } from './types';
+import type { AndroidSettings, LauncherState } from './types';
 
-// The way to the native side. In the launcher the page is shown by WebView2 (Windows) or WebKitGTK (Linux, where the host defines the same two names): window.chrome.webview.postMessage(string) sends a JSON message
+// The way to the native side. In the launcher the page is shown by WebView2 (Windows), WebKitGTK (Linux), WKWebView (macOS), or Android WebView (where the host defines the same two names): window.chrome.webview.postMessage(string) sends a JSON message
 // {id, method, params} to C++, which answers {id, ok, result | error}, and sends {event: "state", state} whenever its state changes.
 // Opened in an ordinary browser (npm run dev) there is no host: devHost.ts plays a fake one so the pages can be worked on (development only).
 
@@ -8,9 +8,44 @@ interface WebViewHost {
   postMessage(message: string): void;
   addEventListener(type: 'message', listener: (event: MessageEvent) => void): void;
 }
+export interface FalconAndroidBridge {
+  getSettings(): string;
+  saveSettings(json: string): void;
+  openControlsEditor(): void;
+  resetControlsLayout(): void;
+}
 declare global {
   interface Window {
     chrome?: { webview?: WebViewHost };
+    falconAndroid?: FalconAndroidBridge;
+  }
+}
+
+export function getAndroidSettings(): AndroidSettings {
+  const defaults: AndroidSettings = {
+    renderer: 'opengl',
+    sensitivity: 1.0,
+    buttonOpacity: 0.72,
+    buttonScale: 1.0,
+    virtualMouseInMenus: false,
+    hapticFeedback: true,
+    showHotbarTouch: true,
+    invertLookY: false,
+  };
+  try {
+    const raw = window.falconAndroid?.getSettings();
+    if (!raw) return defaults;
+    return { ...defaults, ...(JSON.parse(raw) as Partial<AndroidSettings>) };
+  } catch {
+    return defaults;
+  }
+}
+
+export function saveAndroidSettings(settings: AndroidSettings): void {
+  try {
+    window.falconAndroid?.saveSettings(JSON.stringify(settings));
+  } catch {
+    // ignore outside Android
   }
 }
 

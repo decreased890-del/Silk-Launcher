@@ -13,7 +13,9 @@
 #include <shellapi.h>
 #else
 #include <signal.h>
+#ifndef __ANDROID__
 #include <spawn.h>
+#endif
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -170,6 +172,11 @@ constexpr const char* kPlatform = "macos";
 constexpr const char* kRuntimeStep = "Checking the web view";
 constexpr const char* kShortcutStep = "Preparing the launcher";
 constexpr const char* kRuntimeDone = "WKWebView is available";
+#elif defined(__ANDROID__)
+constexpr const char* kPlatform = "android";
+constexpr const char* kRuntimeStep = "Checking Android WebView";
+constexpr const char* kShortcutStep = "Preparing the launcher";
+constexpr const char* kRuntimeDone = "Android System WebView is available";
 #else
 constexpr const char* kPlatform = "linux";
 constexpr const char* kRuntimeStep = "Checking the web view";
@@ -210,7 +217,13 @@ App::App(HttpClient& http, AppOptions options, AppHooks hooks, Blob bundledClien
         enabledShader = gameOptions.getString("shaderPack");
     }
     state_ = json{{"phase", "boot"},
-                  {"app", {{"version", FALCON_LAUNCHER_VERSION}, {"mock", mock}, {"gameVersion", options_.gameVersion}, {"clientBundled", !client_.empty()}, {"gameDir", narrow(files_.versionDir(options_.gameVersion).wstring())}, {"platform", kPlatform}}},
+                  {"app", {{"version", FALCON_LAUNCHER_VERSION}, {"mock", mock}, {"gameVersion", options_.gameVersion}, {"clientBundled",
+#ifdef __ANDROID__
+                                                                                                                                      true
+#else
+                                                                                                                                      !client_.empty()
+#endif
+                                                                                                                                     }, {"gameDir", narrow(files_.versionDir(options_.gameVersion).wstring())}, {"platform", kPlatform}}},
                   {"setup", {{"steps", json::array()}, {"error", nullptr}}},
                   {"auth", {{"configured", auth_.configured() || mock}, {"status", "signedOut"}, {"message", ""}, {"error", nullptr}}},
                   {"account", nullptr},
@@ -222,10 +235,23 @@ App::App(HttpClient& http, AppOptions options, AppHooks hooks, Blob bundledClien
 
 App::~App() { shutdown(); }
 
+void App::notifyClientExited() {
+    {
+        std::lock_guard<std::mutex> lock(clientExitMutex_);
+        clientRunning_ = false;
+    }
+    clientExitCv_.notify_all();
+}
+
 void App::shutdown() {
     stopping_ = true;
     cancel_ = true;
     modsCancel_ = true;
+    {
+        std::lock_guard<std::mutex> lock(clientExitMutex_);
+        clientRunning_ = false;
+    }
+    clientExitCv_.notify_all();
     {
         std::lock_guard<std::mutex> lock(modsMutex_);
         modsStop_ = true;
@@ -1014,42 +1040,70 @@ void App::launchJob() {
     arguments.push_back("1280x720");  // (an ordinary window with its system title bar, of a good size)
     logLine("starting the client; game data: " + (exportedData ? exportedData->string() : std::string("none found")));
     mutate([&](json& s) { s["game"]["data"] = exportedData.has_value(); });
-    // The client asks Mojang itself whether this account owns the game, with the account's Minecraft access token: the child gets it in its own environment for this one start
-    // (the launcher's own environment is never changed, and the child wipes it from its memory as soon as it has read it).
-    std::vector<std::string> environment;
-    for (char** entry = environ; entry != nullptr && *entry != nullptr; ++entry) {
-        if (std::strncmp(*entry, "FALCON_MC_TOKEN=", 16) != 0) environment.emplace_back(*entry);
-    }
-    environment.push_back("FALCON_MC_TOKEN=" + account.accessToken);
-    std::vector<char*> argv, envp;
-    for (std::string& a : arguments) argv.push_back(a.data());
-    argv.push_back(nullptr);
-    for (std::string& e : environment) envp.push_back(e.data());
-    envp.push_back(nullptr);
-    posix_spawn_file_actions_t actions;
-    posix_spawn_file_actions_init(&actions);
-    const std::string workingDirectory = exe->parent_path().string();
-    posix_spawn_file_actions_addchdir_np(&actions, workingDirectory.c_str());
-    pid_t child = 0;
-    const int startError = posix_spawn(&child, exe->c_str(), &actions, nullptr, argv.data(), envp.data());
-    posix_spawn_file_actions_destroy(&actions);
-    std::fill(environment.back().begin(), environment.back().end(), '\0');  // (the copy of the token in this process)
-    if (startError != 0) {
-        return setGameError({"spawn", "The game could not be started (error " + std::to_string(startError) + ": " + std::strerror(startError) + ")."});
-    }
-    logLine("started the client, process " + std::to_string(child));
-    mutate([&](json& s) {
-        s["game"]["status"] = "running";
-        s["game"]["label"] = "Falcon is running";
-        s["game"]["error"] = nullptr;
-    });
-    if (hooks_.gameRunning) hooks_.gameRunning(true);
-    for (;;) {
-        int status = 0;
-        const pid_t done = waitpid(child, &status, WNOHANG);
-        if (done == child || (done < 0 && errno != EINTR)) break;
-        if (stopping_.load()) break;  // (the launcher is closing: the game is left running)
-        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    if (hooks_.launchClient) {
+        {
+            std::lock_guard<std::mutex> lock(clientExitMutex_);
+            clientRunning_ = true;
+        }
+        std::string launchError;
+        if (!hooks_.launchClient(arguments, account.accessToken, launchError)) {
+            {
+                std::lock_guard<std::mutex> lock(clientExitMutex_);
+                clientRunning_ = false;
+            }
+            return setGameError({"spawn", launchError.empty() ? "The game could not be started." : launchError});
+        }
+        logLine("started the client via host launch hook");
+        mutate([&](json& s) {
+            s["game"]["status"] = "running";
+            s["game"]["label"] = "Falcon is running";
+            s["game"]["error"] = nullptr;
+        });
+        if (hooks_.gameRunning) hooks_.gameRunning(true);
+        std::unique_lock<std::mutex> lock(clientExitMutex_);
+        clientExitCv_.wait(lock, [this] { return !clientRunning_ || stopping_.load(); });
+    } else {
+#ifdef __ANDROID__
+        return setGameError({"spawn", "No Android launch hook registered."});
+#else
+        // The client asks Mojang itself whether this account owns the game, with the account's Minecraft access token: the child gets it in its own environment for this one start
+        // (the launcher's own environment is never changed, and the child wipes it from its memory as soon as it has read it).
+        std::vector<std::string> environment;
+        for (char** entry = environ; entry != nullptr && *entry != nullptr; ++entry) {
+            if (std::strncmp(*entry, "FALCON_MC_TOKEN=", 16) != 0) environment.emplace_back(*entry);
+        }
+        environment.push_back("FALCON_MC_TOKEN=" + account.accessToken);
+        std::vector<char*> argv, envp;
+        for (std::string& a : arguments) argv.push_back(a.data());
+        argv.push_back(nullptr);
+        for (std::string& e : environment) envp.push_back(e.data());
+        envp.push_back(nullptr);
+        posix_spawn_file_actions_t actions;
+        posix_spawn_file_actions_init(&actions);
+        const std::string workingDirectory = exe->parent_path().string();
+        posix_spawn_file_actions_addchdir_np(&actions, workingDirectory.c_str());
+        pid_t child = 0;
+        const int startError = posix_spawn(&child, exe->c_str(), &actions, nullptr, argv.data(), envp.data());
+        posix_spawn_file_actions_destroy(&actions);
+        std::fill(environment.back().begin(), environment.back().end(), '\0');  // (the copy of the token in this process)
+        if (startError != 0) {
+            return setGameError({"spawn", "The game could not be started (error " + std::to_string(startError) + ": " + std::strerror(startError) + ")."});
+        }
+        logLine("started the client, process " + std::to_string(child));
+        mutate([&](json& s) {
+            s["game"]["status"] = "running";
+            s["game"]["label"] = "Falcon is running";
+            s["game"]["error"] = nullptr;
+        });
+        if (hooks_.gameRunning) hooks_.gameRunning(true);
+        for (;;) {
+            int status = 0;
+            const pid_t done = waitpid(child, &status, WNOHANG);
+            if (done == child || (done < 0 && errno != EINTR)) break;
+            if (stopping_.load()) break;  // (the launcher is closing: the game is left running)
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        }
+#endif
     }
 #endif
     readGameOptions();

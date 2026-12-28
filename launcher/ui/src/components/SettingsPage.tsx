@@ -1,7 +1,8 @@
+import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { call } from '../bridge';
+import { call, getAndroidSettings, saveAndroidSettings } from '../bridge';
 import { Folder, SignOut } from '../icons';
-import type { LauncherState } from '../types';
+import type { AndroidSettings, LauncherState } from '../types';
 import { Avatar } from './Avatar';
 
 function Row({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
@@ -27,6 +28,16 @@ function Switch({ checked, onChange, label }: { checked: boolean; onChange: (val
 
 export function SettingsPage({ state }: { state: LauncherState }) {
   const account = state.account;
+  const isAndroid = state.app.platform === 'android';
+  const [androidCfg, setAndroidCfg] = useState<AndroidSettings>(() => getAndroidSettings());
+  const [resetDone, setResetDone] = useState(false);
+
+  const updateAndroid = <K extends keyof AndroidSettings>(key: K, value: AndroidSettings[K]) => {
+    const next = { ...androidCfg, [key]: value };
+    setAndroidCfg(next);
+    saveAndroidSettings(next);
+  };
+
   return (
     <div className="page narrow">
       <header className="page-head">
@@ -38,7 +49,7 @@ export function SettingsPage({ state }: { state: LauncherState }) {
 
       <section className="card">
         <h2>General</h2>
-        {state.app.platform !== 'macos' && (
+        {state.app.platform !== 'macos' && !isAndroid && (
           <Row title="Update Falcon automatically" description={state.app.platform === 'linux'
             ? 'Check GitHub at startup. The portable FalconLauncher-linux-x86_64 uses the verified update on its next launch.'
             : 'Check GitHub at startup and install verified updates for the launcher and bundled client.'}>
@@ -49,6 +60,86 @@ export function SettingsPage({ state }: { state: LauncherState }) {
           <Switch label="Keep the launcher open while Falcon runs" checked={state.settings.keepOpen} onChange={(value) => void call('setSetting', { key: 'keepOpen', value })} />
         </Row>
       </section>
+
+      {isAndroid && (
+        <section className="card">
+          <h2>Touch Controls &amp; Renderer</h2>
+          <Row title="Customize touch layout" description="Drag, resize, add, remove, or rebind every on-screen button just like Pojav / FCL.">
+            <button className="btn small" onClick={() => window.falconAndroid?.openControlsEditor()}>
+              Customize
+            </button>
+          </Row>
+          <Row title="Graphics API" description="OpenGL ES 3 is recommended for broad compatibility; Vulkan offers lower driver overhead on supported GPUs.">
+            <select
+              className="android-select"
+              aria-label="Graphics API"
+              value={androidCfg.renderer}
+              onChange={(e) => updateAndroid('renderer', e.target.value as AndroidSettings['renderer'])}
+            >
+              <option value="opengl">OpenGL ES 3</option>
+              <option value="vulkan">Vulkan</option>
+              <option value="software">Software (CPU)</option>
+            </select>
+          </Row>
+          <Row title="Camera sensitivity" description={`${Math.round(androidCfg.sensitivity * 100)}% touch look speed`}>
+            <input
+              className="android-range"
+              type="range"
+              min={0.25}
+              max={3.0}
+              step={0.05}
+              aria-label="Camera sensitivity"
+              value={androidCfg.sensitivity}
+              onChange={(e) => updateAndroid('sensitivity', parseFloat(e.target.value))}
+            />
+          </Row>
+          <Row title="Control opacity" description={`${Math.round(androidCfg.buttonOpacity * 100)}% visibility while playing`}>
+            <input
+              className="android-range"
+              type="range"
+              min={0.2}
+              max={1.0}
+              step={0.05}
+              aria-label="Control opacity"
+              value={androidCfg.buttonOpacity}
+              onChange={(e) => updateAndroid('buttonOpacity', parseFloat(e.target.value))}
+            />
+          </Row>
+          <Row title="Button scale" description={`${Math.round(androidCfg.buttonScale * 100)}% overall size`}>
+            <input
+              className="android-range"
+              type="range"
+              min={0.6}
+              max={1.6}
+              step={0.05}
+              aria-label="Button scale"
+              value={androidCfg.buttonScale}
+              onChange={(e) => updateAndroid('buttonScale', parseFloat(e.target.value))}
+            />
+          </Row>
+          <Row title="Virtual mouse in menus" description="Drag to move a virtual cursor in inventory and screens (off = direct tap like Bedrock).">
+            <Switch label="Virtual mouse in menus" checked={androidCfg.virtualMouseInMenus} onChange={(v) => updateAndroid('virtualMouseInMenus', v)} />
+          </Row>
+          <Row title="Invert camera Y axis" description="Flip vertical look direction when dragging on screen.">
+            <Switch label="Invert camera Y axis" checked={androidCfg.invertLookY} onChange={(v) => updateAndroid('invertLookY', v)} />
+          </Row>
+          <Row title="Haptic feedback" description="Subtle vibration when pressing on-screen touch controls.">
+            <Switch label="Haptic feedback" checked={androidCfg.hapticFeedback} onChange={(v) => updateAndroid('hapticFeedback', v)} />
+          </Row>
+          <Row title="Reset touch controls" description="Restore the default button positions, sizes, and keybindings.">
+            <button
+              className="btn small"
+              onClick={() => {
+                window.falconAndroid?.resetControlsLayout();
+                setResetDone(true);
+                setTimeout(() => setResetDone(false), 1800);
+              }}
+            >
+              {resetDone ? 'Reset' : 'Restore defaults'}
+            </button>
+          </Row>
+        </section>
+      )}
 
       <section className="card">
         <h2>Files</h2>

@@ -37,7 +37,7 @@ export default function App() {
   if (!state || phase === 'boot') {
     return (
       <div className="app">
-        <TitleBar />
+        <TitleBar platform={state?.app.platform} />
         {/* Until the first state arrives (a few milliseconds): the same dark window with the logo, so nothing flashes. */}
         <div className="boot">
           <img src={falconLogo} alt="" width={64} height={64} draggable={false} />
@@ -52,7 +52,7 @@ export default function App() {
   if (phase === 'home') {
     return (
       <div className="app">
-        <TitleBar />
+        <TitleBar platform={state.app.platform} />
         <div className="body">
           <Sidebar page={page} onPage={setPage} account={state.account} running={state.game.status === 'running'} />
           <div className="content" ref={content}>
@@ -69,7 +69,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <TitleBar />
+      <TitleBar platform={state.app.platform} />
       {phase === 'setup' ? <Setup state={state} /> : <SignIn state={state} />}
     </div>
   );

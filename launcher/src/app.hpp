@@ -42,6 +42,9 @@ struct AppHooks {
     // shown. done runs on the window's thread.
     std::function<void(const std::string& startUrl, const std::string& redirectPrefix, std::function<void(const std::string& redirectedUrl, const std::string& error)> done)> beginSignIn;
     std::function<void()> cancelSignIn;                  // close that window (the player cancelled in the UI)
+    // Optional platform hook to launch the bundled client in-app (used on Android to start GameActivity in its :game process).
+    // Returns true if launched (the host later calls App::notifyClientExited() when the game finishes); on failure sets `error` and returns false.
+    std::function<bool(const std::vector<std::string>& args, const std::string& accessToken, std::string& error)> launchClient;
 };
 
 // Everything the launcher does, behind one door: the UI sends JSON messages (handleMessage) and is sent the whole state as JSON
@@ -64,6 +67,7 @@ public:
     [[nodiscard]] std::string handleMessage(const std::string& message);
     [[nodiscard]] std::string stateJson() const;
     [[nodiscard]] static bool autoUpdate();
+    void notifyClientExited();
     void shutdown();
     void waitIdle();  // until the current background job (if any) has finished: for tests
 
@@ -147,6 +151,10 @@ private:
     std::atomic<int> modsPending_{0};  // tasks queued or running
     std::atomic<int> modsSearchGeneration_{0};
     std::atomic<bool> modsCancel_{false};
+
+    std::mutex clientExitMutex_;
+    std::condition_variable clientExitCv_;
+    bool clientRunning_ = false;
 };
 
 }  // namespace launcher

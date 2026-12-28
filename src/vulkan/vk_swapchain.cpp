@@ -1,7 +1,11 @@
 #include "vk_swapchain.hpp"
 
+#ifdef __ANDROID__
+#include <android/native_window.h>
+#else
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
+#endif
 
 #include <algorithm>
 #include <cstdio>
@@ -30,7 +34,15 @@ void check(VkResult result, const char* what) {
 
 void framebufferSize(std::uint32_t& w, std::uint32_t& h) {
     int fw = 0, fh = 0;
+#ifdef __ANDROID__
+    if (core().window != nullptr) {
+        auto* nw = reinterpret_cast<ANativeWindow*>(core().window);
+        fw = ANativeWindow_getWidth(nw);
+        fh = ANativeWindow_getHeight(nw);
+    }
+#else
     if (core().window != nullptr) glfwGetFramebufferSize(core().window, &fw, &fh);
+#endif
     w = fw > 0 ? static_cast<std::uint32_t>(fw) : 0;
     h = fh > 0 ? static_cast<std::uint32_t>(fh) : 0;
 }

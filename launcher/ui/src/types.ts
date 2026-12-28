@@ -96,9 +96,20 @@ export interface ShaderPackInfo {
   native: boolean;
 }
 
+export interface AndroidSettings {
+  renderer: 'opengl' | 'vulkan' | 'software';
+  sensitivity: number;
+  buttonOpacity: number;
+  buttonScale: number;
+  virtualMouseInMenus: boolean;
+  hapticFeedback: boolean;
+  showHotbarTouch: boolean;
+  invertLookY: boolean;
+}
+
 export interface LauncherState {
   phase: Phase;
-  app: { version: string; mock: boolean; gameVersion: string; clientBundled: boolean; gameDir: string; platform: 'windows' | 'linux' | 'macos' };
+  app: { version: string; mock: boolean; gameVersion: string; clientBundled: boolean; gameDir: string; platform: 'windows' | 'linux' | 'macos' | 'android' };
   setup: { steps: StepState[]; error: ErrorInfo | null };
   auth: {
     configured: boolean;

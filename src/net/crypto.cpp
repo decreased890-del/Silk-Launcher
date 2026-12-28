@@ -19,6 +19,19 @@
 
 #include <cstring>
 #include <new>
+#elif defined(FALCON_USE_MBEDTLS)
+#include <mbedtls/aes.h>
+#include <mbedtls/ctr_drbg.h>
+#include <mbedtls/entropy.h>
+#include <mbedtls/error.h>
+#include <mbedtls/md.h>
+#include <mbedtls/pk.h>
+#include <mbedtls/sha1.h>
+#include <mbedtls/sha256.h>
+
+#include <cstring>
+#include <mutex>
+#include <new>
 #else
 #include <openssl/err.h>
 #include <openssl/evp.h>
@@ -357,6 +370,40 @@ private:
     std::uint8_t round_[176] = {};
 };
 
+#elif defined(FALCON_USE_MBEDTLS)
+
+// ---- Mbed TLS (Android) -------------------------------------------------------------------------------------------------------------------------------------
+
+struct MbedRng {
+    mbedtls_entropy_context entropy;
+    mbedtls_ctr_drbg_context drbg;
+    std::mutex lock;
+    bool ready = false;
+
+    MbedRng() {
+        mbedtls_entropy_init(&entropy);
+        mbedtls_ctr_drbg_init(&drbg);
+        ready = mbedtls_ctr_drbg_seed(&drbg, mbedtls_entropy_func, &entropy, nullptr, 0) == 0;
+    }
+
+    static int draw(void* self, unsigned char* out, std::size_t size) {
+        auto& r = *static_cast<MbedRng*>(self);
+        std::lock_guard<std::mutex> guard(r.lock);
+        return mbedtls_ctr_drbg_random(&r.drbg, out, size);
+    }
+};
+
+MbedRng& mbedRng() {
+    static MbedRng r;
+    return r;
+}
+
+std::string mbedError(int code) {
+    char buf[128] = {};
+    mbedtls_strerror(code, buf, sizeof buf);
+    return buf[0] != '\0' ? std::string(buf) : std::string("error " + std::to_string(code));
+}
+
 #else
 
 // ---- OpenSSL ------------------------------------------------------------------------------------------------------------------------------------------------
@@ -401,6 +448,10 @@ bool randomBytes(std::uint8_t* out, std::size_t n) {
     if (n == 0) return true;
     const Provider provider(false);
     return provider.ok() && CryptGenRandom(provider.get(), static_cast<DWORD>(n), out) != FALSE;
+#elif defined(FALCON_USE_MBEDTLS)
+    if (n == 0) return true;
+    MbedRng& r = mbedRng();
+    return r.ready && MbedRng::draw(&r, out, n) == 0;
 #else
     return n <= static_cast<std::size_t>(INT_MAX) && RAND_bytes(out, static_cast<int>(n)) == 1;
 #endif
@@ -411,6 +462,10 @@ Bytes sha1(const Bytes& data) {
     const auto& cng = crypto_backend::bcryptApi();
     if (cng.available()) return cngHashWith(cng, BCRYPT_SHA1_ALGORITHM, data);
     return capiHashWith(CALG_SHA1, data, false);
+#elif defined(FALCON_USE_MBEDTLS)
+    Bytes digest(20);
+    if (mbedtls_sha1(data.data(), data.size(), digest.data()) != 0) return {};
+    return digest;
 #else
     return hashWith(EVP_sha1(), data);
 #endif
@@ -421,6 +476,10 @@ Bytes sha256(const Bytes& data) {
     const auto& cng = crypto_backend::bcryptApi();
     if (cng.available()) return cngHashWith(cng, BCRYPT_SHA256_ALGORITHM, data);
     return capiHashWith(FALCON_CALG_SHA_256, data, true);
+#elif defined(FALCON_USE_MBEDTLS)
+    Bytes digest(32);
+    if (mbedtls_sha256(data.data(), data.size(), digest.data(), 0) != 0) return {};
+    return digest;
 #else
     return hashWith(EVP_sha256(), data);
 #endif
@@ -519,6 +578,26 @@ bool rsaEncrypt(const Bytes& publicKey, const Bytes& plain, Bytes& out, std::str
     if (!ok) error = "the key exchange failed (" + statusText(status) + ")";
     cng.closeAlgorithmProvider(alg, 0);
     return ok;
+#elif defined(FALCON_USE_MBEDTLS)
+    mbedtls_pk_context pk;
+    mbedtls_pk_init(&pk);
+    int rc = mbedtls_pk_parse_public_key(&pk, publicKey.data(), publicKey.size());
+    if (rc != 0) {
+        mbedtls_pk_free(&pk);
+        error = "the server's public key cannot be read (" + mbedError(rc) + ")";
+        return false;
+    }
+    MbedRng& r = mbedRng();
+    out.assign(MBEDTLS_MPI_MAX_SIZE, 0);
+    std::size_t olen = 0;
+    rc = r.ready ? mbedtls_pk_encrypt(&pk, plain.data(), plain.size(), out.data(), &olen, out.size(), &MbedRng::draw, &r) : -1;
+    mbedtls_pk_free(&pk);
+    if (rc != 0) {
+        error = "the key exchange failed (" + mbedError(rc) + ")";
+        return false;
+    }
+    out.resize(olen);
+    return true;
 #else
     const unsigned char* cursor = publicKey.data();
     const std::unique_ptr<EVP_PKEY, KeyFree> key(d2i_PUBKEY(nullptr, &cursor, static_cast<long>(publicKey.size())));
@@ -624,6 +703,28 @@ bool rsaSign(const Bytes& privateKey, const Bytes& message, Bytes& signature, st
     if (!ok) error = "signing failed (" + statusText(status) + ")";
     cng.closeAlgorithmProvider(alg, 0);
     return ok;
+#elif defined(FALCON_USE_MBEDTLS)
+    mbedtls_pk_context pk;
+    mbedtls_pk_init(&pk);
+    MbedRng& r = mbedRng();
+    int rc = r.ready ? mbedtls_pk_parse_key(&pk, privateKey.data(), privateKey.size(), nullptr, 0, &MbedRng::draw, &r) : -1;
+    if (rc != 0) {
+        mbedtls_pk_free(&pk);
+        error = "the private key cannot be read (" + mbedError(rc) + ")";
+        return false;
+    }
+    unsigned char hash[32];
+    mbedtls_sha256(message.data(), message.size(), hash, 0);
+    signature.assign(MBEDTLS_PK_SIGNATURE_MAX_SIZE, 0);
+    std::size_t sigLen = 0;
+    rc = mbedtls_pk_sign(&pk, MBEDTLS_MD_SHA256, hash, sizeof(hash), signature.data(), signature.size(), &sigLen, &MbedRng::draw, &r);
+    mbedtls_pk_free(&pk);
+    if (rc != 0) {
+        error = "signing failed (" + mbedError(rc) + ")";
+        return false;
+    }
+    signature.resize(sigLen);
+    return true;
 #else
     const unsigned char* cursor = privateKey.data();
     const std::unique_ptr<EVP_PKEY, KeyFree> key(d2i_AutoPrivateKey(nullptr, &cursor, static_cast<long>(privateKey.size())));  // (PKCS#8 or PKCS#1)
@@ -659,6 +760,12 @@ Cfb8::~Cfb8() {
     } else {
         delete static_cast<SoftAes*>(key_);  // (without bcrypt.dll the AES is the built-in one: see SoftAes)
     }
+#elif defined(FALCON_USE_MBEDTLS)
+    if (key_ != nullptr) {
+        auto* ctx = static_cast<mbedtls_aes_context*>(key_);
+        mbedtls_aes_free(ctx);
+        delete ctx;
+    }
 #else
     // (alg_ is the context that encrypts and key_ the one that decrypts: a stream in CFB mode goes one way, and each of the two directions has its own Cfb8)
     if (alg_ != nullptr) EVP_CIPHER_CTX_free(static_cast<EVP_CIPHER_CTX*>(alg_));
@@ -692,6 +799,23 @@ bool Cfb8::init(const std::uint8_t* key, const std::uint8_t* iv) {
     delete static_cast<SoftAes*>(key_);
     alg_ = nullptr;
     key_ = cipher;
+    std::copy(iv, iv + 16, iv_);
+    return true;
+#elif defined(FALCON_USE_MBEDTLS)
+    auto* ctx = new (std::nothrow) mbedtls_aes_context();
+    if (ctx == nullptr) return false;
+    mbedtls_aes_init(ctx);
+    if (mbedtls_aes_setkey_enc(ctx, key, 128) != 0) {
+        mbedtls_aes_free(ctx);
+        delete ctx;
+        return false;
+    }
+    if (key_ != nullptr) {
+        auto* old = static_cast<mbedtls_aes_context*>(key_);
+        mbedtls_aes_free(old);
+        delete old;
+    }
+    key_ = ctx;
     std::copy(iv, iv + 16, iv_);
     return true;
 #else
@@ -735,6 +859,11 @@ void Cfb8::process(std::uint8_t* data, std::size_t n, bool encrypt) {
         iv_[15] = feedback;
         data[i] = out;
     }
+#elif defined(FALCON_USE_MBEDTLS)
+    if (key_ == nullptr || n == 0) return;
+    auto* ctx = static_cast<mbedtls_aes_context*>(key_);
+    const std::vector<std::uint8_t> input(data, data + n);
+    mbedtls_aes_crypt_cfb8(ctx, encrypt ? MBEDTLS_AES_ENCRYPT : MBEDTLS_AES_DECRYPT, n, iv_, input.data(), data);
 #else
     if (key_ == nullptr || n == 0) return;
     EVP_CIPHER_CTX* context = static_cast<EVP_CIPHER_CTX*>(encrypt ? alg_ : key_);

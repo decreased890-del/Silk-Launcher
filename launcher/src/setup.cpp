@@ -100,6 +100,11 @@ bool isClientFolderName(const std::string& name) {
 }  // namespace
 
 bool bundledClientInstalled(const fs::path& dataRoot, const Blob& client, fs::path* exe) {
+#ifdef __ANDROID__
+    (void)client;
+    if (exe != nullptr) *exe = dataRoot / "client" / "Falcon";
+    return true;
+#else
     if (client.empty()) return false;
     const std::string identity = clientIdentity(client);
     const fs::path file = clientFolder(dataRoot, identity) / kClientFileName;
@@ -108,10 +113,15 @@ bool bundledClientInstalled(const fs::path& dataRoot, const Blob& client, fs::pa
     if (sha256FileHex(file) != identity) return false;
     if (exe != nullptr) *exe = file;
     return true;
+#endif
 }
 
 Result<fs::path> installBundledClient(const fs::path& dataRoot, const Blob& client) {
     using R = Result<fs::path>;
+#ifdef __ANDROID__
+    (void)client;
+    return R::success(dataRoot / "client" / "Falcon");
+#else
     if (client.empty()) return R::fail("no_client", "This launcher was built without the game client inside it.");
     fs::path exe;
     const std::string identity = clientIdentity(client);
@@ -137,6 +147,7 @@ Result<fs::path> installBundledClient(const fs::path& dataRoot, const Blob& clie
         if (entry.is_directory() && entry.path() != folder && isClientFolderName(narrow(entry.path().filename().wstring()))) fs::remove_all(entry.path(), ec);
     }
     return R::success(exe);
+#endif
 }
 
 #ifdef _WIN32
@@ -430,7 +441,7 @@ Result<bool> installWebView2Runtime(HttpClient& http) {
     return R::success(true);
 }
 
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) || defined(__ANDROID__)
 
 // A Mac program that lives in an application bundle needs no entry made for it: Finder, the Dock and Spotlight find the .app itself, and an icon in
 // the program (NSApp.applicationIconImage) is the icon. Nothing to install.

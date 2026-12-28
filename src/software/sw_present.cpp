@@ -15,6 +15,8 @@
 #include <windows.h>
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
+#elif defined(__ANDROID__)
+#include <android/native_window.h>
 #elif defined(__linux__)
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -50,6 +52,8 @@ void convertRows(void* context, int chunk) {  // the picture itself, bottom-up l
     const std::size_t end = std::min(static_cast<std::size_t>(j.width) * static_cast<std::size_t>(j.height), begin + static_cast<std::size_t>(kRows) * static_cast<std::size_t>(j.width));
     for (std::size_t i = begin; i < end; ++i) j.out[i] = swapRedBlue(j.pixels[i]);
 }
+#elif defined(__ANDROID__)
+// Android presents RGBA8888 directly via ANativeWindow_lock (no channel swap needed).
 #elif defined(__linux__)
 void convertRows(void* context, int chunk) {  // stretched to the window, rows top-down
     const PresentJob& j = *static_cast<const PresentJob*>(context);
@@ -65,6 +69,8 @@ void convertRows(void* context, int chunk) {  // stretched to the window, rows t
 
 #ifdef _WIN32
 HWND g_hwnd = nullptr;
+#elif defined(__ANDROID__)
+ANativeWindow* g_androidWindow = nullptr;
 #elif defined(__linux__)
 struct X11 {
     void* library = nullptr;
@@ -89,6 +95,14 @@ bool openPresenter([[maybe_unused]] void* window, std::string& reason) {
     if (g_hwnd != nullptr) return true;
     reason = "the window has no Win32 handle";
     return false;
+#elif defined(__ANDROID__)
+    g_androidWindow = reinterpret_cast<ANativeWindow*>(window);
+    if (g_androidWindow == nullptr) {
+        reason = "no Android native window";
+        return false;
+    }
+    ANativeWindow_setBuffersGeometry(g_androidWindow, 0, 0, WINDOW_FORMAT_RGBA_8888);
+    return true;
 #elif defined(__linux__)
     if (glfwGetPlatform() != GLFW_PLATFORM_X11) {
         reason = "the software renderer shows its picture through X11 (XWayland on a Wayland desktop)";
@@ -142,6 +156,23 @@ void presentImage(const std::uint32_t* pixels, int width, int height, int window
     SetStretchBltMode(dc, COLORONCOLOR);
     StretchDIBits(dc, 0, 0, windowWidth, windowHeight, 0, 0, width, height, g_out.data(), &info, DIB_RGB_COLORS, SRCCOPY);
     ReleaseDC(g_hwnd, dc);
+#elif defined(__ANDROID__)
+    if (g_androidWindow == nullptr) return;
+    ANativeWindow_Buffer buffer{};
+    if (ANativeWindow_lock(g_androidWindow, &buffer, nullptr) != 0 || buffer.bits == nullptr) return;
+    const int dstW = buffer.width;
+    const int dstH = buffer.height;
+    auto* dst = static_cast<std::uint32_t*>(buffer.bits);
+    for (int y = 0; y < dstH; ++y) {
+        const int sy = height - 1 - static_cast<int>(static_cast<long long>(y) * height / dstH);
+        const std::uint32_t* srcRow = pixels + static_cast<std::size_t>(std::clamp(sy, 0, height - 1)) * static_cast<std::size_t>(width);
+        std::uint32_t* dstRow = dst + static_cast<std::size_t>(y) * static_cast<std::size_t>(buffer.stride);
+        for (int x = 0; x < dstW; ++x) {
+            const int sx = static_cast<int>(static_cast<long long>(x) * width / dstW);
+            dstRow[x] = srcRow[std::clamp(sx, 0, width - 1)] | 0xFF000000u;
+        }
+    }
+    ANativeWindow_unlockAndPost(g_androidWindow);
 #elif defined(__linux__)
     if (g_x.gc == nullptr) return;
     // Stretched here (X has no stretching put), rows top-down. The column map is only rebuilt when a size changes.
@@ -169,6 +200,8 @@ void presentImage(const std::uint32_t* pixels, int width, int height, int window
 void closePresenter() {
 #ifdef _WIN32
     g_hwnd = nullptr;
+#elif defined(__ANDROID__)
+    g_androidWindow = nullptr;
 #elif defined(__linux__)
     if (g_x.gc != nullptr) g_x.freeGC(g_x.display, g_x.gc);
     g_x.gc = nullptr;
@@ -184,6 +217,16 @@ namespace {
 GLFWwindow* g_window = nullptr;
 bool g_presentable = false;
 
+void swGetSize(GLFWwindow* win, int& w, int& h) {
+#ifdef __ANDROID__
+    auto* nw = reinterpret_cast<ANativeWindow*>(win);
+    w = nw != nullptr ? ANativeWindow_getWidth(nw) : 1;
+    h = nw != nullptr ? ANativeWindow_getHeight(nw) : 1;
+#else
+    glfwGetFramebufferSize(win, &w, &h);
+#endif
+}
+
 bool swCompiled() { return true; }
 bool swUsable(std::string* reason) {
     if (reason != nullptr) reason->clear();
@@ -192,7 +235,7 @@ bool swUsable(std::string* reason) {
 void swResized() {
     if (g_window == nullptr) return;
     int w = 0, h = 0;
-    glfwGetFramebufferSize(g_window, &w, &h);
+    swGetSize(g_window, w, h);
     software::resizeDefaultTarget(w, h);
 }
 bool swStart(GLFWwindow* window, bool presentable, bool, std::string& reason) {
@@ -214,7 +257,7 @@ bool swActive() { return g_window != nullptr; }
 void swPresent() {
     if (g_window == nullptr) return;
     int w = 0, h = 0;
-    glfwGetFramebufferSize(g_window, &w, &h);
+    swGetSize(g_window, w, h);
     if (g_presentable) software::presentDefaultTarget(w, h);
     swResized();  // (the next frame's picture follows the window)
 }

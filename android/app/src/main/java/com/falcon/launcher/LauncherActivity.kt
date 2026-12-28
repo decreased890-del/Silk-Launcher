@@ -1,0 +1,346 @@
+package com.falcon.launcher
+
+import android.annotation.SuppressLint
+import android.app.Dialog
+import android.content.Intent
+import android.graphics.Color
+import android.os.Bundle
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.webkit.WebViewAssetLoader
+import com.falcon.launcher.controls.ControlsEditorActivity
+import com.falcon.launcher.controls.TouchLayoutConfig
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.Executors
+
+class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks {
+
+    private lateinit var webView: WebView
+    private var signInDialog: Dialog? = null
+    private var activeSignInId: Long = -1L
+    private val rpcExecutor = Executors.newSingleThreadExecutor()
+
+    private val gameLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        NativeBridge.nativeLauncherNotifyGameExited()
+    }
+
+    private val editorLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        // Touch layout is already persisted to touch_controls.json
+    }
+
+    companion object {
+        private const val LAUNCHER_ORIGIN_URL = "https://appassets.androidplatform.net/assets/launcher/index.html"
+        private const val SHIM_SCRIPT = """
+<script>
+(function() {
+  var listeners = [];
+  window.__falconReceive = function(raw) {
+    var ev = { data: raw };
+    for (var i = 0; i < listeners.length; i++) {
+      try { listeners[i](ev); } catch (e) { console.error(e); }
+    }
+  };
+  window.chrome = window.chrome || {};
+  window.chrome.webview = {
+    postMessage: function(msg) {
+      if (window.__falconNativeBridge) {
+        window.__falconNativeBridge.postMessage(typeof msg === 'string' ? msg : JSON.stringify(msg));
+      }
+    },
+    addEventListener: function(type, fn) {
+      if (type === 'message' && typeof fn === 'function') listeners.push(fn);
+    }
+  };
+})();
+</script>
+"""
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val dataDir = NativeBridge.falconDataDir(this).absolutePath
+        val cacheDir = (externalCacheDir ?: cacheDir).absolutePath
+        NativeBridge.nativeInitHost(dataDir, cacheDir, NativeBridge.DefaultHostCallbacks(this))
+
+        val mock = intent.getBooleanExtra("mock", false)
+        val mockState = intent.getStringExtra("mockState") ?: ""
+        NativeBridge.nativeLauncherStart(this, mock, mockState)
+
+        val assetLoader = WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+            .build()
+
+        webView = WebView(this).apply {
+            setBackgroundColor(Color.parseColor("#0E0A0D"))
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.databaseEnabled = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            settings.mediaPlaybackRequiresUserGesture = false
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            settings.cacheMode = WebSettings.LOAD_NO_CACHE
+            settings.useWideViewPort = true
+            settings.loadWithOverviewMode = true
+
+            addJavascriptInterface(JsBridge(), "__falconNativeBridge")
+            addJavascriptInterface(AndroidSettingsJsBridge(), "falconAndroid")
+
+            webChromeClient = WebChromeClient()
+            webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                    val url = request.url.toString()
+                    if (url == LAUNCHER_ORIGIN_URL || url.startsWith("$LAUNCHER_ORIGIN_URL#") || url.startsWith("$LAUNCHER_ORIGIN_URL?")) {
+                        return buildInjectedLauncherHtml()
+                    }
+                    return assetLoader.shouldInterceptRequest(request.url)
+                }
+
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    val url = request.url.toString()
+                    if (url.startsWith("https://appassets.androidplatform.net/")) return false
+                    if (url.startsWith("https://")) {
+                        NativeBridge.DefaultHostCallbacks(this@LauncherActivity).openUrl(url)
+                    }
+                    return true
+                }
+            }
+        }
+
+        setContentView(webView)
+        webView.loadUrl(LAUNCHER_ORIGIN_URL)
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (signInDialog?.isShowing == true) {
+                    signInDialog?.dismiss()
+                } else {
+                    moveTaskToBack(true)
+                }
+            }
+        })
+    }
+
+    private fun buildInjectedLauncherHtml(): WebResourceResponse {
+        val rawHtml = assets.open("launcher/index.html").bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+        val injected = if (rawHtml.contains("<head>", ignoreCase = true)) {
+            rawHtml.replaceFirst("<head>", "<head>$SHIM_SCRIPT", ignoreCase = true)
+        } else {
+            SHIM_SCRIPT + rawHtml
+        }
+        val bytes = injected.toByteArray(StandardCharsets.UTF_8)
+        return WebResourceResponse("text/html", "UTF-8", ByteArrayInputStream(bytes))
+    }
+
+    private fun emitToWebView(json: String) {
+        if (json.isEmpty()) return
+        val quoted = JSONObject.quote(json)
+        runOnUiThread {
+            if (!isDestroyed && !isFinishing) {
+                webView.evaluateJavascript("window.__falconReceive && window.__falconReceive($quoted);", null)
+            }
+        }
+    }
+
+    // ---- JavascriptInterfaces ---------------------------------------------------------------------------------------------------------------------------
+
+    inner class JsBridge {
+        @JavascriptInterface
+        fun postMessage(message: String) {
+            rpcExecutor.execute {
+                val reply = NativeBridge.nativeLauncherHandleMessage(message)
+                if (reply.isNotEmpty()) {
+                    emitToWebView(reply)
+                }
+            }
+        }
+    }
+
+    inner class AndroidSettingsJsBridge {
+        @JavascriptInterface
+        fun getSettings(): String = AndroidSettings.load(this@LauncherActivity).toJson().toString()
+
+        @JavascriptInterface
+        fun saveSettings(json: String) {
+            val parsed = AndroidSettings.fromJson(json)
+            AndroidSettings.save(this@LauncherActivity, parsed)
+        }
+
+        @JavascriptInterface
+        fun openControlsEditor() {
+            runOnUiThread {
+                editorLauncher.launch(Intent(this@LauncherActivity, ControlsEditorActivity::class.java))
+            }
+        }
+
+        @JavascriptInterface
+        fun resetControlsLayout() {
+            TouchLayoutConfig.reset(this@LauncherActivity)
+            runOnUiThread {
+                Toast.makeText(this@LauncherActivity, "Touch controls restored to defaults", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    // ---- NativeBridge.LauncherHostCallbacks -------------------------------------------------------------------------------------------------------------
+
+    override fun onLauncherEvent(json: String) {
+        emitToWebView(json)
+    }
+
+    override fun onLauncherGameRunning(running: Boolean) {
+        // Handled seamlessly by GameActivity foreground lifecycle
+    }
+
+    override fun onLauncherQuit() {
+        runOnUiThread { finish() }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onBeginSignIn(requestId: Long, startUrl: String, redirectPrefix: String) {
+        runOnUiThread {
+            dismissSignInDialog(cancelled = false)
+            activeSignInId = requestId
+            var completed = false
+
+            val finishAuth = { redirectedUrl: String, error: String ->
+                if (!completed) {
+                    completed = true
+                    val req = activeSignInId
+                    activeSignInId = -1L
+                    signInDialog?.dismiss()
+                    signInDialog = null
+                    if (req > 0) {
+                        NativeBridge.nativeLauncherCompleteSignIn(req, redirectedUrl, error)
+                    }
+                }
+            }
+
+            val dialog = Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar)
+            val root = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundColor(Color.parseColor("#0E0A0D"))
+            }
+
+            val dp = resources.displayMetrics.density
+            val header = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setBackgroundColor(Color.parseColor("#161015"))
+                setPadding((14 * dp).toInt(), (10 * dp).toInt(), (14 * dp).toInt(), (10 * dp).toInt())
+            }
+            val titleView = TextView(this).apply {
+                text = getString(R.string.sign_in_title)
+                setTextColor(Color.WHITE)
+                textSize = 15f
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val closeView = TextView(this).apply {
+                text = "Cancel"
+                setTextColor(Color.parseColor("#FF8D97"))
+                textSize = 14f
+                setPadding((10 * dp).toInt(), (4 * dp).toInt(), (4 * dp).toInt(), (4 * dp).toInt())
+                setOnClickListener { finishAuth("", "cancelled") }
+            }
+            header.addView(titleView)
+            header.addView(closeView)
+            root.addView(header, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+            val authWebView = WebView(this).apply {
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.databaseEnabled = true
+                CookieManager.getInstance().setAcceptCookie(true)
+                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                webChromeClient = WebChromeClient()
+                webViewClient = object : WebViewClient() {
+                    private fun interceptIfRedirect(url: String?): Boolean {
+                        if (url != null && url.startsWith(redirectPrefix)) {
+                            finishAuth(url, "")
+                            return true
+                        }
+                        return false
+                    }
+
+                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                        return interceptIfRedirect(request.url?.toString())
+                    }
+
+                    override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                        interceptIfRedirect(url)
+                    }
+                }
+            }
+            root.addView(authWebView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+            dialog.setContentView(root)
+            dialog.setOnCancelListener { finishAuth("", "cancelled") }
+            dialog.setOnDismissListener {
+                authWebView.stopLoading()
+                authWebView.destroy()
+            }
+            signInDialog = dialog
+            dialog.show()
+            authWebView.loadUrl(startUrl)
+        }
+    }
+
+    override fun onCancelSignIn() {
+        runOnUiThread { dismissSignInDialog(cancelled = true) }
+    }
+
+    private fun dismissSignInDialog(cancelled: Boolean) {
+        val req = activeSignInId
+        activeSignInId = -1L
+        signInDialog?.dismiss()
+        signInDialog = null
+        if (cancelled && req > 0) {
+            NativeBridge.nativeLauncherCompleteSignIn(req, "", "cancelled")
+        }
+    }
+
+    override fun onLaunchClient(args: Array<String>, accessToken: String): String {
+        return try {
+            val androidCfg = AndroidSettings.load(this)
+            val finalArgs = args.toMutableList()
+            if (androidCfg.renderer != "opengl" && !finalArgs.contains("--graphics")) {
+                finalArgs.add("--graphics")
+                finalArgs.add(androidCfg.renderer)
+            }
+            val intent = Intent(this, GameActivity::class.java).apply {
+                putExtra(GameActivity.EXTRA_ARGS, finalArgs.toTypedArray())
+                putExtra(GameActivity.EXTRA_ACCESS_TOKEN, accessToken)
+            }
+            runOnUiThread {
+                gameLauncher.launch(intent)
+            }
+            ""
+        } catch (t: Throwable) {
+            t.message ?: "Failed to launch Falcon client activity"
+        }
+    }
+
+    override fun onDestroy() {
+        dismissSignInDialog(cancelled = true)
+        rpcExecutor.shutdownNow()
+        NativeBridge.nativeLauncherShutdown()
+        webView.destroy()
+        super.onDestroy()
+    }
+}

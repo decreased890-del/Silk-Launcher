@@ -334,3 +334,20 @@ p { line-height: 1.55; }
   .mod, .shader-pack { flex-wrap: wrap; }
   .mod-action, .shader-action { flex-direction: row; align-items: center; width: 100%; justify-content: flex-end; }
 }
+
+.android-select {
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+}
+.android-select:focus { border-color: var(--brand); }
+.android-range {
+  width: 136px;
+  accent-color: var(--brand);
+  cursor: pointer;
+}

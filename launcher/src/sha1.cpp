@@ -7,6 +7,9 @@
 #include <windows.h>
 #include <bcrypt.h>
 #include <wincrypt.h>
+#elif defined(FALCON_USE_MBEDTLS)
+#include <mbedtls/sha1.h>
+#include <mbedtls/sha256.h>
 #else
 #include <openssl/evp.h>
 #endif
@@ -18,7 +21,50 @@ namespace launcher {
 
 namespace {
 
-#ifndef _WIN32
+#if defined(FALCON_USE_MBEDTLS)
+
+// Incremental SHA-1 or SHA-256 on Mbed TLS (Android).
+class Digest {
+public:
+    explicit Digest(bool sha256 = false) : sha256_(sha256), size_(sha256 ? 32 : 20) {
+        if (sha256_) {
+            mbedtls_sha256_init(&sha256Ctx_);
+            ok_ = mbedtls_sha256_starts(&sha256Ctx_, 0) == 0;
+        } else {
+            mbedtls_sha1_init(&sha1Ctx_);
+            ok_ = mbedtls_sha1_starts(&sha1Ctx_) == 0;
+        }
+    }
+    ~Digest() {
+        if (sha256_) mbedtls_sha256_free(&sha256Ctx_);
+        else mbedtls_sha1_free(&sha1Ctx_);
+    }
+    Digest(const Digest&) = delete;
+    Digest& operator=(const Digest&) = delete;
+    void add(const void* data, std::size_t size) {
+        if (!ok_ || size == 0) return;
+        const auto* bytes = static_cast<const unsigned char*>(data);
+        if (sha256_) ok_ = mbedtls_sha256_update(&sha256Ctx_, bytes, size) == 0;
+        else ok_ = mbedtls_sha1_update(&sha1Ctx_, bytes, size) == 0;
+    }
+    std::string finish() {
+        if (!ok_) return {};
+        unsigned char digest[32] = {};
+        const bool done = sha256_ ? (mbedtls_sha256_finish(&sha256Ctx_, digest) == 0)
+                                  : (mbedtls_sha1_finish(&sha1Ctx_, digest) == 0);
+        if (!done) return {};
+        return toHex(digest, size_);
+    }
+
+private:
+    bool sha256_ = false;
+    bool ok_ = false;
+    std::size_t size_ = 20;
+    mbedtls_sha1_context sha1Ctx_{};
+    mbedtls_sha256_context sha256Ctx_{};
+};
+
+#elif !defined(_WIN32)
 
 // Incremental SHA-1 or SHA-256 on OpenSSL.
 class Digest {

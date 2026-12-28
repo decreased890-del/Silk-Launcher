@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="falcon_bg">#0E0A0D</color>
+    <color name="falcon_panel">#161015</color>
+    <color name="falcon_icon_bg">#1C0A0E</color>
+    <color name="falcon_brand">#D63B49</color>
+    <color name="falcon_text">#F3ECEE</color>
+    <color name="falcon_muted">#A69398</color>
+</resources>

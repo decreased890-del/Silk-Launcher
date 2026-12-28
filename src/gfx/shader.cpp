@@ -1,4 +1,5 @@
 #include "falcon/gfx/shader.hpp"
+#include "falcon/gfx/gfx_backend.hpp"
 
 #include <cctype>
 #include <cstdlib>
@@ -103,18 +104,63 @@ std::string adaptTo140(const char* source, bool vertex, std::vector<Binding>& at
     return out;
 }
 
+// Translates desktop GLSL 330 core shaders to OpenGL ES 3.00 (`#version 300 es`) for Android.
+// GLSL ES 3.00 requires `#version 300 es` to be the very first line (no preceding comments)
+// and requires explicit default precision qualifiers for floats, ints, and sampler types.
+std::string adaptTo300Es(const char* source) {
+    std::string out;
+    out.reserve(std::strlen(source) + 256);
+    out += "#version 300 es\n";
+    out += "precision highp float;\n";
+    out += "precision highp int;\n";
+    out += "precision highp sampler2D;\n";
+    out += "precision highp sampler2DArray;\n";
+    out += "precision highp sampler3D;\n";
+    out += "precision highp samplerCube;\n";
+    out += "precision highp sampler2DShadow;\n";
+
+    const char* p = source;
+    bool strippedVersion = false;
+    while (*p != '\0') {
+        const char* nl = std::strchr(p, '\n');
+        std::string line(p, nl != nullptr ? static_cast<std::size_t>(nl - p) : std::strlen(p));
+        p = nl != nullptr ? nl + 1 : p + std::strlen(p);
+
+        std::size_t start = 0;
+        while (start < line.size() && (line[start] == ' ' || line[start] == '\t' || line[start] == '\r')) ++start;
+        if (!strippedVersion && line.compare(start, 8, "#version") == 0) {
+            strippedVersion = true;
+            continue;
+        }
+        // Strip leading single-line comments before #version (e.g., "// vk: gui.vert") cleanly.
+        if (!strippedVersion && line.compare(start, 2, "//") == 0) {
+            continue;
+        }
+        out += line;
+        if (nl != nullptr) out += '\n';
+    }
+    return out;
+}
+
 }  // namespace
 
 ShaderProgram::ShaderProgram(const char* name, const char* vertexSource,
                              const char* fragmentSource) {
-    std::string vertex140, fragment140;
+    std::string vertexAdapted, fragmentAdapted;
     std::vector<Binding> attribs, fragOuts, unused;
-    const bool legacy = gl::glslVersion() < 330;
-    if (legacy) {
-        vertex140 = adaptTo140(vertexSource, true, attribs, unused);
-        fragment140 = adaptTo140(fragmentSource, false, unused, fragOuts);
-        vertexSource = vertex140.c_str();
-        fragmentSource = fragment140.c_str();
+    const GraphicsApi activeApi = gfxActiveApi();
+    const bool isOpenGl = (activeApi == GraphicsApi::OpenGL || activeApi == GraphicsApi::OpenGL31);
+    const int ver = gl::glslVersion();
+    if (ver == 300 && isOpenGl) {
+        vertexAdapted = adaptTo300Es(vertexSource);
+        fragmentAdapted = adaptTo300Es(fragmentSource);
+        vertexSource = vertexAdapted.c_str();
+        fragmentSource = fragmentAdapted.c_str();
+    } else if (ver < 330 && isOpenGl) {
+        vertexAdapted = adaptTo140(vertexSource, true, attribs, unused);
+        fragmentAdapted = adaptTo140(fragmentSource, false, unused, fragOuts);
+        vertexSource = vertexAdapted.c_str();
+        fragmentSource = fragmentAdapted.c_str();
     }
     const gl::GLuint vs = compile(gl::VERTEX_SHADER, vertexSource, name);
     const gl::GLuint fs = compile(gl::FRAGMENT_SHADER, fragmentSource, name);

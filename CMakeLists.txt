@@ -30,7 +30,12 @@ endif()
 set(CMAKE_CXX_FLAGS_RELEASE "-O2 -DNDEBUG" CACHE STRING "" FORCE)
 set(CMAKE_C_FLAGS_RELEASE   "-O2 -DNDEBUG" CACHE STRING "" FORCE)
 
-option(FALCON_BUILD_TESTS "Build unit tests (only when asked: cmake --build --preset check)" ON)
+if(ANDROID)
+    set(_falcon_tests_default OFF)
+else()
+    set(_falcon_tests_default ON)
+endif()
+option(FALCON_BUILD_TESTS "Build unit tests (only when asked: cmake --build --preset check)" ${_falcon_tests_default})
 option(FALCON_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 option(FALCON_CONSOLE "Keep a console window next to the game window (Windows)" OFF)
 option(FALCON_CCACHE "Use ccache when it is installed (instant rebuilds of unchanged files)" ON)
@@ -59,16 +64,23 @@ endif()
 set(FETCHCONTENT_QUIET ON)
 set(FETCHCONTENT_UPDATES_DISCONNECTED ON)  # never touch the network once a dependency is present
 
-# GLFW: window, input, OpenGL context
-set(GLFW_BUILD_DOCS     OFF CACHE BOOL "" FORCE)
-set(GLFW_BUILD_TESTS    OFF CACHE BOOL "" FORCE)
-set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-set(GLFW_INSTALL        OFF CACHE BOOL "" FORCE)
-FetchContent_Declare(glfw
-    GIT_REPOSITORY https://github.com/glfw/glfw.git
-    GIT_TAG        3.4
-    GIT_SHALLOW    TRUE
-)
+if(ANDROID)
+    # On Android, windowing and input use ANativeWindow/EGL/Vulkan via android_bridge.cpp;
+    # provide the GLFW key/button/action constants header without building desktop GLFW.
+    add_library(glfw INTERFACE)
+    target_include_directories(glfw INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/android/cpp/include")
+else()
+    # GLFW: window, input, OpenGL context
+    set(GLFW_BUILD_DOCS     OFF CACHE BOOL "" FORCE)
+    set(GLFW_BUILD_TESTS    OFF CACHE BOOL "" FORCE)
+    set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(GLFW_INSTALL        OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(glfw
+        GIT_REPOSITORY https://github.com/glfw/glfw.git
+        GIT_TAG        3.4
+        GIT_SHALLOW    TRUE
+    )
+endif()
 
 # nlohmann/json: font definitions, language files, sprite metadata
 FetchContent_Declare(nlohmann_json
@@ -103,7 +115,11 @@ FetchContent_Declare(miniaudio
     DOWNLOAD_NO_EXTRACT TRUE
 )
 
-FetchContent_MakeAvailable(glfw nlohmann_json stb_image stb_image_write stb_vorbis miniaudio)
+if(ANDROID)
+    FetchContent_MakeAvailable(nlohmann_json stb_image stb_image_write stb_vorbis miniaudio)
+else()
+    FetchContent_MakeAvailable(glfw nlohmann_json stb_image stb_image_write stb_vorbis miniaudio)
+endif()
 
 # wasm3 (MIT, ~9k lines of C99): the interpreter Falcon's own mods run in (src/mods/wasm/, docs/mods/). It has no operating system interface of its own - no WASI is
 # compiled in, and a module's only imports are the "falcon" host functions - which is what makes a mod sandboxable. Only its library is used, not its command-line tool
@@ -414,6 +430,12 @@ target_link_libraries(falcon_base
 if(WIN32)
     target_link_libraries(falcon_base PRIVATE user32 psapi dwmapi winmm winhttp)  # message boxes, console attach; memory use; dark title bar; the ownership check
     include(cmake/legacy_tls.cmake)  # TLS 1.2 where WinHTTP has none (XP)
+elseif(ANDROID)
+    # Android: ANativeWindow/EGL/input bridge + Mbed TLS 3.6.4 with embedded Mozilla CA bundle (no OpenSSL needed on device).
+    find_package(Threads REQUIRED)
+    target_sources(falcon_base PRIVATE src/platform/android_bridge.cpp src/platform/http1.cpp)
+    include(cmake/android_tls.cmake)
+    target_link_libraries(falcon_base PUBLIC Threads::Threads android log EGL GLESv3 ${CMAKE_DL_LIBS} m)
 elseif(APPLE)
     # A Mac: HTTPS (the ownership check, the session server, skins) and the cryptography of a server in online mode are OpenSSL's (Homebrew's); GLFW brings in the
     # Cocoa, IOKit and CoreVideo frameworks its window needs.
@@ -752,6 +774,9 @@ if(WIN32)
     target_link_libraries(falcon_core PUBLIC ws2_32 dnsapi advapi32 winhttp)
     # The crypto is CNG (bcrypt.dll) on Windows Vista and later and CryptoAPI (advapi32, in the link line above) on Windows XP/Vista-less
     # systems: bcrypt.dll is loaded at run time so nothing imports from it and the executables still start on Windows XP.
+elseif(ANDROID)
+    # Android Bionic has no libresolv (server_pinger.cpp resolves android_res_nquery dynamically from libandroid.so).
+    target_link_libraries(falcon_core PRIVATE android OpenSLES)
 elseif(APPLE)
     target_link_libraries(falcon_core PUBLIC resolv)  # the SRV lookup (res_query, in libresolv)
     # miniaudio plays through CoreAudio there, which is these frameworks; nothing else has to be installed.
@@ -773,6 +798,9 @@ target_compile_definitions(falcon_core PRIVATE
 if(WIN32)
     target_compile_definitions(falcon_core PRIVATE
         MA_ENABLE_ONLY_SPECIFIC_BACKENDS MA_ENABLE_WASAPI MA_ENABLE_WINMM)
+elseif(ANDROID)
+    target_compile_definitions(falcon_core PRIVATE
+        MA_ENABLE_ONLY_SPECIFIC_BACKENDS MA_ENABLE_AAUDIO MA_ENABLE_OPENSL)
 elseif(APPLE)
     target_compile_definitions(falcon_core PRIVATE
         MA_ENABLE_ONLY_SPECIFIC_BACKENDS MA_ENABLE_COREAUDIO)  # (one backend to compile, as on Windows)
@@ -797,6 +825,73 @@ else()
                                 src/worldgen/biome.cpp src/worldgen/aquifer.cpp src/worldgen/legacy_noise.cpp src/worldgen/material.cpp
                                 src/worldgen/overworld_generator.cpp src/worldgen/underground.cpp src/worldgen/nether_carver.cpp
                                 PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
+
+# The Falcon mark (the red "F" on nothing at all) is packed into the program as bytes, so the client's own screens
+# can draw it beside the name: resources/falcon_mark.png -> a generated source file. It is the same picture the
+# launcher shows and the exe's icon is cut from, at a size that is right for the GUI (see include/falcon/game/falcon_mark.hpp).
+set(FALCON_MARK_CPP "${CMAKE_CURRENT_BINARY_DIR}/falcon_mark_data.cpp")
+if(CMAKE_CROSSCOMPILING OR ANDROID)
+    add_custom_command(
+        OUTPUT "${FALCON_MARK_CPP}"
+        COMMAND "${CMAKE_COMMAND}"
+                "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/resources/falcon_mark.png"
+                "-DOUTPUT=${FALCON_MARK_CPP}"
+                "-DHEADER=falcon/game/falcon_mark.hpp"
+                "-DARRAY_NAME=falcon::kFalconMarkPng"
+                "-DSIZE_NAME=falcon::kFalconMarkPngSize"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/MakeBlob.cmake"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resources/falcon_mark.png" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/MakeBlob.cmake"
+        COMMENT "Packing the Falcon mark into the client"
+        VERBATIM
+    )
+else()
+    add_executable(falcon_make_blob tools/make_blob.cpp)
+    add_custom_command(
+        OUTPUT "${FALCON_MARK_CPP}"
+        COMMAND falcon_make_blob "${CMAKE_CURRENT_SOURCE_DIR}/resources/falcon_mark.png" "${FALCON_MARK_CPP}"
+                "falcon/game/falcon_mark.hpp" "falcon::kFalconMarkPng" "falcon::kFalconMarkPngSize"
+        DEPENDS falcon_make_blob "${CMAKE_CURRENT_SOURCE_DIR}/resources/falcon_mark.png"
+        COMMENT "Packing the Falcon mark into the client"
+        VERBATIM
+    )
+endif()
+target_sources(falcon_core PRIVATE "${FALCON_MARK_CPP}")
+
+# ---------------------------------------------------------------------------
+# Android native shared library (Launcher core + bundled Falcon client + JNI bridge)
+# ---------------------------------------------------------------------------
+if(ANDROID)
+    option(FALCON_ANDROID_REQUIRE_OWNERSHIP "Verify Minecraft: Java Edition ownership when launching on Android (matches desktop release launcher)" ON)
+    add_library(falcon_android SHARED
+        android/cpp/falcon_android_jni.cpp
+        src/main.cpp
+        launcher/src/app.cpp
+        launcher/src/auth.cpp
+        launcher/src/avatar.cpp
+        launcher/src/game_files.cpp
+        launcher/src/http_posix.cpp
+        launcher/src/mods.cpp
+        launcher/src/secure_store.cpp
+        launcher/src/setup.cpp
+        launcher/src/sha1.cpp
+        launcher/src/url.cpp
+        launcher/src/util.cpp
+    )
+    target_include_directories(falcon_android PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/launcher/src")
+    set(FALCON_LAUNCHER_MS_CLIENT_ID "" CACHE STRING "Azure application (client) id used for the Microsoft sign-in")
+    target_compile_definitions(falcon_android PRIVATE
+        FALCON_LAUNCHER_VERSION="${PROJECT_VERSION}"
+        FALCON_LAUNCHER_MS_CLIENT_ID="${FALCON_LAUNCHER_MS_CLIENT_ID}"
+        FALCON_LAUNCHER_PUBLISHER=""
+    )
+    if(FALCON_ANDROID_REQUIRE_OWNERSHIP)
+        target_compile_definitions(falcon_android PRIVATE FALCON_REQUIRE_OWNERSHIP=1)
+    endif()
+    target_link_libraries(falcon_android PRIVATE falcon::core falcon_stb falcon_warnings android log EGL GLESv3)
+    # 16 KB ELF page alignment required for Android 15+ devices
+    target_link_options(falcon_android PRIVATE "-Wl,-z,max-page-size=16384")
+    return()
 endif()
 
 # ---------------------------------------------------------------------------
@@ -840,21 +935,6 @@ if(WIN32 AND NOT FALCON_CONSOLE)
         target_link_options(falcon_client PRIVATE -mwindows)
     endif()
 endif()
-
-# The Falcon mark (the red "F" on nothing at all) is packed into the program as bytes, so the client's own screens
-# can draw it beside the name: resources/falcon_mark.png -> a generated source file. It is the same picture the
-# launcher shows and the exe's icon is cut from, at a size that is right for the GUI (see include/falcon/game/falcon_mark.hpp).
-add_executable(falcon_make_blob tools/make_blob.cpp)
-set(FALCON_MARK_CPP "${CMAKE_CURRENT_BINARY_DIR}/falcon_mark_data.cpp")
-add_custom_command(
-    OUTPUT "${FALCON_MARK_CPP}"
-    COMMAND falcon_make_blob "${CMAKE_CURRENT_SOURCE_DIR}/resources/falcon_mark.png" "${FALCON_MARK_CPP}"
-            "falcon/game/falcon_mark.hpp" "falcon::kFalconMarkPng" "falcon::kFalconMarkPngSize"
-    DEPENDS falcon_make_blob "${CMAKE_CURRENT_SOURCE_DIR}/resources/falcon_mark.png"
-    COMMENT "Packing the Falcon mark into the client"
-    VERBATIM
-)
-target_sources(falcon_core PRIVATE "${FALCON_MARK_CPP}")
 
 # The exe's own icon (Explorer, the pinned taskbar shortcut) and the window's title-bar / taskbar icon are
 # the Falcon logo: resources/falcon_icon.png is scaled to the standard icon sizes at build time and packed

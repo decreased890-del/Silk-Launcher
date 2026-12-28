@@ -14,6 +14,9 @@
 #if defined(__linux__)
 #include <sys/resource.h>
 #endif
+#if defined(__ANDROID__)
+#include <sys/system_properties.h>
+#endif
 #if defined(__APPLE__)
 #include <mach/mach.h>
 #include <sys/sysctl.h>
@@ -88,6 +91,14 @@ std::string operatingSystem() {
     std::size_t size = sizeof(version);
     if (sysctlbyname("kern.osproductversion", version, &size, nullptr, 0) == 0 && *version != '\0') return std::string("macOS ") + version;
     return "macOS";
+#elif defined(__ANDROID__)
+    char release[PROP_VALUE_MAX] = {};
+    char model[PROP_VALUE_MAX] = {};
+    __system_property_get("ro.build.version.release", release);
+    __system_property_get("ro.product.model", model);
+    std::string out = release[0] != '\0' ? std::string("Android ") + release : std::string("Android");
+    if (model[0] != '\0') out += std::string(" (") + model + ")";
+    return out;
 #else
     // /etc/os-release: PRETTY_NAME="Ubuntu 24.04.1 LTS"
     for (const char* file : {"/etc/os-release", "/usr/lib/os-release"}) {
