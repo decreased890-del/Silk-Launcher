@@ -29,6 +29,11 @@ endif()
 # no debug info in Release keeps objects and archives small.
 set(CMAKE_CXX_FLAGS_RELEASE "-O2 -DNDEBUG" CACHE STRING "" FORCE)
 set(CMAKE_C_FLAGS_RELEASE   "-O2 -DNDEBUG" CACHE STRING "" FORCE)
+if(ANDROID)
+    # Keep Android debug APKs playable (-O2) and compact while retaining line-table debug info (-g1) for symbolized tombstones.
+    set(CMAKE_CXX_FLAGS_DEBUG "-O2 -g1" CACHE STRING "" FORCE)
+    set(CMAKE_C_FLAGS_DEBUG   "-O2 -g1" CACHE STRING "" FORCE)
+endif()
 
 if(ANDROID)
     set(_falcon_tests_default OFF)

@@ -62,6 +62,7 @@ private:
     mutable std::mutex mutex_;
     std::condition_variable cv_;
     std::function<void()> job_;
+    bool hasJob_ = false;
     bool running_ = false;
     bool stopping_ = false;
     // Declared last, and only started in the constructor body: the thread uses every member above, so they must all be built

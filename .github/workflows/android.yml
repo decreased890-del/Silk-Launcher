@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: android-${{ github.ref }}
@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   build-android:
-    name: Android APK (arm64-v8a + x86_64)
+    name: Android Debug APK (arm64-v8a + x86_64)
     runs-on: ubuntu-latest
 
     steps:
@@ -50,34 +50,14 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
-      - name: Prepare Release Keystore
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 || secrets.ANDROID_KEYSTORE_BASE64 || secrets.RELEASE_KEYSTORE_BASE64 || secrets.SIGNING_KEY || secrets.KEYSTORE }}
-        run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > /tmp/silk-release.keystore
-            if [ ! -s /tmp/silk-release.keystore ]; then
-              echo "::error::Decoded /tmp/silk-release.keystore is empty! Check KEYSTORE_BASE64 secret."
-              exit 1
-            fi
-            echo "KEYSTORE_FILE=/tmp/silk-release.keystore" >> "$GITHUB_ENV"
-            echo "::notice title=ReleaseSigning::Release keystore decoded ($(stat -c%s /tmp/silk-release.keystore) bytes)"
-          else
-            echo "::warning title=DebugSigningFallback::No keystore secret (KEYSTORE_BASE64 / ANDROID_KEYSTORE_BASE64 / SIGNING_KEY / KEYSTORE) is set in Repository Secrets; falling back to debug keystore."
-          fi
-
-      - name: Build Release APK
+      - name: Build Debug APK
         working-directory: android
-        env:
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD || secrets.STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS || secrets.ANDROID_KEY_ALIAS || secrets.ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.ANDROID_KEY_PASSWORD || secrets.KEYSTORE_PASSWORD }}
         run: |
           set -o pipefail
           OK=0
           for ATTEMPT in 1 2; do
-            echo "=== Gradle build attempt $ATTEMPT ==="
-            if gradle assembleRelease --stacktrace --console=plain 2>&1 | tee /tmp/gradle-build.log; then
+            echo "=== Gradle debug build attempt $ATTEMPT ==="
+            if gradle assembleDebug --stacktrace --console=plain 2>&1 | tee /tmp/gradle-build.log; then
               OK=1
               break
             fi
@@ -95,7 +75,6 @@ jobs:
           with open("/tmp/gradle-build.log", errors="replace") as f:
               lines = f.readlines()
           hits = []
-          # Pass 1: exact compiler / linker / Kotlin / CMake error lines (never huge command lines)
           for i, l in enumerate(lines):
               if len(l) > 450:
                   continue
@@ -122,23 +101,20 @@ jobs:
             exit 1
           fi
 
-      - name: Cleanup Release Keystore
-        if: always()
-        run: rm -f /tmp/silk-release.keystore
-
-      - name: Verify APK Contents & Signature
+      - name: Verify Debug APK Contents & Signature
         run: |
-          APK="android/app/build/outputs/apk/release/app-release.apk"
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
           APKSIGNER="${ANDROID_HOME}/build-tools/35.0.0/apksigner"
           AAPT2="${ANDROID_HOME}/build-tools/35.0.0/aapt2"
           "$APKSIGNER" verify --print-certs "$APK"
-          BADGING=$("$AAPT2" dump badging "$APK" | head -n 5)
-          echo "$BADGING"
+          BADGING=$("$AAPT2" dump badging "$APK")
+          echo "$BADGING" | head -n 5
           echo "$BADGING" | grep -q "name='sl.as.silklauncher'"
-          "$AAPT2" dump badging "$APK" | grep -q "application-label:'Silk Launcher'"
+          echo "$BADGING" | grep -q "application-label:'Silk Launcher'"
+          echo "$BADGING" | grep -q "application-debuggable"
           python3 - <<'PY'
-          import zipfile
-          apk = "android/app/build/outputs/apk/release/app-release.apk"
+          import os, zipfile
+          apk = "android/app/build/outputs/apk/debug/app-debug.apk"
           with zipfile.ZipFile(apk) as z:
               names = set(z.namelist())
               assert "lib/arm64-v8a/libfalcon_android.so" in names, "missing arm64-v8a .so"
@@ -146,43 +122,21 @@ jobs:
               html = z.read("assets/launcher/index.html").decode("utf-8", errors="replace")
               assert "Continue with Offline Account" in html, "offline UI missing in APK index.html!"
               assert "Silk Launcher" in html, "Silk Launcher branding missing in APK index.html!"
-              print(f"::notice title=ApkVerified::Verified Silk Launcher APK (sl.as.silklauncher, {len(html)} bytes index.html, arm64-v8a + x86_64 .so)")
+              print(f"::notice title=ApkVerified::Verified Silk Launcher Debug APK ({os.path.getsize(apk)} bytes, sl.as.silklauncher, arm64-v8a + x86_64 .so)")
           PY
 
-      - name: Upload Release APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: SilkLauncher-Android
-          path: android/app/build/outputs/apk/release/*.apk
-
-      - name: Publish Direct Download APK Release
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Stage Versioned Debug APK
         run: |
-          RELEASE_APK="android/app/build/outputs/apk/release/app-release.apk"
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
           VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' android/app/build.gradle.kts | head -n1)
           SHORT_SHA="${GITHUB_SHA::7}"
-          VERSIONED_NAME="SilkLauncher-Android-${VERSION}-${SHORT_SHA}.apk"
-          cp "$RELEASE_APK" "/tmp/${VERSIONED_NAME}"
-          cp "$RELEASE_APK" "/tmp/SilkLauncher-Android-release.apk"
+          mkdir -p /tmp/apk-out
+          cp "$APK" "/tmp/apk-out/SilkLauncher-Android-${VERSION}-${SHORT_SHA}-debug.apk"
+          ls -lh /tmp/apk-out/
 
-          VERSION_TAG="android-v${VERSION}"
-          if gh release view "$VERSION_TAG" >/dev/null 2>&1; then
-            gh release upload "$VERSION_TAG" "/tmp/${VERSIONED_NAME}" --clobber
-          else
-            gh release create "$VERSION_TAG" "/tmp/${VERSIONED_NAME}" \
-              --title "Silk Launcher Android v${VERSION}" \
-              --notes "Signed Android build v${VERSION} (${SHORT_SHA}, package sl.as.silklauncher, arm64-v8a + x86_64) of Silk Launcher with Offline Account support + bundled C++20 Minecraft: Java Edition (26.4) client and customizable touch controls." \
-              --prerelease
-          fi
-
-          LATEST_TAG="android-latest"
-          if gh release view "$LATEST_TAG" >/dev/null 2>&1; then
-            gh release upload "$LATEST_TAG" "/tmp/SilkLauncher-Android-release.apk" "/tmp/${VERSIONED_NAME}" --clobber
-          else
-            gh release create "$LATEST_TAG" "/tmp/SilkLauncher-Android-release.apk" "/tmp/${VERSIONED_NAME}" \
-              --title "Silk Launcher Android (Latest Build)" \
-              --notes "Latest automated signed Android build (package sl.as.silklauncher, arm64-v8a + x86_64) of Silk Launcher + bundled C++20 Minecraft: Java Edition (26.4) client with Offline Account & customizable touch controls." \
-              --prerelease
-          fi
+      - name: Upload Debug APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SilkLauncher-Android-Debug
+          path: /tmp/apk-out/*.apk
+          retention-days: 30
