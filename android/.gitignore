@@ -1,6 +1,7 @@
 .gradle/
 .cxx/
 build/
+build-deps/
 app/build/
 app/.cxx/
 local.properties

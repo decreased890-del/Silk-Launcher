@@ -54,7 +54,21 @@ jobs:
         working-directory: android
         run: |
           set -o pipefail
-          if ! gradle assembleDebug assembleRelease --stacktrace --console=plain 2>&1 | tee /tmp/gradle-build.log; then
+          OK=0
+          for ATTEMPT in 1 2; do
+            echo "=== Gradle build attempt $ATTEMPT ==="
+            if gradle assembleRelease assembleDebug --stacktrace --console=plain 2>&1 | tee /tmp/gradle-build.log; then
+              OK=1
+              break
+            fi
+            if grep -qE "returned error: 50[0-9]|HTTP response code said error" /tmp/gradle-build.log && [ "$ATTEMPT" -lt 2 ]; then
+              echo "Transient download error detected; retrying in 10s..."
+              sleep 10
+              continue
+            fi
+            break
+          done
+          if [ "$OK" -ne 1 ]; then
             echo "=== Capturing build error summary ==="
             python3 - <<'PY'
           import re
@@ -66,7 +80,6 @@ jobs:
                   start = max(0, i - 1)
                   end = min(len(lines), i + 4)
                   hits.append("".join(lines[start:end]).strip())
-          # Deduplicate and emit top 8 errors as GitHub Actions annotations
           seen = set()
           emitted = 0
           for h in hits:
