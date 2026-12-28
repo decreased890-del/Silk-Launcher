@@ -644,10 +644,10 @@ WorldRenderer::WorldRenderer(BlockModels& models, std::int64_t seed, TerrainStyl
     gl::BufferData(gl::ELEMENT_ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(indices.size() * sizeof(std::uint32_t)), indices.data(), gl::STATIC_DRAW);
     gl::BindVertexArray(0);
 
-    // The shared vertex arena: one buffer, one vertex array. Start smaller on Android (10 MB) to stay
-    // well within mobile unified RAM budgets; grows smoothly on demand.
+    // The shared vertex arena: one buffer, one vertex array. Start at 20 MB on Android so dense PvP hubs
+    // don't immediately reallocate during initial spawn loading, while staying well within mobile unified RAM.
 #ifdef __ANDROID__
-    arenaCapacity_ = 512u * 1024u;
+    arenaCapacity_ = 1024u * 1024u;
 #else
     arenaCapacity_ = 2u * 1024u * 1024u;
 #endif
@@ -869,6 +869,10 @@ void WorldRenderer::arenaCompact(std::size_t newCapacity) {
         if (section.arenaVerts > 0) live.push_back(&section);
     }
     std::sort(live.begin(), live.end(), [](const GpuSection* a, const GpuSection* b) { return a->arenaBase < b->arenaBase; });
+    // Unbind VAO and ARRAY_BUFFER before buffer-to-buffer copies to avoid Mali/Adreno GLES3 driver stalls
+    // when copying out of a buffer that is simultaneously bound as GL_ARRAY_BUFFER.
+    gl::BindVertexArray(0);
+    gl::BindBuffer(gl::ARRAY_BUFFER, 0);
     gl::GLuint packed = 0;
     gl::GenBuffers(1, &packed);
     gl::BindBuffer(gl::COPY_WRITE_BUFFER, packed);
@@ -880,8 +884,10 @@ void WorldRenderer::arenaCompact(std::size_t newCapacity) {
     gl::BindBuffer(gl::COPY_READ_BUFFER, arenaBuffer_);
     std::uint32_t at = 0;
     for (GpuSection* s : live) {
-        gl::CopyBufferSubData(gl::COPY_READ_BUFFER, gl::COPY_WRITE_BUFFER, static_cast<gl::GLintptr>(s->arenaBase) * sizeof(MeshVertex),
-                              static_cast<gl::GLintptr>(at) * sizeof(MeshVertex), static_cast<gl::GLsizeiptr>(s->arenaVerts) * sizeof(MeshVertex));
+        if (s->arenaVerts > 0) {
+            gl::CopyBufferSubData(gl::COPY_READ_BUFFER, gl::COPY_WRITE_BUFFER, static_cast<gl::GLintptr>(s->arenaBase) * sizeof(MeshVertex),
+                                  static_cast<gl::GLintptr>(at) * sizeof(MeshVertex), static_cast<gl::GLsizeiptr>(s->arenaVerts) * sizeof(MeshVertex));
+        }
         s->arenaBase = at;
         at += s->arenaVerts;
     }
@@ -944,12 +950,16 @@ void WorldRenderer::arenaGrow(std::size_t needed) {
     const std::size_t extra = arenaCapacity_ / (gfxActiveApi() == GraphicsApi::Direct3D9 ? 2 : 4);
     std::size_t newCapacity = std::max<std::size_t>(arenaCapacity_ + extra, arenaUsed_ + needed);
     newCapacity = (newCapacity + kStep - 1) / kStep * kStep;
+    gl::BindVertexArray(0);
+    gl::BindBuffer(gl::ARRAY_BUFFER, 0);
     gl::GLuint bigger = 0;
     gl::GenBuffers(1, &bigger);
     gl::BindBuffer(gl::COPY_WRITE_BUFFER, bigger);
     gl::BufferData(gl::COPY_WRITE_BUFFER, static_cast<gl::GLsizeiptr>(newCapacity * sizeof(MeshVertex)), nullptr, gl::STATIC_DRAW);
-    gl::BindBuffer(gl::COPY_READ_BUFFER, arenaBuffer_);
-    gl::CopyBufferSubData(gl::COPY_READ_BUFFER, gl::COPY_WRITE_BUFFER, 0, 0, static_cast<gl::GLsizeiptr>(arenaUsed_ * sizeof(MeshVertex)));
+    if (arenaUsed_ > 0) {
+        gl::BindBuffer(gl::COPY_READ_BUFFER, arenaBuffer_);
+        gl::CopyBufferSubData(gl::COPY_READ_BUFFER, gl::COPY_WRITE_BUFFER, 0, 0, static_cast<gl::GLsizeiptr>(arenaUsed_ * sizeof(MeshVertex)));
+    }
     gl::BindBuffer(gl::COPY_READ_BUFFER, 0);
     gl::BindBuffer(gl::COPY_WRITE_BUFFER, 0);
     gl::DeleteBuffers(1, &arenaBuffer_);
@@ -960,8 +970,12 @@ void WorldRenderer::arenaGrow(std::size_t needed) {
         gl::GenBuffers(1, &biggerId);
         gl::BindBuffer(gl::COPY_WRITE_BUFFER, biggerId);
         gl::BufferData(gl::COPY_WRITE_BUFFER, static_cast<gl::GLsizeiptr>(newCapacity * sizeof(std::uint16_t)), nullptr, gl::STATIC_DRAW);
-        gl::BindBuffer(gl::COPY_READ_BUFFER, idArenaBuffer_);
-        gl::CopyBufferSubData(gl::COPY_READ_BUFFER, gl::COPY_WRITE_BUFFER, 0, 0, static_cast<gl::GLsizeiptr>(arenaUsed_ * sizeof(std::uint16_t)));
+        if (arenaUsed_ > 0) {
+            gl::BindBuffer(gl::COPY_READ_BUFFER, idArenaBuffer_);
+            gl::CopyBufferSubData(gl::COPY_READ_BUFFER, gl::COPY_WRITE_BUFFER, 0, 0, static_cast<gl::GLsizeiptr>(arenaUsed_ * sizeof(std::uint16_t)));
+        }
+        gl::BindBuffer(gl::COPY_READ_BUFFER, 0);
+        gl::BindBuffer(gl::COPY_WRITE_BUFFER, 0);
         gl::DeleteBuffers(1, &idArenaBuffer_);
         idArenaBuffer_ = biggerId;
     }

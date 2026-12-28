@@ -29,6 +29,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.falcon.launcher.controls.ControlLayoutManager
 import com.falcon.launcher.controls.ControlsEditorActivity
 import com.falcon.launcher.controls.TouchControlsOverlayView
 import com.falcon.launcher.controls.TouchLayoutConfig
@@ -242,32 +243,42 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     private fun showQuickControlsMenu() {
         val cfg = AndroidSettings.load(this)
-        val layout = TouchLayoutConfig.load(this)
+        val activeName = ControlLayoutManager.loadActive(this).name
         val items = arrayOf(
-            "Customize Touch Controls Layout…",
+            "Customize Touch Controls Studio…",
+            "Switch Control Layout ($activeName)…",
             if (touchOverlay.controlsVisible) "Hide Touch Controls" else "Show Touch Controls",
-            if (layout.useJoystick) "Switch to D-Pad Movement" else "Switch to Analog Thumbstick",
             if (touchOverlay.isVirtualMouseEnabled()) "Switch Menus to Direct Touch" else "Switch Menus to Virtual Mouse",
             "Sensitivity & Opacity…",
             "Toggle Soft Keyboard",
-            "Quit Falcon to Launcher"
+            "Quit Silk to Launcher"
         )
         AlertDialog.Builder(this)
-            .setTitle("Falcon Touch Controls")
+            .setTitle("Silk Touch Controls")
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> editorLauncher.launch(Intent(this, ControlsEditorActivity::class.java))
-                    1 -> touchOverlay.controlsVisible = !touchOverlay.controlsVisible
-                    2 -> {
-                        val updated = layout.copy(useJoystick = !layout.useJoystick)
-                        TouchLayoutConfig.save(this, updated)
-                        touchOverlay.setLayoutConfig(updated)
-                    }
+                    1 -> showSwitchLayoutDialog()
+                    2 -> touchOverlay.controlsVisible = !touchOverlay.controlsVisible
                     3 -> touchOverlay.toggleVirtualMouse()
                     4 -> showSensitivityOpacityDialog(cfg)
                     5 -> setSoftKeyboardVisible(!softKeyboardOpen)
                     6 -> NativeBridge.nativeGameRequestClose()
                 }
+                applyImmersiveMode()
+            }
+            .setOnDismissListener { applyImmersiveMode() }
+            .show()
+    }
+
+    private fun showSwitchLayoutDialog() {
+        val layouts = ControlLayoutManager.listLayouts(this)
+        val labels = layouts.map { "${it.name}${if (it.active) " ✓" else ""}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Select Control Layout")
+            .setItems(labels) { _, idx ->
+                ControlLayoutManager.setActive(this, layouts[idx].fileName)
+                touchOverlay.setLayoutConfig(ControlLayoutManager.loadActive(this))
                 applyImmersiveMode()
             }
             .setOnDismissListener { applyImmersiveMode() }

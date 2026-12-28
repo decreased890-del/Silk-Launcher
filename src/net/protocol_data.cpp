@@ -39,6 +39,7 @@ NbtTag readPayload(Reader& r, int type, int depth) {
         case 6: t.real = r.f64(); break;
         case 7: {
             const int n = r.i32();
+            if (n < 0 || n > 1048576) { r.ok = false; break; }
             for (int i = 0; i < n && r.ok; ++i) t.numbers.push_back(r.i8());
             break;
         }
@@ -46,6 +47,7 @@ NbtTag readPayload(Reader& r, int type, int depth) {
         case 9: {
             const int elementType = r.u8();
             const int n = r.i32();
+            if (n < 0 || n > 1048576) { r.ok = false; break; }
             for (int i = 0; i < n && r.ok; ++i) t.items.push_back(readPayload(r, elementType, depth + 1));
             break;
         }
@@ -59,11 +61,13 @@ NbtTag readPayload(Reader& r, int type, int depth) {
             break;
         case 11: {
             const int n = r.i32();
+            if (n < 0 || n > 1048576) { r.ok = false; break; }
             for (int i = 0; i < n && r.ok; ++i) t.numbers.push_back(r.i32());
             break;
         }
         case 12: {
             const int n = r.i32();
+            if (n < 0 || n > 1048576) { r.ok = false; break; }
             for (int i = 0; i < n && r.ok; ++i) t.numbers.push_back(r.i64());
             break;
         }
@@ -222,6 +226,7 @@ bool readContainer(Reader& r, int size, int maxIndirectBits, int directBits, boo
     } else {
         effective = directBits;
     }
+    if (effective <= 0 || effective > 32) return false;
     const int perLong = 64 / effective;
     const int longs = (size + perLong - 1) / perLong;
     if (lengthPrefixed && r.varint() != longs) return false;

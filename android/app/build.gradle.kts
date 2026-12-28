@@ -41,8 +41,8 @@ android {
         applicationId = "sl.as.silklauncher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10507
-        versionName = "1.5.7"
+        versionCode = 10600
+        versionName = "1.6.0"
 
         ndk {
             abiFilters += falconAbis

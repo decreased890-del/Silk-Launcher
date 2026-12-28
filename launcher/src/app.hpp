@@ -83,12 +83,15 @@ private:
     bool startJob(const char* name, std::function<void()> fn);
     void setupJob();
     void signInJob();
+    void signInElyByJob(const nlohmann::json& id, std::string username, std::string password, std::string totp);
     void silentSignInJob();
     void finishSignIn(const MicrosoftTokens& tokens);
     [[nodiscard]] std::string fetchAvatar(const std::string& skinUrl);
     void launchJob();
     void mockJob(const std::string& which);
     void applyMockState(const std::string& which);
+    [[nodiscard]] std::filesystem::path accountsFile() const;
+    void syncAccountsState(nlohmann::json& s, const std::string& activeId, const nlohmann::json& activeAccountJson);
 
     // The Mods tab: its own worker, so that a search or a download never waits for (or holds up) the game's own jobs.
     void enqueueMods(std::function<void()> task);

@@ -1,232 +1,261 @@
 package com.falcon.launcher.controls
 
 import android.content.Context
+import android.graphics.Color
 import com.falcon.launcher.GlfwKeys
-import com.falcon.launcher.NativeBridge
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 
-enum class ControlAction(val id: String, val displayName: String) {
-    KEY("key", "Keyboard Key"),
-    MOUSE_BUTTON("mouse", "Mouse Button"),
-    OPEN_KEYBOARD("keyboard", "Toggle Soft Keyboard"),
-    TOGGLE_MOUSE_MODE("mouse_mode", "Toggle Virtual Mouse"),
-    OPEN_MENU("menu", "Controls Quick Menu"),
-    CHAT_AND_KEYBOARD("chat", "Open Chat + Keyboard"),
-    SCROLL_UP("scroll_up", "Scroll Wheel Up"),
-    SCROLL_DOWN("scroll_down", "Scroll Wheel Down");
+/**
+ * MJLauncher / MojoLauncher / PojavLauncher special negative keycodes.
+ */
+object SpecialKeycodes {
+    const val KEY_NONE = 0
+    const val SPECIAL_KEYBOARD = -1       // Toggle Android Soft Keyboard
+    const val SPECIAL_TOGGLECTRL = -2     // Hide/Show all hideable controls
+    const val SPECIAL_MOUSEPRI = -3       // Left mouse button (Attack / Break)
+    const val SPECIAL_MOUSESEC = -4       // Right mouse button (Use / Place)
+    const val SPECIAL_VIRTUALMOUSE = -5   // Toggle Virtual Mouse pointer
+    const val SPECIAL_MOUSEMID = -6       // Middle mouse button (Pick Block)
+    const val SPECIAL_SCROLLUP = -7       // Scroll wheel up
+    const val SPECIAL_SCROLLDOWN = -8     // Scroll wheel down
+    const val SPECIAL_MENU = -9           // Open Silk Quick Controls Menu
+    const val SPECIAL_CHAT = -10          // Press T + Open Soft Keyboard
 
-    companion object {
-        fun fromId(id: String): ControlAction = entries.firstOrNull { it.id == id } ?: KEY
+    data class Option(val code: Int, val name: String)
+
+    val allOptions: List<Option> = listOf(
+        Option(KEY_NONE, "None (Unbound)"),
+        Option(SPECIAL_MOUSEPRI, "Primary Click (Left Mouse / Attack)"),
+        Option(SPECIAL_MOUSESEC, "Secondary Click (Right Mouse / Use)"),
+        Option(SPECIAL_MOUSEMID, "Middle Click (Pick Block)"),
+        Option(SPECIAL_SCROLLUP, "Mouse Scroll Up"),
+        Option(SPECIAL_SCROLLDOWN, "Mouse Scroll Down"),
+        Option(SPECIAL_KEYBOARD, "Toggle Soft Keyboard"),
+        Option(SPECIAL_CHAT, "Open Chat + Keyboard"),
+        Option(SPECIAL_TOGGLECTRL, "Toggle Controls HUD (GUI)"),
+        Option(SPECIAL_VIRTUALMOUSE, "Toggle Virtual Mouse"),
+        Option(SPECIAL_MENU, "Silk Quick Controls Menu")
+    )
+
+    fun labelFor(code: Int): String = when (code) {
+        KEY_NONE -> "None"
+        SPECIAL_KEYBOARD -> "Keyboard"
+        SPECIAL_TOGGLECTRL -> "Toggle HUD"
+        SPECIAL_MOUSEPRI -> "PRI (Left Click)"
+        SPECIAL_MOUSESEC -> "SEC (Right Click)"
+        SPECIAL_VIRTUALMOUSE -> "Virtual Mouse"
+        SPECIAL_MOUSEMID -> "Middle Click"
+        SPECIAL_SCROLLUP -> "Scroll Up"
+        SPECIAL_SCROLLDOWN -> "Scroll Down"
+        SPECIAL_MENU -> "Quick Menu"
+        SPECIAL_CHAT -> "Chat + KB"
+        else -> GlfwKeys.bindableKeys.firstOrNull { it.code == code }?.name ?: "Key #$code"
     }
 }
 
-enum class ControlShape(val id: String, val displayName: String) {
-    ROUNDED("rounded", "Rounded Box"),
-    CIRCLE("circle", "Circle"),
-    PILL("pill", "Pill");
+enum class DrawerOrientation(val id: String, val displayName: String) {
+    UP("UP", "Expand Up"),
+    DOWN("DOWN", "Expand Down"),
+    LEFT("LEFT", "Expand Left"),
+    RIGHT("RIGHT", "Expand Right"),
+    FREE("FREE", "Free Position");
 
     companion object {
-        fun fromId(id: String): ControlShape = entries.firstOrNull { it.id == id } ?: ROUNDED
+        fun fromId(raw: String?): DrawerOrientation =
+            entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) } ?: DOWN
     }
 }
 
-enum class ControlVisibility(val id: String, val displayName: String) {
-    ALWAYS("always", "Always Visible"),
-    IN_GAME("in_game", "In-Game Only"),
-    IN_MENU("in_menu", "Menus / Inventory Only");
-
-    companion object {
-        fun fromId(id: String): ControlVisibility = entries.firstOrNull { it.id == id } ?: ALWAYS
-    }
-}
-
-data class TouchButtonConfig(
-    val id: String,
-    val label: String,
-    val xFrac: Float,      // center X as fraction of screen width (0..1)
-    val yFrac: Float,      // center Y as fraction of screen height (0..1)
-    val widthDp: Float,
-    val heightDp: Float,
-    val shape: ControlShape = ControlShape.ROUNDED,
-    val action: ControlAction = ControlAction.KEY,
-    val code: Int = GlfwKeys.KEY_SPACE,
-    val toggleable: Boolean = false,
-    val visibility: ControlVisibility = ControlVisibility.IN_GAME,
-    val passThroughLook: Boolean = false
+/**
+ * Full 1:1 MJLauncher / MojoLauncher control button descriptor.
+ * Coordinates use MJLauncher dynamicX / dynamicY expressions when present, or normalized xFrac/yFrac.
+ */
+data class MojoControlButton(
+    val id: String = "btn_${System.nanoTime()}",
+    val name: String = "KEY",
+    val keycodes: List<Int> = listOf(GlfwKeys.KEY_SPACE, 0, 0, 0),
+    val dynamicX: String = "",
+    val dynamicY: String = "",
+    val xFrac: Float = 0.5f,          // fallback center X (0..1) when dynamicX is empty
+    val yFrac: Float = 0.5f,          // fallback center Y (0..1) when dynamicY is empty
+    val widthDp: Float = 56f,
+    val heightDp: Float = 56f,
+    val opacity: Float = 1.0f,        // 0.05..1.0 per-button opacity multiplier
+    val bgColor: Int = Color.argb(128, 18, 22, 34),
+    val strokeColor: Int = Color.argb(175, 255, 255, 255),
+    val strokeWidthDp: Float = 1.5f,
+    val cornerRadiusDp: Float = 12f,
+    val isToggle: Boolean = false,
+    val passThruEnabled: Boolean = false,
+    val isSwipeable: Boolean = false,
+    val isHideable: Boolean = true,
+    val displayInGame: Boolean = true,
+    val displayInMenu: Boolean = true,
+    val outputText: String = ""       // FCL/Zalith macro text output (optional)
 ) {
-    fun toJson(): JSONObject = JSONObject().apply {
+    fun paddedKeycodes(): List<Int> {
+        val list = keycodes.take(4).toMutableList()
+        while (list.size < 4) list.add(0)
+        return list
+    }
+
+    fun activeKeycodes(): List<Int> = keycodes.filter { it != 0 }
+
+    fun resolveRectPx(screenW: Float, screenH: Float, density: Float, globalScale: Float): FloatArray {
+        val w = (widthDp * density * globalScale).coerceAtLeast(24f * density)
+        val h = (heightDp * density * globalScale).coerceAtLeast(20f * density)
+        val fallbackLeft = xFrac * screenW - w * 0.5f
+        val fallbackTop = yFrac * screenH - h * 0.5f
+        val vars = ControlExpression.Vars(screenW, screenH, w, h, margin = 8f * density, preferredScale = globalScale)
+        val left = if (dynamicX.isNotBlank()) ControlExpression.evaluate(dynamicX, vars, fallbackLeft) else fallbackLeft
+        val top = if (dynamicY.isNotBlank()) ControlExpression.evaluate(dynamicY, vars, fallbackTop) else fallbackTop
+        val clampedLeft = left.coerceIn(0f, (screenW - w).coerceAtLeast(0f))
+        val clampedTop = top.coerceIn(0f, (screenH - h).coerceAtLeast(0f))
+        return floatArrayOf(clampedLeft, clampedTop, clampedLeft + w, clampedTop + h)
+    }
+
+    fun toMojoJson(scaledAt: Float = 100f): JSONObject = JSONObject().apply {
         put("id", id)
-        put("label", label)
+        put("name", name)
+        val kArr = JSONArray()
+        paddedKeycodes().forEach { kArr.put(it) }
+        put("keycodes", kArr)
+        val dx = dynamicX.ifBlank { "${String.format(java.util.Locale.US, "%.4f", xFrac)} * \${screen_width} - \${width} / 2" }
+        val dy = dynamicY.ifBlank { "${String.format(java.util.Locale.US, "%.4f", yFrac)} * \${screen_height} - \${height} / 2" }
+        put("dynamicX", dx)
+        put("dynamicY", dy)
         put("xFrac", xFrac.toDouble())
         put("yFrac", yFrac.toDouble())
-        put("widthDp", widthDp.toDouble())
-        put("heightDp", heightDp.toDouble())
-        put("shape", shape.id)
-        put("action", action.id)
-        put("code", code)
-        put("toggleable", toggleable)
-        put("visibility", visibility.id)
-        put("passThroughLook", passThroughLook)
-    }
-
-    companion object {
-        fun fromJson(obj: JSONObject): TouchButtonConfig = TouchButtonConfig(
-            id = obj.optString("id", "btn_${System.nanoTime()}"),
-            label = obj.optString("label", "KEY"),
-            xFrac = obj.optDouble("xFrac", 0.5).toFloat().coerceIn(0.03f, 0.97f),
-            yFrac = obj.optDouble("yFrac", 0.5).toFloat().coerceIn(0.04f, 0.96f),
-            widthDp = obj.optDouble("widthDp", 56.0).toFloat().coerceIn(32f, 160f),
-            heightDp = obj.optDouble("heightDp", 56.0).toFloat().coerceIn(28f, 160f),
-            shape = ControlShape.fromId(obj.optString("shape", "rounded")),
-            action = ControlAction.fromId(obj.optString("action", "key")),
-            code = obj.optInt("code", GlfwKeys.KEY_SPACE),
-            toggleable = obj.optBoolean("toggleable", false),
-            visibility = ControlVisibility.fromId(obj.optString("visibility", "in_game")),
-            passThroughLook = obj.optBoolean("passThroughLook", false)
-        )
+        put("width", (widthDp * scaledAt / 100f).toDouble())
+        put("height", (heightDp * scaledAt / 100f).toDouble())
+        put("opacity", opacity.toDouble())
+        put("bgColor", bgColor)
+        put("strokeColor", strokeColor)
+        put("strokeWidth", strokeWidthDp.toDouble())
+        put("cornerRadius", cornerRadiusDp.toDouble())
+        put("isToggle", isToggle)
+        put("passThruEnabled", passThruEnabled)
+        put("isSwipeable", isSwipeable)
+        put("isHideable", isHideable)
+        put("isDynamicBtn", false)
+        put("displayInGame", displayInGame)
+        put("displayInMenu", displayInMenu)
+        if (outputText.isNotEmpty()) put("outputText", outputText)
     }
 }
 
-data class TouchLayoutConfig(
-    val presetName: String = "Default (Pojav / FCL)",
-    val useJoystick: Boolean = false,
-    val movePadXFrac: Float = 0.145f,
-    val movePadYFrac: Float = 0.72f,
-    val movePadSizeDp: Float = 164f,
-    val showHotbarStrip: Boolean = true,
-    val buttons: List<TouchButtonConfig> = defaultButtons()
+/**
+ * MJLauncher collapsible button drawer (holds a parent trigger button + sub-buttons expanding in UP/DOWN/LEFT/RIGHT/FREE).
+ */
+data class MojoControlDrawer(
+    val id: String = "drw_${System.nanoTime()}",
+    val properties: MojoControlButton,
+    val buttonProperties: List<MojoControlButton> = emptyList(),
+    val orientation: DrawerOrientation = DrawerOrientation.DOWN
 ) {
-    fun toJson(): JSONObject = JSONObject().apply {
-        put("presetName", presetName)
-        put("useJoystick", useJoystick)
-        put("movePadXFrac", movePadXFrac.toDouble())
-        put("movePadYFrac", movePadYFrac.toDouble())
-        put("movePadSizeDp", movePadSizeDp.toDouble())
-        put("showHotbarStrip", showHotbarStrip)
+    fun toMojoJson(scaledAt: Float = 100f): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("properties", properties.toMojoJson(scaledAt))
         val arr = JSONArray()
-        buttons.forEach { arr.put(it.toJson()) }
-        put("buttons", arr)
+        buttonProperties.forEach { arr.put(it.toMojoJson(scaledAt)) }
+        put("buttonProperties", arr)
+        put("orientation", orientation.id)
+    }
+}
+
+/**
+ * MJLauncher 8-way WASD thumbstick with optional forward sprint-lock and absolute/floating anchor.
+ */
+data class MojoControlJoystick(
+    val id: String = "joy_${System.nanoTime()}",
+    val name: String = "MOVE",
+    val dynamicX: String = "",
+    val dynamicY: String = "",
+    val xFrac: Float = 0.145f,
+    val yFrac: Float = 0.72f,
+    val sizeDp: Float = 152f,
+    val opacity: Float = 0.9f,
+    val bgColor: Int = Color.argb(95, 18, 22, 34),
+    val strokeColor: Int = Color.argb(165, 255, 255, 255),
+    val strokeWidthDp: Float = 1.6f,
+    val forwardLock: Boolean = true,
+    val absolute: Boolean = true,
+    val isHideable: Boolean = true,
+    val displayInGame: Boolean = true,
+    val displayInMenu: Boolean = false
+) {
+    fun resolveRectPx(screenW: Float, screenH: Float, density: Float, globalScale: Float): FloatArray {
+        val sz = (sizeDp * density * globalScale).coerceAtLeast(80f * density)
+        val fallbackLeft = xFrac * screenW - sz * 0.5f
+        val fallbackTop = yFrac * screenH - sz * 0.5f
+        val vars = ControlExpression.Vars(screenW, screenH, sz, sz, margin = 8f * density, preferredScale = globalScale)
+        val left = if (dynamicX.isNotBlank()) ControlExpression.evaluate(dynamicX, vars, fallbackLeft) else fallbackLeft
+        val top = if (dynamicY.isNotBlank()) ControlExpression.evaluate(dynamicY, vars, fallbackTop) else fallbackTop
+        val clampedLeft = left.coerceIn(0f, (screenW - sz).coerceAtLeast(0f))
+        val clampedTop = top.coerceIn(0f, (screenH - sz).coerceAtLeast(0f))
+        return floatArrayOf(clampedLeft, clampedTop, clampedLeft + sz, clampedTop + sz)
     }
 
-    companion object {
-        private const val FILE_NAME = "touch_controls.json"
-
-        fun defaultButtons(): List<TouchButtonConfig> = listOf(
-            // ---- Top utility bar (compact semi-transparent pills) ----
-            TouchButtonConfig("esc", "ESC", 0.055f, 0.075f, 52f, 32f, ControlShape.PILL, ControlAction.KEY, GlfwKeys.KEY_ESCAPE, false, ControlVisibility.ALWAYS),
-            TouchButtonConfig("chat", "CHAT", 0.135f, 0.075f, 56f, 32f, ControlShape.PILL, ControlAction.CHAT_AND_KEYBOARD, GlfwKeys.KEY_T, false, ControlVisibility.IN_GAME),
-            TouchButtonConfig("tab", "TAB", 0.215f, 0.075f, 52f, 32f, ControlShape.PILL, ControlAction.KEY, GlfwKeys.KEY_TAB, false, ControlVisibility.IN_GAME),
-            TouchButtonConfig("f3", "F3", 0.285f, 0.075f, 44f, 32f, ControlShape.PILL, ControlAction.KEY, GlfwKeys.KEY_F3, false, ControlVisibility.IN_GAME),
-            TouchButtonConfig("f5", "F5", 0.350f, 0.075f, 44f, 32f, ControlShape.PILL, ControlAction.KEY, GlfwKeys.KEY_F5, false, ControlVisibility.IN_GAME),
-
-            TouchButtonConfig("kb", "KB", 0.765f, 0.075f, 46f, 32f, ControlShape.PILL, ControlAction.OPEN_KEYBOARD, 0, false, ControlVisibility.ALWAYS),
-            TouchButtonConfig("mouse", "MOUSE", 0.850f, 0.075f, 64f, 32f, ControlShape.PILL, ControlAction.TOGGLE_MOUSE_MODE, 0, false, ControlVisibility.ALWAYS),
-            TouchButtonConfig("menu", "⚙", 0.945f, 0.075f, 44f, 32f, ControlShape.PILL, ControlAction.OPEN_MENU, 0, false, ControlVisibility.ALWAYS),
-
-            // ---- Left side movement modifiers ----
-            TouchButtonConfig("sprint", "SPRINT", 0.062f, 0.44f, 62f, 38f, ControlShape.ROUNDED, ControlAction.KEY, GlfwKeys.KEY_LEFT_CONTROL, true, ControlVisibility.IN_GAME),
-            TouchButtonConfig("sneak", "SNEAK", 0.245f, 0.86f, 60f, 42f, ControlShape.ROUNDED, ControlAction.KEY, GlfwKeys.KEY_LEFT_SHIFT, true, ControlVisibility.IN_GAME),
-
-            // ---- Right side primary action cluster (Pojav / FCL layout with pass-through look!) ----
-            TouchButtonConfig("attack", "PRI", 0.825f, 0.52f, 64f, 64f, ControlShape.CIRCLE, ControlAction.MOUSE_BUTTON, GlfwKeys.MOUSE_BUTTON_LEFT, false, ControlVisibility.IN_GAME, passThroughLook = true),
-            TouchButtonConfig("use", "SEC", 0.925f, 0.43f, 64f, 64f, ControlShape.CIRCLE, ControlAction.MOUSE_BUTTON, GlfwKeys.MOUSE_BUTTON_RIGHT, false, ControlVisibility.IN_GAME, passThroughLook = true),
-            TouchButtonConfig("jump", "JUMP", 0.905f, 0.74f, 74f, 74f, ControlShape.CIRCLE, ControlAction.KEY, GlfwKeys.KEY_SPACE, false, ControlVisibility.IN_GAME, passThroughLook = true),
-
-            // ---- Secondary right-side gameplay buttons ----
-            TouchButtonConfig("inv", "INV", 0.790f, 0.84f, 54f, 44f, ControlShape.ROUNDED, ControlAction.KEY, GlfwKeys.KEY_E, false, ControlVisibility.ALWAYS),
-            TouchButtonConfig("drop", "Q", 0.720f, 0.68f, 44f, 44f, ControlShape.ROUNDED, ControlAction.KEY, GlfwKeys.KEY_Q, false, ControlVisibility.IN_GAME),
-            TouchButtonConfig("swap", "F", 0.720f, 0.53f, 44f, 44f, ControlShape.ROUNDED, ControlAction.KEY, GlfwKeys.KEY_F, false, ControlVisibility.IN_GAME),
-
-            // ---- Menu / Inventory helpers (visible in GUI screens!) ----
-            TouchButtonConfig("menu_pri", "L-CLK", 0.065f, 0.60f, 64f, 46f, ControlShape.ROUNDED, ControlAction.MOUSE_BUTTON, GlfwKeys.MOUSE_BUTTON_LEFT, false, ControlVisibility.IN_MENU),
-            TouchButtonConfig("menu_sec", "R-CLK", 0.065f, 0.74f, 64f, 46f, ControlShape.ROUNDED, ControlAction.MOUSE_BUTTON, GlfwKeys.MOUSE_BUTTON_RIGHT, false, ControlVisibility.IN_MENU),
-            TouchButtonConfig("menu_shift", "SHIFT", 0.065f, 0.88f, 64f, 44f, ControlShape.ROUNDED, ControlAction.KEY, GlfwKeys.KEY_LEFT_SHIFT, true, ControlVisibility.IN_MENU),
-            TouchButtonConfig("menu_scrup", "▲", 0.935f, 0.62f, 46f, 44f, ControlShape.ROUNDED, ControlAction.SCROLL_UP, 0, false, ControlVisibility.IN_MENU),
-            TouchButtonConfig("menu_scrdn", "▼", 0.935f, 0.75f, 46f, 44f, ControlShape.ROUNDED, ControlAction.SCROLL_DOWN, 0, false, ControlVisibility.IN_MENU)
-        )
-
-        fun presetDefault(): TouchLayoutConfig = TouchLayoutConfig(
-            presetName = "Default (Pojav / FCL)",
-            useJoystick = false,
-            buttons = defaultButtons()
-        )
-
-        fun presetJoystick(): TouchLayoutConfig = TouchLayoutConfig(
-            presetName = "Modern Thumbstick",
-            useJoystick = true,
-            movePadXFrac = 0.145f,
-            movePadYFrac = 0.73f,
-            movePadSizeDp = 152f,
-            buttons = defaultButtons()
-        )
-
-        fun presetPvpClaw(): TouchLayoutConfig = TouchLayoutConfig(
-            presetName = "PvP 4-Finger Claw",
-            useJoystick = true,
-            movePadXFrac = 0.135f,
-            movePadYFrac = 0.74f,
-            movePadSizeDp = 148f,
-            buttons = defaultButtons().map { btn ->
-                when (btn.id) {
-                    "attack" -> btn.copy(xFrac = 0.14f, yFrac = 0.25f, widthDp = 68f, heightDp = 68f)
-                    "use" -> btn.copy(xFrac = 0.86f, yFrac = 0.26f, widthDp = 68f, heightDp = 68f)
-                    "jump" -> btn.copy(xFrac = 0.90f, yFrac = 0.74f, widthDp = 78f, heightDp = 78f)
-                    "sneak" -> btn.copy(xFrac = 0.81f, yFrac = 0.62f, widthDp = 58f, heightDp = 50f)
-                    else -> btn
-                }
-            }
-        )
-
-        fun fromJson(raw: String?): TouchLayoutConfig {
-            if (raw.isNullOrBlank()) return presetDefault()
-            return try {
-                val obj = JSONObject(raw)
-                val arr = obj.optJSONArray("buttons")
-                val list = mutableListOf<TouchButtonConfig>()
-                if (arr != null) {
-                    for (i in 0 until arr.length()) {
-                        arr.optJSONObject(i)?.let { list.add(TouchButtonConfig.fromJson(it)) }
-                    }
-                }
-                TouchLayoutConfig(
-                    presetName = obj.optString("presetName", "Custom"),
-                    useJoystick = obj.optBoolean("useJoystick", false),
-                    movePadXFrac = obj.optDouble("movePadXFrac", 0.145).toFloat().coerceIn(0.06f, 0.94f),
-                    movePadYFrac = obj.optDouble("movePadYFrac", 0.72).toFloat().coerceIn(0.15f, 0.92f),
-                    movePadSizeDp = obj.optDouble("movePadSizeDp", 164.0).toFloat().coerceIn(110f, 240f),
-                    showHotbarStrip = obj.optBoolean("showHotbarStrip", true),
-                    buttons = if (list.isEmpty()) defaultButtons() else list
-                )
-            } catch (_: Throwable) {
-                presetDefault()
-            }
-        }
-
-        fun load(context: Context): TouchLayoutConfig {
-            val file = File(NativeBridge.falconDataDir(context), FILE_NAME)
-            if (!file.exists()) return presetDefault()
-            return fromJson(runCatching { file.readText() }.getOrNull())
-        }
-
-        fun save(context: Context, config: TouchLayoutConfig) {
-            val dir = NativeBridge.falconDataDir(context)
-            val tmp = File(dir, "$FILE_NAME.tmp")
-            val dst = File(dir, FILE_NAME)
-            runCatching {
-                tmp.writeText(config.toJson().toString(2))
-                if (!tmp.renameTo(dst)) {
-                    dst.writeText(config.toJson().toString(2))
-                    tmp.delete()
-                }
-            }
-        }
-
-        fun reset(context: Context): TouchLayoutConfig {
-            val def = presetDefault()
-            save(context, def)
-            return def
-        }
+    fun toMojoJson(scaledAt: Float = 100f): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("name", name)
+        val dx = dynamicX.ifBlank { "${String.format(java.util.Locale.US, "%.4f", xFrac)} * \${screen_width} - \${width} / 2" }
+        val dy = dynamicY.ifBlank { "${String.format(java.util.Locale.US, "%.4f", yFrac)} * \${screen_height} - \${height} / 2" }
+        put("dynamicX", dx)
+        put("dynamicY", dy)
+        put("xFrac", xFrac.toDouble())
+        put("yFrac", yFrac.toDouble())
+        put("width", (sizeDp * scaledAt / 100f).toDouble())
+        put("height", (sizeDp * scaledAt / 100f).toDouble())
+        put("opacity", opacity.toDouble())
+        put("bgColor", bgColor)
+        put("strokeColor", strokeColor)
+        put("strokeWidth", strokeWidthDp.toDouble())
+        put("forwardLock", forwardLock)
+        put("absolute", absolute)
+        put("isHideable", isHideable)
+        put("displayInGame", displayInGame)
+        put("displayInMenu", displayInMenu)
     }
+}
+
+/**
+ * Complete MJLauncher v8 compatible touch layout document.
+ */
+data class MojoControlLayout(
+    val version: Int = 8,
+    val scaledAt: Float = 100f,
+    val name: String = "Default (MJLauncher)",
+    val sourceFormat: String = "MJLauncher / MojoLauncher v8",
+    val showHotbarStrip: Boolean = true,
+    val buttons: List<MojoControlButton> = emptyList(),
+    val drawers: List<MojoControlDrawer> = emptyList(),
+    val joysticks: List<MojoControlJoystick> = emptyList()
+) {
+    fun toMojoJson(): JSONObject = JSONObject().apply {
+        put("version", version)
+        put("scaledAt", scaledAt.toDouble())
+        put("silkName", name)
+        put("silkSourceFormat", sourceFormat)
+        put("showHotbarStrip", showHotbarStrip)
+        val bArr = JSONArray()
+        buttons.forEach { bArr.put(it.toMojoJson(scaledAt)) }
+        put("mControlDataList", bArr)
+        val dArr = JSONArray()
+        drawers.forEach { dArr.put(it.toMojoJson(scaledAt)) }
+        put("mDrawerDataList", dArr)
+        val jArr = JSONArray()
+        joysticks.forEach { jArr.put(it.toMojoJson(scaledAt)) }
+        put("mJoystickDataList", jArr)
+    }
+}
+
+/**
+ * Backward-compatible facade for existing GameActivity / LauncherActivity call sites.
+ */
+object TouchLayoutConfig {
+    fun load(context: Context): MojoControlLayout = ControlLayoutManager.loadActive(context)
+    fun save(context: Context, layout: MojoControlLayout) = ControlLayoutManager.saveActive(context, layout)
+    fun reset(context: Context): MojoControlLayout = ControlLayoutManager.resetActiveToDefault(context)
 }

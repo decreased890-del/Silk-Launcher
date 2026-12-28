@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { call } from '../bridge';
 import { formatCount } from '../format';
-import { Box, Check, Download, Folder, Search, ShieldAlert, Spinner } from '../icons';
+import { Box, Check, Download, Folder, Search, ShieldAlert, Sparkles, Spinner } from '../icons';
 import type { LauncherState, ModHit, ModSearchResult } from '../types';
 import { ErrorCard } from './ErrorCard';
+import { ShadersPage } from './ShadersPage';
 
 const loaders = [
-  { value: '', label: 'Any loader' },
+  { value: '', label: 'All' },
   { value: 'fabric', label: 'Fabric' },
   { value: 'neoforge', label: 'NeoForge' },
   { value: 'forge', label: 'Forge' },
@@ -17,99 +18,59 @@ function ModCard({ hit, state, onInstall, failure }: { hit: ModHit; state: Launc
   const installed = state.mods.installed[hit.projectId];
   const busy = state.mods.busy[hit.projectId];
   return (
-    <li className={hit.blocked ? 'mod blocked' : 'mod'}>
+    <li className={`glass-card mod-card ${hit.blocked ? 'blocked' : ''}`}>
       {hit.icon ? (
-        <img className="mod-icon" src={hit.icon} alt="" width={64} height={64} draggable={false} />
+        <img className="mod-icon" src={hit.icon} alt="" width={54} height={54} draggable={false} />
       ) : (
         <span className="mod-icon placeholder" aria-hidden="true">
-          <Box size={26} />
+          <Box size={22} />
         </span>
       )}
-      <div className="mod-text">
+      <div className="mod-body">
         <div className="mod-head">
           <span className="mod-title">{hit.title}</span>
           {hit.author && <span className="mod-author">by {hit.author}</span>}
         </div>
         <p className="mod-desc">{hit.description}</p>
         <div className="mod-meta">
-          <span>
-            <Download size={13} /> {formatCount(hit.downloads)} downloads
+          <span className="dl-count">
+            <Download size={12} /> {formatCount(hit.downloads)}
           </span>
-          {hit.categories.slice(0, 4).map((category) => (
-            <span className="chip" key={category}>
-              {category}
+          {hit.categories.slice(0, 3).map((cat) => (
+            <span className="chip" key={cat}>
+              {cat}
             </span>
           ))}
         </div>
-        {hit.blocked && <div className="mod-error">{hit.blockedReason || 'Optimization mods are not compatible with Falcon and never will be.'}</div>}
-        {failure && <div className="mod-error">{failure}</div>}
+        {hit.blocked && <div className="mod-err">{hit.blockedReason || 'Optimization mods are not compatible with Silk.'}</div>}
+        {failure && <div className="mod-err">{failure}</div>}
       </div>
       <div className="mod-action">
         {hit.blocked ? (
-          <button className="btn small" disabled title={hit.blockedReason}>
-            <ShieldAlert size={14} /> Not compatible
+          <button type="button" className="btn tiny" disabled title={hit.blockedReason}>
+            <ShieldAlert size={13} /> Blocked
           </button>
         ) : busy ? (
-          <button className="btn small" disabled title={busy}>
-            <Spinner size={14} /> Installing
+          <button type="button" className="btn tiny" disabled>
+            <Spinner size={13} /> Installing
           </button>
         ) : installed ? (
-          <button className="btn small installed" disabled title={`${installed.file}`}>
-            <Check size={14} /> Installed
+          <button type="button" className="btn tiny installed" disabled title={installed.file}>
+            <Check size={13} /> Installed
           </button>
         ) : (
-          <button className="btn small brand" onClick={() => onInstall(hit)}>
-            <Download size={14} /> Install
+          <button type="button" className="btn tiny brand" onClick={() => onInstall(hit)}>
+            <Download size={13} /> Install
           </button>
         )}
-        {installed && !busy && <span className="mod-version">{installed.version}</span>}
+        {installed && !busy && <span className="mod-ver">{installed.version}</span>}
       </div>
     </li>
   );
 }
 
-/** Said at the top of the page, always: optimization mods are not compatible with Falcon, and the launcher does not install them. */
-function OptimizationNotice({ state }: { state: LauncherState }) {
-  return (
-    <>
-      <div className="admonition warn" role="note">
-        <span className="admonition-icon">
-          <ShieldAlert size={20} />
-        </span>
-        <div className="admonition-body">
-          <div className="admonition-title">Optimization mods are not compatible with Falcon, and never will be</div>
-          <p>
-            Mods like <strong>Sodium</strong>, <strong>Lithium</strong>, <strong>Iris</strong> and <strong>FerriteCore</strong> replace parts of the game that Falcon has written itself: the renderer, the lighting and the
-            chunk loading. They cannot work with it, so Falcon does not support them and the launcher does not install them. Mods that need one are left out too.
-          </p>
-        </div>
-      </div>
-      {state.mods.blocked.length > 0 && (
-        <div className="admonition warn" role="alert">
-          <span className="admonition-icon">
-            <ShieldAlert size={20} />
-          </span>
-          <div className="admonition-body">
-            <div className="admonition-title">
-              {state.mods.blocked.length === 1 ? 'An optimization mod is in your mods folder' : `${state.mods.blocked.length} optimization mods are in your mods folder`}
-            </div>
-            <ul className="mods-blocked">
-              {state.mods.blocked.map((mod) => (
-                <li key={mod.file} title={mod.reason}>
-                  <strong>{mod.name}</strong> <span className="path">{mod.file}</span>
-                </li>
-              ))}
-            </ul>
-            <p>Falcon will not use {state.mods.blocked.length === 1 ? 'it' : 'them'}. You can delete {state.mods.blocked.length === 1 ? 'the file' : 'the files'} from the mods folder.</p>
-          </div>
-        </div>
-      )}
-    </>
-  );
-}
-
-/** The Mods page: search Modrinth for mods of this game version and install their .jar into Falcon's mods folder. */
 export function ModsPage({ state }: { state: LauncherState }) {
+  const [section, setSection] = useState<'mods' | 'shaders'>('mods');
   const [text, setText] = useState('');
   const [loader, setLoader] = useState('');
   const [hits, setHits] = useState<ModHit[]>([]);
@@ -126,92 +87,134 @@ export function ModsPage({ state }: { state: LauncherState }) {
     call<ModSearchResult>('searchMods', { query, loader: loaderValue, offset })
       .then((result) => {
         if (mine !== latest.current || result.superseded) return;
-        setHits((previous) => (offset === 0 ? result.hits : [...previous, ...result.hits]));
+        setHits((prev) => (offset === 0 ? result.hits : [...prev, ...result.hits]));
         setTotal(result.total);
         setLoading(false);
       })
-      .catch((reason: Error & { code?: string }) => {
+      .catch((reason: Error) => {
         if (mine !== latest.current) return;
         setError({ code: 'network', message: reason.message });
         setLoading(false);
       });
   }, []);
 
-  // The first look is the most downloaded mods; after that a search runs when the player stops typing (or changes the loader).
   useEffect(() => {
+    if (section !== 'mods') return;
     const timer = window.setTimeout(() => search(text.trim(), loader, 0), text === '' ? 0 : 350);
     return () => window.clearTimeout(timer);
-  }, [text, loader, search]);
+  }, [text, loader, section, search]);
 
   const install = (hit: ModHit) => {
-    setFailures((previous) => {
-      const rest = { ...previous };
+    setFailures((prev) => {
+      const rest = { ...prev };
       delete rest[hit.projectId];
       return rest;
     });
-    call('installMod', { projectId: hit.projectId, title: hit.title, loader }).catch((reason: Error) => setFailures((previous) => ({ ...previous, [hit.projectId]: reason.message })));
+    call('installMod', { projectId: hit.projectId, title: hit.title, loader }).catch((reason: Error) =>
+      setFailures((prev) => ({ ...prev, [hit.projectId]: reason.message }))
+    );
   };
 
-  const more = hits.length < total;
-  return (
-    <div className="page">
-      <header className="page-head">
-        <div>
-          <h1>Mods</h1>
-          <p>Browse Modrinth for mods of Minecraft {state.mods.gameVersion} and install them into Falcon&rsquo;s mods folder.</p>
-        </div>
-        <div className="page-head-actions">
-          <button className="btn on-crimson" onClick={() => void call('openFolder', { which: 'mods' })}>
-            <Folder size={15} /> Open mods folder
-          </button>
-        </div>
-      </header>
-
-      <div className="stack">
-        <OptimizationNotice state={state} />
-
-        <section className="card toolbar">
-          <label className="search">
-            <Search size={15} />
-            <input type="search" placeholder={`Search mods for Minecraft ${state.mods.gameVersion}`} value={text} onChange={(event) => setText(event.target.value)} spellCheck={false} aria-label="Search mods" />
-          </label>
-          <select className="select" value={loader} onChange={(event) => setLoader(event.target.value)} aria-label="Mod loader">
-            {loaders.map((l) => (
-              <option key={l.value} value={l.value}>
-                {l.label}
-              </option>
-            ))}
-          </select>
-        </section>
-
-        <p className="muted page-note">
-          Mods come from <strong>Modrinth</strong> and are saved as .jar files in <span className="path">{state.mods.dir}</span>. Falcon is not built on Java, so it does not run .jar mods itself yet; installing one only puts the file there.
-        </p>
-
-        {error && <ErrorCard error={error} onRetry={() => search(text.trim(), loader, 0)} />}
-
-        {hits.length > 0 && (
-          <ul className="content-list">
-            {hits.map((hit) => (
-              <ModCard key={hit.projectId} hit={hit} state={state} onInstall={install} failure={failures[hit.projectId]} />
-            ))}
-          </ul>
-        )}
-
-        {loading && (
-          <div className="list-status" role="status">
-            <Spinner size={16} /> {hits.length === 0 ? 'Looking on Modrinth…' : 'Loading…'}
-          </div>
-        )}
-        {!loading && !error && hits.length === 0 && <div className="list-status">No mods found{text ? ` for “${text}”` : ''}.</div>}
-        {!loading && more && (
-          <div className="btn-row list-more">
-            <button className="btn" onClick={() => search(text.trim(), loader, hits.length)}>
-              Show more
+  if (section === 'shaders') {
+    return (
+      <div className="silk-page">
+        <div className="glass-card toolbar-bar">
+          <div className="seg-pills">
+            <button type="button" className="seg-pill" onClick={() => setSection('mods')}>
+              <Box size={13} /> Mods
+            </button>
+            <button type="button" className="seg-pill active" onClick={() => setSection('shaders')}>
+              <Sparkles size={13} /> Shaders
             </button>
           </div>
-        )}
+          <button type="button" className="btn small" onClick={() => void call('openFolder', { which: 'shaders' })}>
+            <Folder size={14} /> Open Shaders Folder
+          </button>
+        </div>
+        <ShadersPage state={state} />
       </div>
+    );
+  }
+
+  const more = hits.length < total;
+
+  return (
+    <div className="silk-page">
+      <div className="glass-card toolbar-bar">
+        <div className="seg-pills">
+          <button type="button" className="seg-pill active" onClick={() => setSection('mods')}>
+            <Box size={13} /> Mods
+          </button>
+          <button type="button" className="seg-pill" onClick={() => setSection('shaders')}>
+            <Sparkles size={13} /> Shaders
+          </button>
+        </div>
+
+        <label className="search-box">
+          <Search size={14} />
+          <input
+            type="search"
+            placeholder={`Search Modrinth for MC ${state.mods.gameVersion}…`}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            spellCheck={false}
+          />
+        </label>
+
+        <div className="loader-pills">
+          {loaders.map((l) => (
+            <button
+              key={l.value || 'all'}
+              type="button"
+              className={`chip-btn ${loader === l.value ? 'active' : ''}`}
+              onClick={() => setLoader(l.value)}
+            >
+              {l.label}
+            </button>
+          ))}
+        </div>
+
+        <button type="button" className="btn small" onClick={() => void call('openFolder', { which: 'mods' })}>
+          <Folder size={14} /> Folder
+        </button>
+      </div>
+
+      {/* Compact notice */}
+      <div className="compact-notice">
+        <ShieldAlert size={15} />
+        <span>
+          Optimization mods (Sodium, Lithium, Iris, FerriteCore) are incompatible with Silk&rsquo;s native C++ engine and are filtered automatically.
+          {state.mods.blocked.length > 0 && ` (${state.mods.blocked.length} found in mods folder)`}
+        </span>
+      </div>
+
+      {error && <ErrorCard error={error} onRetry={() => search(text.trim(), loader, 0)} />}
+
+      {hits.length > 0 && (
+        <ul className="mods-grid">
+          {hits.map((hit) => (
+            <ModCard key={hit.projectId} hit={hit} state={state} onInstall={install} failure={failures[hit.projectId]} />
+          ))}
+        </ul>
+      )}
+
+      {loading && (
+        <div className="center-note">
+          <Spinner size={16} /> Loading mods from Modrinth…
+        </div>
+      )}
+
+      {!loading && !error && hits.length === 0 && (
+        <div className="center-note muted">No mods matched &ldquo;{text}&rdquo; for Minecraft {state.mods.gameVersion}.</div>
+      )}
+
+      {!loading && more && (
+        <div className="center-note">
+          <button type="button" className="btn" onClick={() => search(text.trim(), loader, hits.length)}>
+            Load more ({hits.length} of {total})
+          </button>
+        </div>
+      )}
     </div>
   );
 }

@@ -369,6 +369,7 @@ void MultiplayerClient::pump(RemoteHandler& h) {
     checkChunkBatch();  // (a batch whose chunk_batch_finished never came must not stop the stream for good)
     Packet p;
     int budget = 4000;
+    const auto pumpStart = std::chrono::steady_clock::now();
     while (phase_ != Phase::Closed && budget-- > 0 && connection_.poll(p)) {
         lastPacket_ = std::chrono::steady_clock::now();
         const Phase before = phase_;
@@ -384,6 +385,7 @@ void MultiplayerClient::pump(RemoteHandler& h) {
             std::fprintf(stderr, "[falcon] packet %d of the %s phase threw: %s\n", p.id, where, e.what());
             fail(std::string("Falcon could not deal with a packet from the server (number ") + std::to_string(p.id) + " in the " + where + " phase: " + e.what() + ")", &h);
         }
+        if ((budget & 15) == 0 && std::chrono::steady_clock::now() - pumpStart >= std::chrono::milliseconds(16)) break;
     }
     // A resource pack that finished downloading is put on the stack here, and the server is told what became of it (a required one that could
     // not be had ends the connection, as it does in the game).
@@ -424,7 +426,7 @@ void MultiplayerClient::startEncryption(Reader& r, RemoteHandler& h) {
         return;
     }
     if (authenticate && account_.accessToken.empty()) {
-        fail("this server checks accounts (online mode): sign in with a Microsoft/Minecraft account in Silk Launcher", &h);
+        fail("this server checks accounts (online mode): sign in with a Microsoft or Ely.by account in Silk Launcher", &h);
         return;
     }
     if (!randomBytes(exchange_.secret, sizeof exchange_.secret)) {
@@ -432,18 +434,18 @@ void MultiplayerClient::startEncryption(Reader& r, RemoteHandler& h) {
         return;
     }
     const std::string hash = sessionHash(serverId, Bytes(exchange_.secret, exchange_.secret + sizeof exchange_.secret), exchange_.publicKey);
-    const std::string token = account_.accessToken, profile = account_.profileId;
+    const std::string token = account_.accessToken, profile = account_.profileId, sessionServer = account_.sessionServer;
     falcon::log::line("join: the server asked for the connection to be encrypted (public key %zu bytes, challenge %zu bytes, %s)\n", exchange_.publicKey.size(), exchange_.challenge.size(),
-                      authenticate ? "it checks accounts with Minecraft's session server" : "it does not check accounts");
+                      authenticate ? (sessionServer.empty() ? "it checks accounts with Minecraft's session server" : "it checks accounts with the custom session server") : "it does not check accounts");
     // (a test of the exchange against a server of a test rig, where there is no session to join: the server will then say that the name could not be verified)
     const bool skipJoin = std::getenv("FALCON_TEST_SKIP_SESSION_JOIN") != nullptr;
-    joinResult_ = std::async(std::launch::async, [authenticate, skipJoin, token, profile, hash]() -> std::string {
+    joinResult_ = std::async(std::launch::async, [authenticate, skipJoin, token, profile, hash, sessionServer]() -> std::string {
         if (!authenticate || skipJoin) return {};
         std::string error;
-        if (joinSession(token, profile, hash, error)) return {};
-        return error.empty() ? "Minecraft's session server refused the sign-in" : error;
+        if (joinSession(token, profile, hash, error, sessionServer)) return {};
+        return error.empty() ? "the session server refused the sign-in" : error;
     });
-    if (authenticate && !token.empty()) {  // the key that signs chat is fetched meanwhile
+    if (authenticate && !token.empty() && sessionServer.empty()) {  // Mojang chat signing keys (not used on custom Yggdrasil servers like Ely.by)
         keysResult_ = std::async(std::launch::async, [token, profile]() {
             KeysResult result;
             result.ok = fetchChatKeys(token, profile, result.keys, result.error);

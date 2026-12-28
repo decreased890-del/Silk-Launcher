@@ -847,6 +847,7 @@ int Client::run() {
     if (options_.username && !options_.username->empty()) services.playerName = *options_.username;
     if (options_.uuid) services.playerUuid = *options_.uuid;
     services.accessToken = options_.accessToken;
+    if (options_.sessionServer) services.sessionServer = *options_.sessionServer;
     services.assetText = [&resources](const std::string& id) {
         const ResourceLocation loc = ResourceLocation::parse(id);
         return resources.readText(loc).value_or(std::string());

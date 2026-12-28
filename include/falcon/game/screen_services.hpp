@@ -55,6 +55,7 @@ struct ScreenServices {
     std::string playerName = "Player";
     std::string playerUuid;
     std::string accessToken;  // the account's Minecraft access token, for servers in online mode (empty when Falcon was not started by the launcher)
+    std::string sessionServer;  // optional Yggdrasil session server base URL (e.g. https://authserver.ely.by/session for Ely.by; empty = Mojang)
     // Joins the server at this address ("host" or "host:port"): the main loop starts the session between frames.
     std::function<void(const std::string& address)> joinServer;
     // The folder the Mods screen lists (the launcher's Mods tab puts the mods it installs in Falcon's own folder, mods/).

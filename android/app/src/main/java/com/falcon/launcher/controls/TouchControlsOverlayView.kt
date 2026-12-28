@@ -4,8 +4,9 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Typeface
+import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -18,9 +19,17 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
-import kotlin.math.roundToInt
 import kotlin.math.sin
 
+/**
+ * Full 1:1 MJLauncher / MojoLauncher touch controls runtime overlay:
+ *  - Standard buttons with up to 4 simultaneous keycodes + all negative SpecialKeycodes (-1..-10)
+ *  - Collapsible Drawers (UP / DOWN / LEFT / RIGHT / FREE)
+ *  - 8-way Joysticks with deadzone + forward sprint-lock
+ *  - Toggle latch, swipe-across (for D-pad), pass-through camera drag (for PvP PRI/SEC),
+ *    hideable HUD toggle (-2), displayInGame / displayInMenu filtering, custom bgColor/stroke/radius/opacity
+ *  - Bottom Hotbar 1-9 touch strip, Virtual Mouse pointer in menus, and smooth multi-touch camera look
+ */
 class TouchControlsOverlayView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null
@@ -30,92 +39,114 @@ class TouchControlsOverlayView @JvmOverloads constructor(
         fun onToggleSoftKeyboard()
         fun onOpenQuickMenu()
         fun onVirtualMouseChanged(enabled: Boolean)
-        fun onButtonSelectedInEditor(button: TouchButtonConfig?) {}
-        fun onLayoutEdited(layout: TouchLayoutConfig) {}
     }
 
     var hostListener: HostListener? = null
-    var editMode: Boolean = false
-        set(value) {
-            field = value
-            if (value) releaseAllInputs()
-            invalidate()
-        }
 
-    var controlsVisible: Boolean = true
-        set(value) {
-            field = value
-            invalidate()
-        }
-
-    var selectedEditId: String? = null
-        set(value) {
-            field = value
-            invalidate()
-        }
-
-    private var layoutConfig: TouchLayoutConfig = TouchLayoutConfig.presetDefault()
+    private var layoutConfig: MojoControlLayout = ControlLayoutManager.builtinDefaultMojoLayout()
     private var settings: AndroidSettings = AndroidSettings()
     private var cursorCaptured: Boolean = false
-    private var virtualMouseEnabled: Boolean = false
+    private var controlsHidden: Boolean = false
 
-    // Virtual mouse cursor position in view pixels
-    private var vMouseX: Float = -1f
-    private var vMouseY: Float = -1f
+    var controlsVisible: Boolean
+        get() = !controlsHidden
+        set(value) {
+            controlsHidden = !value
+            rebuildRects()
+            invalidate()
+        }
 
-    // Current movement pad key states
-    private var padW = false
-    private var padA = false
-    private var padS = false
-    private var padD = false
-    private var joyOffsetX = 0f
-    private var joyOffsetY = 0f
+    fun isVirtualMouseEnabled(): Boolean = settings.virtualMouseInMenus
 
-    // Active states for toggleable & held buttons
-    private val activeButtons = mutableSetOf<String>()
-    private val toggledButtons = mutableSetOf<String>()
-
-    // Pointer tracking
-    private sealed class PointerRole {
-        data object MovePad : PointerRole()
-        data class Button(val cfg: TouchButtonConfig, var lastX: Float, var lastY: Float) : PointerRole()
-        data class Hotbar(var startX: Float, var lastX: Float, var swiped: Boolean, var slot: Int) : PointerRole()
-        data class CameraLook(var lastX: Float, var lastY: Float, val downX: Float, val downY: Float, val downTime: Long) : PointerRole()
-        data class MenuDirect(var downX: Float, var downY: Float) : PointerRole()
-        data class MenuVirtualMouse(var lastX: Float, var lastY: Float, val downX: Float, val downY: Float, val downTime: Long, var moved: Boolean) : PointerRole()
-        data class EditDragButton(val id: String, var offsetX: Float, var offsetY: Float) : PointerRole()
-        data class EditDragMovePad(var offsetX: Float, var offsetY: Float) : PointerRole()
+    fun toggleVirtualMouse() {
+        val next = !settings.virtualMouseInMenus
+        settings = settings.copy(virtualMouseInMenus = next)
+        hostListener?.onVirtualMouseChanged(next)
+        invalidate()
     }
 
-    private val pointers = mutableMapOf<Int, PointerRole>()
+    // Resolved screen rects (rebuilt on layout/config/drawer toggle)
+    private data class LiveButton(
+        val config: MojoControlButton,
+        val rect: RectF,
+        val isDrawerToggle: Boolean = false,
+        val drawerId: String? = null
+    )
 
-    // Paints
-    private val density = resources.displayMetrics.density
+    private data class LiveJoystick(
+        val config: MojoControlJoystick,
+        val rect: RectF
+    )
+
+    private val liveButtons = mutableListOf<LiveButton>()
+    private val liveJoysticks = mutableListOf<LiveJoystick>()
+    private val openDrawers = mutableSetOf<String>()
+
+    // Active pointer tracking
+    private val pointerToButton = mutableMapOf<Int, LiveButton>()
+    private val pointerToJoystick = mutableMapOf<Int, LiveJoystick>()
+    private val pointerPassThruLook = mutableMapOf<Int, Pair<Float, Float>>()
+    private var lookPointerId: Int = MotionEvent.INVALID_POINTER_ID
+    private var lookLastX = 0f
+    private var lookLastY = 0f
+    private var lookDownX = 0f
+    private var lookDownY = 0f
+    private var lookDownTime = 0L
+    private var lookMoved = false
+    private var lookLongPressFired = false
+
+    // Toggle states & joystick WASD state
+    private val toggledButtons = mutableSetOf<String>()
+    private val pressedButtonIds = mutableSetOf<String>()
+    private val activeJoyOffsets = mutableMapOf<String, Pair<Float, Float>>()
+    private val joyForwardLocked = mutableSetOf<String>()
+    private var joyW = false
+    private var joyA = false
+    private var joyS = false
+    private var joyD = false
+    private var joySprint = false
+
+    // Virtual mouse state (when virtualMouseInMenus is on & !cursorCaptured)
+    private var vMouseX = 0f
+    private var vMouseY = 0f
+    private var vMousePointerId = MotionEvent.INVALID_POINTER_ID
+    private var vMouseLastX = 0f
+    private var vMouseLastY = 0f
+    private var vMouseMoved = false
+
+    // Hotbar strip
+    private val hotbarRects = Array(9) { RectF() }
+    private var selectedHotbarSlot = 0
+
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textAlign = Paint.Align.CENTER
-        isFakeBoldText = true
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
     }
-    private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(42, 255, 255, 255)
-        strokeWidth = 1f
-    }
-    private val cursorPath = Path()
-    private val tmpRect = RectF()
+    private val cursorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val dp get() = resources.displayMetrics.density
 
-    fun setLayoutConfig(cfg: TouchLayoutConfig) {
+    private val longPressRunnable = Runnable {
+        if (lookPointerId != MotionEvent.INVALID_POINTER_ID && !lookMoved && cursorCaptured) {
+            lookLongPressFired = true
+            NativeBridge.nativeInputMouseButton(GlfwKeys.MOUSE_BUTTON_LEFT, GlfwKeys.PRESS)
+            hapticTick()
+        }
+    }
+
+    fun setLayoutConfig(cfg: MojoControlLayout) {
         releaseAllInputs()
         layoutConfig = cfg
+        controlsHidden = false
+        rebuildRects()
         invalidate()
     }
 
-    fun getLayoutConfig(): TouchLayoutConfig = layoutConfig
-
-    fun setAndroidSettings(newSettings: AndroidSettings) {
-        settings = newSettings
-        virtualMouseEnabled = newSettings.virtualMouseInMenus
+    fun setAndroidSettings(s: AndroidSettings) {
+        settings = s
+        rebuildRects()
         invalidate()
     }
 
@@ -123,315 +154,238 @@ class TouchControlsOverlayView @JvmOverloads constructor(
         if (cursorCaptured == captured) return
         releaseAllInputs()
         cursorCaptured = captured
-        if (!captured && vMouseX < 0f && width > 0 && height > 0) {
+        if (!captured && width > 0 && height > 0) {
             vMouseX = width * 0.5f
             vMouseY = height * 0.5f
             NativeBridge.nativeInputCursorPos(vMouseX.toDouble(), vMouseY.toDouble())
         }
+        rebuildRects()
         invalidate()
     }
 
-    fun isVirtualMouseEnabled(): Boolean = virtualMouseEnabled
-
-    fun toggleVirtualMouse() {
-        virtualMouseEnabled = !virtualMouseEnabled
-        if (vMouseX < 0f && width > 0 && height > 0) {
-            vMouseX = width * 0.5f
-            vMouseY = height * 0.5f
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (vMouseX == 0f && vMouseY == 0f) {
+            vMouseX = w * 0.5f
+            vMouseY = h * 0.5f
         }
-        hostListener?.onVirtualMouseChanged(virtualMouseEnabled)
-        invalidate()
+        rebuildRects()
     }
 
-    fun releaseAllInputs() {
-        setMoveKeys(false, false, false, false)
-        joyOffsetX = 0f
-        joyOffsetY = 0f
-        for (btnId in activeButtons.toList()) {
-            layoutConfig.buttons.firstOrNull { it.id == btnId }?.let { releaseButtonInput(it) }
+    private fun shouldDisplay(inGame: Boolean, inMenu: Boolean, hideable: Boolean): Boolean {
+        if (controlsHidden && hideable) return false
+        return if (cursorCaptured) inGame else inMenu
+    }
+
+    private fun rebuildRects() {
+        liveButtons.clear()
+        liveJoysticks.clear()
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        val scale = settings.buttonScale.coerceIn(0.6f, 1.6f)
+
+        // Standard buttons
+        for (btn in layoutConfig.buttons) {
+            if (!shouldDisplay(btn.displayInGame, btn.displayInMenu, btn.isHideable)) continue
+            val r = btn.resolveRectPx(w, h, dp, scale)
+            liveButtons.add(LiveButton(btn, RectF(r[0], r[1], r[2], r[3])))
         }
-        activeButtons.clear()
-        for (btnId in toggledButtons.toList()) {
-            layoutConfig.buttons.firstOrNull { it.id == btnId }?.let { releaseButtonInput(it) }
+
+        // Collapsible Drawers + their expanded child buttons
+        val gap = 6f * dp * scale
+        for (drawer in layoutConfig.drawers) {
+            val parent = drawer.properties
+            if (!shouldDisplay(parent.displayInGame, parent.displayInMenu, parent.isHideable)) continue
+            val pr = parent.resolveRectPx(w, h, dp, scale)
+            val parentRect = RectF(pr[0], pr[1], pr[2], pr[3])
+            liveButtons.add(LiveButton(parent, parentRect, isDrawerToggle = true, drawerId = drawer.id))
+
+            if (openDrawers.contains(drawer.id)) {
+                var curX = parentRect.left
+                var curY = parentRect.top
+                for (sub in drawer.buttonProperties) {
+                    if (!shouldDisplay(sub.displayInGame, sub.displayInMenu, sub.isHideable)) continue
+                    val subRect = if (drawer.orientation == DrawerOrientation.FREE) {
+                        val sr = sub.resolveRectPx(w, h, dp, scale)
+                        RectF(sr[0], sr[1], sr[2], sr[3])
+                    } else {
+                        val sw = (sub.widthDp * dp * scale).coerceAtLeast(24f * dp)
+                        val sh = (sub.heightDp * dp * scale).coerceAtLeast(20f * dp)
+                        when (drawer.orientation) {
+                            DrawerOrientation.UP -> {
+                                curY -= (sh + gap)
+                                RectF(parentRect.centerX() - sw * 0.5f, curY, parentRect.centerX() + sw * 0.5f, curY + sh)
+                            }
+                            DrawerOrientation.DOWN -> {
+                                curY = (if (curY == parentRect.top) parentRect.bottom else curY) + gap
+                                val r = RectF(parentRect.centerX() - sw * 0.5f, curY, parentRect.centerX() + sw * 0.5f, curY + sh)
+                                curY = r.bottom
+                                r
+                            }
+                            DrawerOrientation.LEFT -> {
+                                curX -= (sw + gap)
+                                RectF(curX, parentRect.centerY() - sh * 0.5f, curX + sw, parentRect.centerY() + sh * 0.5f)
+                            }
+                            DrawerOrientation.RIGHT -> {
+                                curX = (if (curX == parentRect.left) parentRect.right else curX) + gap
+                                val r = RectF(curX, parentRect.centerY() - sh * 0.5f, curX + sw, parentRect.centerY() + sh * 0.5f)
+                                curX = r.right
+                                r
+                            }
+                            DrawerOrientation.FREE -> RectF()
+                        }
+                    }
+                    // Keep sub-buttons on-screen
+                    val dx = when {
+                        subRect.left < 2f -> 2f - subRect.left
+                        subRect.right > w - 2f -> (w - 2f) - subRect.right
+                        else -> 0f
+                    }
+                    val dy = when {
+                        subRect.top < 2f -> 2f - subRect.top
+                        subRect.bottom > h - 2f -> (h - 2f) - subRect.bottom
+                        else -> 0f
+                    }
+                    subRect.offset(dx, dy)
+                    liveButtons.add(LiveButton(sub, subRect))
+                }
+            }
         }
-        toggledButtons.clear()
-        pointers.clear()
-        invalidate()
-    }
 
-    private fun dp(value: Float): Float = value * density * settings.buttonScale
+        // Joysticks
+        for (joy in layoutConfig.joysticks) {
+            if (!shouldDisplay(joy.displayInGame, joy.displayInMenu, joy.isHideable)) continue
+            val r = joy.resolveRectPx(w, h, dp, scale)
+            liveJoysticks.add(LiveJoystick(joy, RectF(r[0], r[1], r[2], r[3])))
+        }
 
-    private fun buttonRect(btn: TouchButtonConfig): RectF {
-        val cx = btn.xFrac * width
-        val cy = btn.yFrac * height
-        val w = dp(btn.widthDp)
-        val h = dp(btn.heightDp)
-        return RectF(cx - w * 0.5f, cy - h * 0.5f, cx + w * 0.5f, cy + h * 0.5f)
-    }
-
-    private fun movePadRect(): RectF {
-        val cx = layoutConfig.movePadXFrac * width
-        val cy = layoutConfig.movePadYFrac * height
-        val s = dp(layoutConfig.movePadSizeDp)
-        return RectF(cx - s * 0.5f, cy - s * 0.5f, cx + s * 0.5f, cy + s * 0.5f)
-    }
-
-    private fun hotbarRect(): RectF {
-        // Matches Minecraft Java's centered bottom 9-slot hotbar footprint
-        val barW = min(width * 0.48f, 380f * density)
-        val barH = 44f * density
-        val left = (width - barW) * 0.5f
-        val bottom = height - 4f * density
-        return RectF(left, bottom - barH, left + barW, bottom)
-    }
-
-    private fun isButtonVisible(btn: TouchButtonConfig): Boolean {
-        if (editMode) return true
-        if (!controlsVisible && btn.action != ControlAction.OPEN_MENU) return false
-        return when (btn.visibility) {
-            ControlVisibility.ALWAYS -> true
-            ControlVisibility.IN_GAME -> cursorCaptured
-            ControlVisibility.IN_MENU -> !cursorCaptured
+        // Bottom Hotbar 1-9 touch strip (aligned to Minecraft's centered 9-slot hotbar)
+        val slotSize = (34f * dp * scale).coerceAtMost((w * 0.44f) / 9f)
+        val totalW = slotSize * 9f
+        val left = (w - totalW) * 0.5f
+        val bottom = h - 4f * dp
+        val top = bottom - slotSize
+        for (i in 0 until 9) {
+            hotbarRects[i].set(left + i * slotSize, top, left + (i + 1) * slotSize, bottom)
         }
     }
 
-    private fun isMovePadVisible(): Boolean = editMode || (controlsVisible && cursorCaptured)
-
-    private fun isHotbarVisible(): Boolean = !editMode && controlsVisible && cursorCaptured && layoutConfig.showHotbarStrip && settings.showHotbarTouch
-
-    private fun performHaptic() {
-        if (settings.hapticFeedback) {
-            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-        }
-    }
-
-    // ---- Drawing ----------------------------------------------------------------------------------------------------------------------------------------
+    // ---- Drawing --------------------------------------------------------------------------------------------------------------------------------------
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (width <= 0 || height <= 0) return
+        val globalAlpha = settings.buttonOpacity.coerceIn(0.15f, 1.0f)
 
-        val baseAlpha = if (editMode) 0.92f else settings.buttonOpacity
+        // Draw Joysticks
+        for (joy in liveJoysticks) {
+            val c = joy.config
+            val alpha = (globalAlpha * c.opacity).coerceIn(0.08f, 1f)
+            val cx = joy.rect.centerX()
+            val cy = joy.rect.centerY()
+            val radius = min(joy.rect.width(), joy.rect.height()) * 0.5f
 
-        if (editMode) {
-            drawEditorGrid(canvas)
-        }
+            fillPaint.color = scaleAlpha(c.bgColor, alpha)
+            canvas.drawCircle(cx, cy, radius, fillPaint)
 
-        if (isMovePadVisible()) {
-            drawMovePad(canvas, baseAlpha)
-        }
+            strokePaint.strokeWidth = c.strokeWidthDp * dp
+            strokePaint.color = scaleAlpha(if (joyForwardLocked.contains(c.id)) Color.rgb(255, 200, 96) else c.strokeColor, alpha)
+            canvas.drawCircle(cx, cy, radius, strokePaint)
 
-        if (isHotbarVisible()) {
-            drawHotbarOverlay(canvas, baseAlpha * 0.45f)
-        }
-
-        for (btn in layoutConfig.buttons) {
-            if (!isButtonVisible(btn)) continue
-            drawControlButton(canvas, btn, baseAlpha)
-        }
-
-        if (!editMode && !cursorCaptured && virtualMouseEnabled && vMouseX >= 0f && vMouseY >= 0f) {
-            drawVirtualCursor(canvas, vMouseX, vMouseY)
-        }
-    }
-
-    private fun drawEditorGrid(canvas: Canvas) {
-        val cols = 20
-        val rows = 12
-        for (i in 1 until cols) {
-            val x = width * i / cols.toFloat()
-            canvas.drawLine(x, 0f, x, height.toFloat(), gridPaint)
-        }
-        for (j in 1 until rows) {
-            val y = height * j / rows.toFloat()
-            canvas.drawLine(0f, y, width.toFloat(), y, gridPaint)
-        }
-    }
-
-    private fun drawMovePad(canvas: Canvas, alpha: Float) {
-        val rect = movePadRect()
-        val selected = editMode && selectedEditId == "__movepad__"
-
-        if (layoutConfig.useJoystick) {
-            val cx = rect.centerX()
-            val cy = rect.centerY()
-            val outerR = rect.width() * 0.48f
-            val knobR = outerR * 0.36f
-
-            fillPaint.color = Color.argb((alpha * 110).roundToInt(), 18, 12, 16)
-            canvas.drawCircle(cx, cy, outerR, fillPaint)
-
-            strokePaint.strokeWidth = (if (selected) 3f else 1.5f) * density
-            strokePaint.color = if (selected) Color.rgb(214, 59, 73) else Color.argb((alpha * 185).roundToInt(), 255, 255, 255)
-            canvas.drawCircle(cx, cy, outerR, strokePaint)
-
-            // Direction ticks
-            textPaint.textSize = 11f * density
-            textPaint.color = Color.argb((alpha * 150).roundToInt(), 240, 235, 238)
-            val tickDist = outerR * 0.72f
-            canvas.drawText("▲", cx, cy - tickDist + 4f * density, textPaint)
-            canvas.drawText("▼", cx, cy + tickDist + 4f * density, textPaint)
-            canvas.drawText("◀", cx - tickDist, cy + 4f * density, textPaint)
-            canvas.drawText("▶", cx + tickDist, cy + 4f * density, textPaint)
-
-            // Knob
-            val kx = cx + joyOffsetX * (outerR - knobR)
-            val ky = cy + joyOffsetY * (outerR - knobR)
-            val active = padW || padA || padS || padD
-            fillPaint.color = if (active) Color.argb((alpha * 220).roundToInt(), 214, 59, 73) else Color.argb((alpha * 185).roundToInt(), 235, 228, 232)
-            canvas.drawCircle(kx, ky, knobR, fillPaint)
-            strokePaint.strokeWidth = 1.5f * density
-            strokePaint.color = Color.argb((alpha * 220).roundToInt(), 255, 255, 255)
-            canvas.drawCircle(kx, ky, knobR, strokePaint)
-        } else {
-            val cell = rect.width() / 3f
-            val gap = 3f * density
-            val r = 10f * density
-            fun drawCell(col: Int, row: Int, label: String, pressed: Boolean) {
-                tmpRect.set(
-                    rect.left + col * cell + gap,
-                    rect.top + row * cell + gap,
-                    rect.left + (col + 1) * cell - gap,
-                    rect.top + (row + 1) * cell - gap
-                )
-                fillPaint.color = if (pressed) {
-                    Color.argb((alpha * 215).roundToInt(), 214, 59, 73)
-                } else {
-                    Color.argb((alpha * 135).roundToInt(), 18, 12, 16)
-                }
-                canvas.drawRoundRect(tmpRect, r, r, fillPaint)
-                strokePaint.strokeWidth = (if (selected) 2.5f else 1.3f) * density
-                strokePaint.color = if (selected) {
-                    Color.rgb(214, 59, 73)
-                } else if (pressed) {
-                    Color.argb((alpha * 245).roundToInt(), 255, 190, 196)
-                } else {
-                    Color.argb((alpha * 165).roundToInt(), 255, 255, 255)
-                }
-                canvas.drawRoundRect(tmpRect, r, r, strokePaint)
-                textPaint.textSize = (cell * 0.34f).coerceIn(11f * density, 18f * density)
-                textPaint.color = Color.argb((alpha * 255).roundToInt().coerceIn(80, 255), 255, 255, 255)
-                val baseline = tmpRect.centerY() - (textPaint.descent() + textPaint.ascent()) * 0.5f
-                canvas.drawText(label, tmpRect.centerX(), baseline, textPaint)
+            // Forward lock notch at top of ring
+            if (c.forwardLock) {
+                fillPaint.color = scaleAlpha(if (joyForwardLocked.contains(c.id)) Color.rgb(255, 200, 96) else Color.argb(180, 255, 255, 255), alpha)
+                canvas.drawCircle(cx, cy - radius * 0.86f, 3.5f * dp, fillPaint)
             }
-            drawCell(1, 0, "▲", padW)
-            drawCell(0, 1, "◀", padA)
-            drawCell(2, 1, "▶", padD)
-            drawCell(1, 2, "▼", padS)
-            // Subtle center badge
-            tmpRect.set(rect.left + cell + gap, rect.top + cell + gap, rect.left + 2 * cell - gap, rect.top + 2 * cell - gap)
-            fillPaint.color = Color.argb((alpha * 70).roundToInt(), 18, 12, 16)
-            canvas.drawRoundRect(tmpRect, r, r, fillPaint)
-        }
-    }
 
-    private fun drawHotbarOverlay(canvas: Canvas, alpha: Float) {
-        val rect = hotbarRect()
-        val slotW = rect.width() / 9f
-        strokePaint.strokeWidth = 1f * density
-        strokePaint.color = Color.argb((alpha * 120).roundToInt(), 255, 255, 255)
-        canvas.drawRoundRect(rect, 6f * density, 6f * density, strokePaint)
-        for (i in 1 until 9) {
-            val x = rect.left + i * slotW
-            canvas.drawLine(x, rect.top + 4f * density, x, rect.bottom - 4f * density, strokePaint)
-        }
-    }
-
-    private fun drawControlButton(canvas: Canvas, btn: TouchButtonConfig, alpha: Float) {
-        val rect = buttonRect(btn)
-        val pressed = activeButtons.contains(btn.id) || toggledButtons.contains(btn.id) ||
-            (btn.action == ControlAction.TOGGLE_MOUSE_MODE && virtualMouseEnabled)
-        val selected = editMode && selectedEditId == btn.id
-
-        fillPaint.color = when {
-            selected -> Color.argb(210, 214, 59, 73)
-            pressed -> Color.argb((alpha * 220).roundToInt(), 214, 59, 73)
-            else -> Color.argb((alpha * 140).roundToInt(), 18, 12, 16)
-        }
-        strokePaint.strokeWidth = (if (selected) 2.6f else 1.4f) * density
-        strokePaint.color = when {
-            selected -> Color.WHITE
-            pressed -> Color.argb((alpha * 250).roundToInt(), 255, 196, 202)
-            else -> Color.argb((alpha * 170).roundToInt(), 255, 255, 255)
+            // Thumb puck
+            val offset = activeJoyOffsets[c.id] ?: (0f to 0f)
+            val puckX = cx + offset.first * radius * 0.65f
+            val puckY = cy + offset.second * radius * 0.65f
+            fillPaint.color = scaleAlpha(Color.argb(215, 255, 245, 224), alpha)
+            canvas.drawCircle(puckX, puckY, radius * 0.30f, fillPaint)
         }
 
-        when (btn.shape) {
-            ControlShape.CIRCLE -> {
-                val radius = min(rect.width(), rect.height()) * 0.5f
-                canvas.drawCircle(rect.centerX(), rect.centerY(), radius, fillPaint)
-                canvas.drawCircle(rect.centerX(), rect.centerY(), radius, strokePaint)
+        // Draw Buttons & Drawer Triggers
+        for (btn in liveButtons) {
+            val c = btn.config
+            val active = pressedButtonIds.contains(c.id) || toggledButtons.contains(c.id) || (btn.isDrawerToggle && openDrawers.contains(btn.drawerId))
+            val alpha = (globalAlpha * c.opacity).coerceIn(0.08f, 1f)
+            val radius = min(c.cornerRadiusDp * dp, min(btn.rect.width(), btn.rect.height()) * 0.5f)
+
+            val baseBg = if (active) {
+                Color.argb(200, 238, 174, 78)
+            } else {
+                c.bgColor
             }
-            ControlShape.PILL -> {
-                val radius = rect.height() * 0.5f
-                canvas.drawRoundRect(rect, radius, radius, fillPaint)
-                canvas.drawRoundRect(rect, radius, radius, strokePaint)
+            fillPaint.color = scaleAlpha(baseBg, alpha)
+            canvas.drawRoundRect(btn.rect, radius, radius, fillPaint)
+
+            if (c.strokeWidthDp > 0.05f) {
+                strokePaint.strokeWidth = c.strokeWidthDp * dp
+                strokePaint.color = scaleAlpha(if (active) Color.rgb(255, 236, 190) else c.strokeColor, alpha)
+                canvas.drawRoundRect(btn.rect, radius, radius, strokePaint)
             }
-            ControlShape.ROUNDED -> {
-                val radius = 10f * density
-                canvas.drawRoundRect(rect, radius, radius, fillPaint)
-                canvas.drawRoundRect(rect, radius, radius, strokePaint)
+
+            // Label
+            textPaint.color = scaleAlpha(if (active) Color.rgb(26, 18, 8) else Color.WHITE, (alpha * 1.15f).coerceAtMost(1f))
+            val targetText = min(btn.rect.height() * 0.38f, 13.5f * dp)
+            textPaint.textSize = targetText.coerceAtLeast(8.5f * dp)
+            val fm = textPaint.fontMetrics
+            val ty = btn.rect.centerY() - (fm.ascent + fm.descent) * 0.5f
+            val displayLabel = if (btn.isDrawerToggle) {
+                if (openDrawers.contains(btn.drawerId)) "${c.name} ▾" else "${c.name} ▸"
+            } else c.name
+            canvas.drawText(displayLabel, btn.rect.centerX(), ty, textPaint)
+        }
+
+        // Subtle Hotbar touch target indicators in-game
+        if (cursorCaptured && !controlsHidden && settings.showHotbarTouch && layoutConfig.showHotbarStrip) {
+            strokePaint.strokeWidth = 1f * dp
+            for (i in 0 until 9) {
+                strokePaint.color = if (i == selectedHotbarSlot) Color.argb(120, 255, 212, 130) else Color.argb(45, 255, 255, 255)
+                canvas.drawRoundRect(hotbarRects[i], 4f * dp, 4f * dp, strokePaint)
             }
         }
 
-        val maxTextSize = min(rect.height() * 0.42f, rect.width() * 0.34f).coerceIn(10f * density, 16f * density)
-        textPaint.textSize = maxTextSize
-        textPaint.color = Color.argb((alpha * 255).roundToInt().coerceIn(95, 255), 255, 255, 255)
-        val baseline = rect.centerY() - (textPaint.descent() + textPaint.ascent()) * 0.5f
-        canvas.drawText(btn.label, rect.centerX(), baseline, textPaint)
+        // Virtual mouse pointer when in menus with virtual mouse enabled
+        if (!cursorCaptured && settings.virtualMouseInMenus) {
+            cursorPaint.color = Color.WHITE
+            canvas.drawCircle(vMouseX, vMouseY, 6f * dp, cursorPaint)
+            strokePaint.strokeWidth = 2f * dp
+            strokePaint.color = Color.rgb(232, 168, 72)
+            canvas.drawCircle(vMouseX, vMouseY, 6f * dp, strokePaint)
+        }
     }
 
-    private fun drawVirtualCursor(canvas: Canvas, x: Float, y: Float) {
-        val s = 18f * density
-        cursorPath.reset()
-        cursorPath.moveTo(x, y)
-        cursorPath.lineTo(x, y + s)
-        cursorPath.lineTo(x + s * 0.32f, y + s * 0.72f)
-        cursorPath.lineTo(x + s * 0.68f, y + s * 0.72f)
-        cursorPath.close()
-
-        fillPaint.color = Color.WHITE
-        canvas.drawPath(cursorPath, fillPaint)
-        strokePaint.color = Color.rgb(18, 12, 16)
-        strokePaint.strokeWidth = 1.6f * density
-        canvas.drawPath(cursorPath, strokePaint)
+    private fun scaleAlpha(color: Int, factor: Float): Int {
+        val a = (Color.alpha(color) * factor).toInt().coerceIn(0, 255)
+        return Color.argb(a, Color.red(color), Color.green(color), Color.blue(color))
     }
 
-    // ---- Touch Input Dispatch ---------------------------------------------------------------------------------------------------------------------------
+    // ---- Touch Dispatch -------------------------------------------------------------------------------------------------------------------------------
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        val action = event.actionMasked
-        val idx = event.actionIndex
-        val pointerId = event.getPointerId(idx)
+        val actionMasked = event.actionMasked
+        val actionIndex = event.actionIndex
+        val pointerId = event.getPointerId(actionIndex)
 
-        when (action) {
+        when (actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-                val x = event.getX(idx)
-                val y = event.getY(idx)
-                if (editMode) {
-                    handleEditorDown(pointerId, x, y)
-                } else {
-                    handleGameDown(pointerId, x, y, event.eventTime)
-                }
+                val x = event.getX(actionIndex)
+                val y = event.getY(actionIndex)
+                handlePointerDown(pointerId, x, y)
             }
             MotionEvent.ACTION_MOVE -> {
                 for (i in 0 until event.pointerCount) {
-                    val pid = event.getPointerId(i)
-                    val x = event.getX(i)
-                    val y = event.getY(i)
-                    if (editMode) {
-                        handleEditorMove(pid, x, y)
-                    } else {
-                        handleGameMove(pid, x, y)
-                    }
+                    handlePointerMove(event.getPointerId(i), event.getX(i), event.getY(i))
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> {
-                val x = event.getX(idx)
-                val y = event.getY(idx)
-                if (editMode) {
-                    handleEditorUp(pointerId)
+                if (actionMasked == MotionEvent.ACTION_CANCEL) {
+                    releaseAllInputs()
                 } else {
-                    handleGameUp(pointerId, x, y, event.eventTime, action == MotionEvent.ACTION_CANCEL)
+                    handlePointerUp(pointerId, event.getX(actionIndex), event.getY(actionIndex))
                 }
             }
         }
@@ -439,320 +393,333 @@ class TouchControlsOverlayView @JvmOverloads constructor(
         return true
     }
 
-    private fun handleGameDown(pid: Int, x: Float, y: Float, timeMs: Long) {
-        // 1. Check visible control buttons (topmost last-drawn first)
-        for (i in layoutConfig.buttons.indices.reversed()) {
-            val btn = layoutConfig.buttons[i]
-            if (!isButtonVisible(btn)) continue
-            if (buttonRect(btn).contains(x, y)) {
-                performHaptic()
-                pressButton(btn)
-                pointers[pid] = PointerRole.Button(btn, x, y)
+    private fun findButtonAt(x: Float, y: Float): LiveButton? {
+        for (i in liveButtons.lastIndex downTo 0) {
+            if (liveButtons[i].rect.contains(x, y)) return liveButtons[i]
+        }
+        return null
+    }
+
+    private fun findJoystickAt(x: Float, y: Float): LiveJoystick? {
+        for (i in liveJoysticks.lastIndex downTo 0) {
+            if (liveJoysticks[i].rect.contains(x, y)) return liveJoysticks[i]
+        }
+        return null
+    }
+
+    private fun handlePointerDown(pointerId: Int, x: Float, y: Float) {
+        // 1. Check buttons & drawer triggers (topmost first)
+        val hitBtn = findButtonAt(x, y)
+        if (hitBtn != null) {
+            hapticTick()
+            if (hitBtn.isDrawerToggle && hitBtn.drawerId != null) {
+                if (openDrawers.contains(hitBtn.drawerId)) openDrawers.remove(hitBtn.drawerId)
+                else openDrawers.add(hitBtn.drawerId)
+                rebuildRects()
                 return
             }
-        }
-
-        // 2. Check Move Pad (D-Pad / Joystick)
-        if (isMovePadVisible() && movePadRect().contains(x, y)) {
-            performHaptic()
-            updateMovePadFromPoint(x, y)
-            pointers[pid] = PointerRole.MovePad
+            pointerToButton[pointerId] = hitBtn
+            pressButton(hitBtn.config)
+            if (hitBtn.config.passThruEnabled && cursorCaptured) {
+                pointerPassThruLook[pointerId] = x to y
+            }
             return
         }
 
-        // 3. Check 9-slot Hotbar strip
-        if (isHotbarVisible() && hotbarRect().contains(x, y)) {
-            val rect = hotbarRect()
-            val slot = (((x - rect.left) / rect.width()) * 9f).toInt().coerceIn(0, 8)
-            pointers[pid] = PointerRole.Hotbar(x, x, false, slot)
+        // 2. Check joysticks
+        val hitJoy = findJoystickAt(x, y)
+        if (hitJoy != null) {
+            hapticTick()
+            joyForwardLocked.remove(hitJoy.config.id)
+            pointerToJoystick[pointerId] = hitJoy
+            updateJoystickFromTouch(hitJoy, x, y)
             return
         }
 
-        // 4. Open screen area: In-Game Camera Look vs Menu Direct/Virtual Mouse
-        if (cursorCaptured) {
-            pointers[pid] = PointerRole.CameraLook(x, y, x, y, timeMs)
-        } else if (virtualMouseEnabled) {
-            if (vMouseX < 0f || vMouseY < 0f) {
-                vMouseX = width * 0.5f
-                vMouseY = height * 0.5f
-            }
-            pointers[pid] = PointerRole.MenuVirtualMouse(x, y, x, y, timeMs, false)
-        } else {
-            // Direct touch in menu / inventory
-            NativeBridge.nativeInputCursorPos(x.toDouble(), y.toDouble())
-            NativeBridge.nativeInputMouseButton(GlfwKeys.MOUSE_BUTTON_LEFT, GlfwKeys.PRESS)
-            pointers[pid] = PointerRole.MenuDirect(x, y)
-        }
-    }
-
-    private fun handleGameMove(pid: Int, x: Float, y: Float) {
-        when (val role = pointers[pid] ?: return) {
-            is PointerRole.MovePad -> updateMovePadFromPoint(x, y)
-            is PointerRole.Button -> {
-                if (role.cfg.passThroughLook && cursorCaptured) {
-                    sendCameraDelta(x - role.lastX, y - role.lastY)
-                }
-                role.lastX = x
-                role.lastY = y
-            }
-            is PointerRole.Hotbar -> {
-                val dx = x - role.lastX
-                if (abs(x - role.startX) > 22f * density) {
-                    role.swiped = true
-                    if (abs(dx) > 24f * density) {
-                        NativeBridge.nativeInputScroll(0.0, if (dx > 0) -1.0 else 1.0)
-                        role.lastX = x
-                    }
-                }
-            }
-            is PointerRole.CameraLook -> {
-                sendCameraDelta(x - role.lastX, y - role.lastY)
-                role.lastX = x
-                role.lastY = y
-            }
-            is PointerRole.MenuDirect -> {
-                NativeBridge.nativeInputCursorPos(x.toDouble(), y.toDouble())
-            }
-            is PointerRole.MenuVirtualMouse -> {
-                val dx = x - role.lastX
-                val dy = y - role.lastY
-                if (hypot((x - role.downX).toDouble(), (y - role.downY).toDouble()) > 6f * density) {
-                    role.moved = true
-                }
-                vMouseX = (vMouseX + dx * 1.25f).coerceIn(0f, width.toFloat())
-                vMouseY = (vMouseY + dy * 1.25f).coerceIn(0f, height.toFloat())
-                NativeBridge.nativeInputCursorPos(vMouseX.toDouble(), vMouseY.toDouble())
-                role.lastX = x
-                role.lastY = y
-            }
-            else -> {}
-        }
-    }
-
-    private fun handleGameUp(pid: Int, x: Float, y: Float, timeMs: Long, cancelled: Boolean) {
-        when (val role = pointers.remove(pid) ?: return) {
-            is PointerRole.MovePad -> {
-                setMoveKeys(false, false, false, false)
-                joyOffsetX = 0f
-                joyOffsetY = 0f
-            }
-            is PointerRole.Button -> {
-                releaseButton(role.cfg)
-            }
-            is PointerRole.Hotbar -> {
-                if (!cancelled && !role.swiped) {
-                    performHaptic()
-                    val key = GlfwKeys.KEY_1 + role.slot
+        // 3. Check hotbar strip in-game
+        if (cursorCaptured && !controlsHidden && settings.showHotbarTouch && layoutConfig.showHotbarStrip) {
+            for (i in 0 until 9) {
+                if (hotbarRects[i].contains(x, y)) {
+                    selectedHotbarSlot = i
+                    val key = GlfwKeys.KEY_1 + i
                     NativeBridge.nativeInputKey(key, GlfwKeys.PRESS, 0)
                     NativeBridge.nativeInputKey(key, GlfwKeys.RELEASE, 0)
+                    hapticTick()
+                    return
                 }
             }
-            is PointerRole.CameraLook -> {
-                // Quick tap on open screen in-game performs a single primary swing (like Bedrock/Pojav)
-                if (!cancelled) {
-                    val dist = hypot((x - role.downX).toDouble(), (y - role.downY).toDouble())
-                    val elapsed = timeMs - role.downTime
-                    if (dist < 10f * density && elapsed < 220L) {
-                        NativeBridge.nativeInputMouseButton(GlfwKeys.MOUSE_BUTTON_LEFT, GlfwKeys.PRESS)
-                        NativeBridge.nativeInputMouseButton(GlfwKeys.MOUSE_BUTTON_LEFT, GlfwKeys.RELEASE)
-                    }
-                }
+        }
+
+        // 4. Empty screen: camera look in-game, or menu click/virtual mouse
+        if (cursorCaptured) {
+            if (lookPointerId == MotionEvent.INVALID_POINTER_ID) {
+                lookPointerId = pointerId
+                lookLastX = x; lookLastY = y
+                lookDownX = x; lookDownY = y
+                lookDownTime = SystemClock.uptimeMillis()
+                lookMoved = false
+                lookLongPressFired = false
+                removeCallbacks(longPressRunnable)
+                postDelayed(longPressRunnable, 340L)
             }
-            is PointerRole.MenuDirect -> {
+        } else {
+            if (settings.virtualMouseInMenus) {
+                if (vMousePointerId == MotionEvent.INVALID_POINTER_ID) {
+                    vMousePointerId = pointerId
+                    vMouseLastX = x; vMouseLastY = y
+                    vMouseMoved = false
+                }
+            } else {
+                // Direct touch in Minecraft menus / inventory
                 NativeBridge.nativeInputCursorPos(x.toDouble(), y.toDouble())
-                NativeBridge.nativeInputMouseButton(GlfwKeys.MOUSE_BUTTON_LEFT, GlfwKeys.RELEASE)
+                NativeBridge.nativeInputMouseButton(GlfwKeys.MOUSE_BUTTON_LEFT, GlfwKeys.PRESS)
+                vMousePointerId = pointerId
             }
-            is PointerRole.MenuVirtualMouse -> {
-                if (!cancelled && !role.moved && (timeMs - role.downTime) < 260L) {
+        }
+    }
+
+    private fun handlePointerMove(pointerId: Int, x: Float, y: Float) {
+        // Pass-through camera drag while holding a button (PvP PRI/SEC)
+        val passPrev = pointerPassThruLook[pointerId]
+        if (passPrev != null && cursorCaptured) {
+            val dx = (x - passPrev.first) * settings.sensitivity * 0.55f
+            val dy = (y - passPrev.second) * settings.sensitivity * 0.55f * (if (settings.invertLookY) -1f else 1f)
+            pointerPassThruLook[pointerId] = x to y
+            if (dx != 0f || dy != 0f) NativeBridge.nativeInputCursorDelta(dx.toDouble(), dy.toDouble())
+        }
+
+        // Swipeable button transition (e.g. sliding across D-pad arrows)
+        val activeBtn = pointerToButton[pointerId]
+        if (activeBtn != null && activeBtn.config.isSwipeable && !activeBtn.rect.contains(x, y)) {
+            val newBtn = findButtonAt(x, y)
+            if (newBtn != null && !newBtn.isDrawerToggle && newBtn.config.isSwipeable && newBtn.config.id != activeBtn.config.id) {
+                releaseButton(activeBtn.config)
+                pointerToButton[pointerId] = newBtn
+                pressButton(newBtn.config)
+                hapticTick()
+            }
+            return
+        }
+
+        // Active joystick drag
+        val activeJoy = pointerToJoystick[pointerId]
+        if (activeJoy != null) {
+            updateJoystickFromTouch(activeJoy, x, y)
+            return
+        }
+
+        // Camera look drag
+        if (pointerId == lookPointerId && cursorCaptured) {
+            val dx = x - lookLastX
+            val dy = y - lookLastY
+            lookLastX = x; lookLastY = y
+            if (!lookMoved && hypot(x - lookDownX, y - lookDownY) > 10f * dp) {
+                lookMoved = true
+                removeCallbacks(longPressRunnable)
+            }
+            val sens = settings.sensitivity * 0.55f
+            val sy = if (settings.invertLookY) -dy * sens else dy * sens
+            NativeBridge.nativeInputCursorDelta((dx * sens).toDouble(), sy.toDouble())
+            return
+        }
+
+        // Menu cursor drag
+        if (pointerId == vMousePointerId && !cursorCaptured) {
+            if (settings.virtualMouseInMenus) {
+                val dx = x - vMouseLastX
+                val dy = y - vMouseLastY
+                vMouseLastX = x; vMouseLastY = y
+                if (abs(dx) > 2f || abs(dy) > 2f) vMouseMoved = true
+                vMouseX = (vMouseX + dx * 1.15f).coerceIn(0f, width.toFloat())
+                vMouseY = (vMouseY + dy * 1.15f).coerceIn(0f, height.toFloat())
+                NativeBridge.nativeInputCursorPos(vMouseX.toDouble(), vMouseY.toDouble())
+            } else {
+                NativeBridge.nativeInputCursorPos(x.toDouble(), y.toDouble())
+            }
+        }
+    }
+
+    private fun handlePointerUp(pointerId: Int, x: Float, y: Float) {
+        pointerPassThruLook.remove(pointerId)
+
+        val btn = pointerToButton.remove(pointerId)
+        if (btn != null) {
+            releaseButton(btn.config)
+            return
+        }
+
+        val joy = pointerToJoystick.remove(pointerId)
+        if (joy != null) {
+            val offset = activeJoyOffsets[joy.config.id]
+            if (joy.config.forwardLock && offset != null && offset.second < -0.78f && abs(offset.first) < 0.35f) {
+                joyForwardLocked.add(joy.config.id)
+                activeJoyOffsets[joy.config.id] = 0f to -0.92f
+                applyJoystickKeys(w = true, a = false, s = false, d = false, sprint = true)
+            } else {
+                activeJoyOffsets.remove(joy.config.id)
+                applyJoystickKeys(w = false, a = false, s = false, d = false, sprint = false)
+            }
+            return
+        }
+
+        if (pointerId == lookPointerId) {
+            removeCallbacks(longPressRunnable)
+            if (lookLongPressFired) {
+                NativeBridge.nativeInputMouseButton(GlfwKeys.MOUSE_BUTTON_LEFT, GlfwKeys.RELEASE)
+            } else if (!lookMoved && SystemClock.uptimeMillis() - lookDownTime < 260L && cursorCaptured) {
+                // Quick tap on world = Secondary use/place (just like Bedrock / Pojav tap-to-use)
+                NativeBridge.nativeInputMouseButton(GlfwKeys.MOUSE_BUTTON_RIGHT, GlfwKeys.PRESS)
+                NativeBridge.nativeInputMouseButton(GlfwKeys.MOUSE_BUTTON_RIGHT, GlfwKeys.RELEASE)
+            }
+            lookPointerId = MotionEvent.INVALID_POINTER_ID
+            lookLongPressFired = false
+            return
+        }
+
+        if (pointerId == vMousePointerId && !cursorCaptured) {
+            if (settings.virtualMouseInMenus) {
+                if (!vMouseMoved) {
                     NativeBridge.nativeInputCursorPos(vMouseX.toDouble(), vMouseY.toDouble())
                     NativeBridge.nativeInputMouseButton(GlfwKeys.MOUSE_BUTTON_LEFT, GlfwKeys.PRESS)
                     NativeBridge.nativeInputMouseButton(GlfwKeys.MOUSE_BUTTON_LEFT, GlfwKeys.RELEASE)
                 }
+            } else {
+                NativeBridge.nativeInputCursorPos(x.toDouble(), y.toDouble())
+                NativeBridge.nativeInputMouseButton(GlfwKeys.MOUSE_BUTTON_LEFT, GlfwKeys.RELEASE)
             }
-            else -> {}
+            vMousePointerId = MotionEvent.INVALID_POINTER_ID
         }
     }
 
-    private fun sendCameraDelta(dxPx: Float, dyPx: Float) {
-        // Normalize against screen density so look speed feels consistent across 1080p and 4K displays
-        val scale = (0.55f / (density / 2.5f).coerceIn(0.6f, 2.2f)) * settings.sensitivity
-        val finalDy = if (settings.invertLookY) -dyPx * scale else dyPx * scale
-        NativeBridge.nativeInputCursorDelta((dxPx * scale).toDouble(), finalDy.toDouble())
-    }
+    // ---- Button Keycode Execution (Up to 4 simultaneous keycodes + SpecialKeycodes) -------------------------------------------------------------------
 
-    private fun updateMovePadFromPoint(x: Float, y: Float) {
-        val rect = movePadRect()
-        val cx = rect.centerX()
-        val cy = rect.centerY()
-        val dx = x - cx
-        val dy = y - cy
-        val maxR = rect.width() * 0.45f
-        val dist = hypot(dx.toDouble(), dy.toDouble()).toFloat()
-
-        if (layoutConfig.useJoystick) {
-            val clamped = min(dist, maxR)
-            val angle = atan2(dy.toDouble(), dx.toDouble())
-            joyOffsetX = if (maxR > 0f) (cos(angle) * clamped / maxR).toFloat() else 0f
-            joyOffsetY = if (maxR > 0f) (sin(angle) * clamped / maxR).toFloat() else 0f
-            val dead = 0.22f
-            setMoveKeys(
-                w = joyOffsetY < -dead,
-                a = joyOffsetX < -dead,
-                s = joyOffsetY > dead,
-                d = joyOffsetX > dead
-            )
-        } else {
-            val cell = rect.width() / 3f
-            val relX = x - rect.left
-            val relY = y - rect.top
-            val w = relY < cell * 1.15f && relX > cell * 0.4f && relX < cell * 2.6f
-            val s = relY > cell * 1.85f && relX > cell * 0.4f && relX < cell * 2.6f
-            val a = relX < cell * 1.15f && relY > cell * 0.4f && relY < cell * 2.6f
-            val d = relX > cell * 1.85f && relY > cell * 0.4f && relY < cell * 2.6f
-            setMoveKeys(w, a, s, d)
-        }
-    }
-
-    private fun setMoveKeys(w: Boolean, a: Boolean, s: Boolean, d: Boolean) {
-        if (w != padW) {
-            padW = w
-            NativeBridge.nativeInputKey(GlfwKeys.KEY_W, if (w) GlfwKeys.PRESS else GlfwKeys.RELEASE, 0)
-        }
-        if (a != padA) {
-            padA = a
-            NativeBridge.nativeInputKey(GlfwKeys.KEY_A, if (a) GlfwKeys.PRESS else GlfwKeys.RELEASE, 0)
-        }
-        if (s != padS) {
-            padS = s
-            NativeBridge.nativeInputKey(GlfwKeys.KEY_S, if (s) GlfwKeys.PRESS else GlfwKeys.RELEASE, 0)
-        }
-        if (d != padD) {
-            padD = d
-            NativeBridge.nativeInputKey(GlfwKeys.KEY_D, if (d) GlfwKeys.PRESS else GlfwKeys.RELEASE, 0)
-        }
-    }
-
-    private fun pressButton(btn: TouchButtonConfig) {
-        when (btn.action) {
-            ControlAction.OPEN_KEYBOARD -> {
-                activeButtons.add(btn.id)
-                hostListener?.onToggleSoftKeyboard()
-                return
+    private fun pressButton(cfg: MojoControlButton) {
+        if (cfg.isToggle) {
+            val nowOn = if (toggledButtons.contains(cfg.id)) {
+                toggledButtons.remove(cfg.id)
+                false
+            } else {
+                toggledButtons.add(cfg.id)
+                true
             }
-            ControlAction.TOGGLE_MOUSE_MODE -> {
-                activeButtons.add(btn.id)
-                toggleVirtualMouse()
-                return
-            }
-            ControlAction.OPEN_MENU -> {
-                activeButtons.add(btn.id)
-                hostListener?.onOpenQuickMenu()
-                return
-            }
-            ControlAction.CHAT_AND_KEYBOARD -> {
-                activeButtons.add(btn.id)
-                NativeBridge.nativeInputKey(GlfwKeys.KEY_T, GlfwKeys.PRESS, 0)
-                NativeBridge.nativeInputKey(GlfwKeys.KEY_T, GlfwKeys.RELEASE, 0)
-                hostListener?.onToggleSoftKeyboard()
-                return
-            }
-            ControlAction.SCROLL_UP -> {
-                activeButtons.add(btn.id)
-                NativeBridge.nativeInputScroll(0.0, 1.0)
-                return
-            }
-            ControlAction.SCROLL_DOWN -> {
-                activeButtons.add(btn.id)
-                NativeBridge.nativeInputScroll(0.0, -1.0)
-                return
-            }
-            ControlAction.KEY, ControlAction.MOUSE_BUTTON -> {
-                if (btn.toggleable) {
-                    if (toggledButtons.contains(btn.id)) {
-                        toggledButtons.remove(btn.id)
-                        releaseButtonInput(btn)
-                    } else {
-                        toggledButtons.add(btn.id)
-                        pressButtonInput(btn)
-                    }
-                } else {
-                    activeButtons.add(btn.id)
-                    pressButtonInput(btn)
-                }
-            }
-        }
-    }
-
-    private fun releaseButton(btn: TouchButtonConfig) {
-        activeButtons.remove(btn.id)
-        if (!btn.toggleable && (btn.action == ControlAction.KEY || btn.action == ControlAction.MOUSE_BUTTON)) {
-            releaseButtonInput(btn)
-        }
-    }
-
-    private fun pressButtonInput(btn: TouchButtonConfig) {
-        when (btn.action) {
-            ControlAction.KEY -> NativeBridge.nativeInputKey(btn.code, GlfwKeys.PRESS, 0)
-            ControlAction.MOUSE_BUTTON -> NativeBridge.nativeInputMouseButton(btn.code, GlfwKeys.PRESS)
-            else -> {}
-        }
-    }
-
-    private fun releaseButtonInput(btn: TouchButtonConfig) {
-        when (btn.action) {
-            ControlAction.KEY -> NativeBridge.nativeInputKey(btn.code, GlfwKeys.RELEASE, 0)
-            ControlAction.MOUSE_BUTTON -> NativeBridge.nativeInputMouseButton(btn.code, GlfwKeys.RELEASE)
-            else -> {}
-        }
-    }
-
-    // ---- Visual Editor Drag-and-Drop --------------------------------------------------------------------------------------------------------------------
-
-    private fun handleEditorDown(pid: Int, x: Float, y: Float) {
-        for (i in layoutConfig.buttons.indices.reversed()) {
-            val btn = layoutConfig.buttons[i]
-            val rect = buttonRect(btn)
-            if (rect.contains(x, y)) {
-                selectedEditId = btn.id
-                hostListener?.onButtonSelectedInEditor(btn)
-                pointers[pid] = PointerRole.EditDragButton(btn.id, x - rect.centerX(), y - rect.centerY())
-                return
-            }
-        }
-        val pad = movePadRect()
-        if (pad.contains(x, y)) {
-            selectedEditId = "__movepad__"
-            hostListener?.onButtonSelectedInEditor(null)
-            pointers[pid] = PointerRole.EditDragMovePad(x - pad.centerX(), y - pad.centerY())
+            dispatchKeycodes(cfg, pressed = nowOn)
             return
         }
-        selectedEditId = null
-        hostListener?.onButtonSelectedInEditor(null)
+        pressedButtonIds.add(cfg.id)
+        dispatchKeycodes(cfg, pressed = true)
     }
 
-    private fun handleEditorMove(pid: Int, x: Float, y: Float) {
-        if (width <= 0 || height <= 0) return
-        when (val role = pointers[pid] ?: return) {
-            is PointerRole.EditDragButton -> {
-                val nx = ((x - role.offsetX) / width).coerceIn(0.03f, 0.97f)
-                val ny = ((y - role.offsetY) / height).coerceIn(0.04f, 0.96f)
-                val updated = layoutConfig.buttons.map {
-                    if (it.id == role.id) it.copy(xFrac = nx, yFrac = ny) else it
+    private fun releaseButton(cfg: MojoControlButton) {
+        if (cfg.isToggle) return
+        pressedButtonIds.remove(cfg.id)
+        dispatchKeycodes(cfg, pressed = false)
+    }
+
+    private fun dispatchKeycodes(cfg: MojoControlButton, pressed: Boolean) {
+        if (pressed && cfg.outputText.isNotEmpty()) {
+            for (ch in cfg.outputText) {
+                NativeBridge.nativeInputChar(ch.code)
+            }
+        }
+        for (code in cfg.activeKeycodes()) {
+            when (code) {
+                SpecialKeycodes.SPECIAL_MOUSEPRI ->
+                    NativeBridge.nativeInputMouseButton(GlfwKeys.MOUSE_BUTTON_LEFT, if (pressed) GlfwKeys.PRESS else GlfwKeys.RELEASE)
+                SpecialKeycodes.SPECIAL_MOUSESEC ->
+                    NativeBridge.nativeInputMouseButton(GlfwKeys.MOUSE_BUTTON_RIGHT, if (pressed) GlfwKeys.PRESS else GlfwKeys.RELEASE)
+                SpecialKeycodes.SPECIAL_MOUSEMID ->
+                    NativeBridge.nativeInputMouseButton(GlfwKeys.MOUSE_BUTTON_MIDDLE, if (pressed) GlfwKeys.PRESS else GlfwKeys.RELEASE)
+                SpecialKeycodes.SPECIAL_SCROLLUP ->
+                    if (pressed) NativeBridge.nativeInputScroll(0.0, 1.0)
+                SpecialKeycodes.SPECIAL_SCROLLDOWN ->
+                    if (pressed) NativeBridge.nativeInputScroll(0.0, -1.0)
+                SpecialKeycodes.SPECIAL_KEYBOARD ->
+                    if (pressed) hostListener?.onToggleSoftKeyboard()
+                SpecialKeycodes.SPECIAL_TOGGLECTRL ->
+                    if (pressed) {
+                        controlsHidden = !controlsHidden
+                        rebuildRects()
+                    }
+                SpecialKeycodes.SPECIAL_VIRTUALMOUSE ->
+                    if (pressed) {
+                        val next = !settings.virtualMouseInMenus
+                        settings = settings.copy(virtualMouseInMenus = next)
+                        hostListener?.onVirtualMouseChanged(next)
+                    }
+                SpecialKeycodes.SPECIAL_MENU ->
+                    if (pressed) hostListener?.onOpenQuickMenu()
+                SpecialKeycodes.SPECIAL_CHAT ->
+                    if (pressed) {
+                        NativeBridge.nativeInputKey(GlfwKeys.KEY_T, GlfwKeys.PRESS, 0)
+                        NativeBridge.nativeInputKey(GlfwKeys.KEY_T, GlfwKeys.RELEASE, 0)
+                        hostListener?.onToggleSoftKeyboard()
+                    }
+                else -> if (code > 0) {
+                    NativeBridge.nativeInputKey(code, if (pressed) GlfwKeys.PRESS else GlfwKeys.RELEASE, 0)
                 }
-                layoutConfig = layoutConfig.copy(presetName = "Custom", buttons = updated)
-                hostListener?.onLayoutEdited(layoutConfig)
             }
-            is PointerRole.EditDragMovePad -> {
-                val nx = ((x - role.offsetX) / width).coerceIn(0.08f, 0.92f)
-                val ny = ((y - role.offsetY) / height).coerceIn(0.16f, 0.88f)
-                layoutConfig = layoutConfig.copy(presetName = "Custom", movePadXFrac = nx, movePadYFrac = ny)
-                hostListener?.onLayoutEdited(layoutConfig)
-            }
-            else -> {}
         }
     }
 
-    private fun handleEditorUp(pid: Int) {
-        pointers.remove(pid)
+    // ---- 8-Way Joystick Mapping -----------------------------------------------------------------------------------------------------------------------
+
+    private fun updateJoystickFromTouch(joy: LiveJoystick, x: Float, y: Float) {
+        val cx = joy.rect.centerX()
+        val cy = joy.rect.centerY()
+        val radius = (min(joy.rect.width(), joy.rect.height()) * 0.5f).coerceAtLeast(1f)
+        val rawDx = (x - cx) / radius
+        val rawDy = (y - cy) / radius
+        val mag = hypot(rawDx, rawDy)
+        val clampedMag = mag.coerceAtMost(1f)
+        val nx = if (mag > 1e-4f) (rawDx / mag) * clampedMag else 0f
+        val ny = if (mag > 1e-4f) (rawDy / mag) * clampedMag else 0f
+        activeJoyOffsets[joy.config.id] = nx to ny
+
+        if (clampedMag < 0.22f) {
+            applyJoystickKeys(w = false, a = false, s = false, d = false, sprint = false)
+            return
+        }
+        val angleDeg = Math.toDegrees(atan2(ny.toDouble(), nx.toDouble()))
+        // Up = -90°, Down = +90°, Left = ±180°, Right = 0°
+        val w = angleDeg in -157.5..-22.5
+        val s = angleDeg in 22.5..157.5
+        val d = angleDeg in -67.5..67.5
+        val a = angleDeg <= -112.5 || angleDeg >= 112.5
+        val sprint = joy.config.forwardLock && w && !a && !d && mag > 0.88f
+        applyJoystickKeys(w, a, s, d, sprint)
+    }
+
+    private fun applyJoystickKeys(w: Boolean, a: Boolean, s: Boolean, d: Boolean, sprint: Boolean) {
+        if (w != joyW) { joyW = w; NativeBridge.nativeInputKey(GlfwKeys.KEY_W, if (w) GlfwKeys.PRESS else GlfwKeys.RELEASE, 0) }
+        if (a != joyA) { joyA = a; NativeBridge.nativeInputKey(GlfwKeys.KEY_A, if (a) GlfwKeys.PRESS else GlfwKeys.RELEASE, 0) }
+        if (s != joyS) { joyS = s; NativeBridge.nativeInputKey(GlfwKeys.KEY_S, if (s) GlfwKeys.PRESS else GlfwKeys.RELEASE, 0) }
+        if (d != joyD) { joyD = d; NativeBridge.nativeInputKey(GlfwKeys.KEY_D, if (d) GlfwKeys.PRESS else GlfwKeys.RELEASE, 0) }
+        if (sprint != joySprint) { joySprint = sprint; NativeBridge.nativeInputKey(GlfwKeys.KEY_LEFT_CONTROL, if (sprint) GlfwKeys.PRESS else GlfwKeys.RELEASE, 0) }
+    }
+
+    fun releaseAllInputs() {
+        removeCallbacks(longPressRunnable)
+        for (btn in pointerToButton.values) {
+            if (!btn.config.isToggle) dispatchKeycodes(btn.config, pressed = false)
+        }
+        pointerToButton.clear()
+        pressedButtonIds.clear()
+        pointerPassThruLook.clear()
+        pointerToJoystick.clear()
+        activeJoyOffsets.clear()
+        joyForwardLocked.clear()
+        applyJoystickKeys(w = false, a = false, s = false, d = false, sprint = false)
+        if (lookLongPressFired) {
+            NativeBridge.nativeInputMouseButton(GlfwKeys.MOUSE_BUTTON_LEFT, GlfwKeys.RELEASE)
+            lookLongPressFired = false
+        }
+        lookPointerId = MotionEvent.INVALID_POINTER_ID
+        vMousePointerId = MotionEvent.INVALID_POINTER_ID
+    }
+
+    private fun hapticTick() {
+        if (settings.hapticFeedback) {
+            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING)
+        }
     }
 }

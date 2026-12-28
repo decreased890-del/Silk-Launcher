@@ -260,6 +260,8 @@ ClientOptions parseOptions(int argc, const char* const* argv) {
             o.username = nextValue(i, argc, argv);
         } else if (arg == "--uuid") {
             o.uuid = nextValue(i, argc, argv);
+        } else if (arg == "--session-server") {
+            o.sessionServer = nextValue(i, argc, argv);
         } else if (arg == "--game-dir") {
             o.gameDir = std::filesystem::path(nextValue(i, argc, argv));
         } else if (arg == "--mods-dir") {
@@ -278,11 +280,11 @@ ClientOptions parseOptions(int argc, const char* const* argv) {
             o.packs.push_back(std::move(selection));
         } else if (arg == "--background") {
             o.background = true;
-        } else if (arg == "--graphics-api") {
+        } else if (arg == "--graphics-api" || arg == "--graphics") {
             const std::string v = nextValue(i, argc, argv);
             // (any id the Graphics API setting knows: see the table in gfx/graphics_api.cpp. An id that is not one of them is a typo the run should not hide.)
             if (parseGraphicsApi(v, GraphicsApi::OpenGL) != parseGraphicsApi(v, GraphicsApi::OpenGL) || graphicsApiId(parseGraphicsApi(v, GraphicsApi::OpenGL)) != v) {
-                throw std::invalid_argument("--graphics-api expects one of opengl, opengl31, vulkan, d3d11, d3d9, d3d12, got " + v);
+                throw std::invalid_argument("--graphics-api expects one of opengl, opengl31, vulkan, software, d3d11, d3d9, d3d12, got " + v);
             }
             o.graphicsApi = parseGraphicsApi(v);
         } else if (arg == "--mem-report") {

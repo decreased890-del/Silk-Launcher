@@ -1408,8 +1408,13 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
         smoothedProgress_ += (progress_ - smoothedProgress_) * static_cast<float>(1.0 - std::pow(0.8, dt / kTickSeconds));
         // A dead player on a server waits for nothing: the server keeps no chunks for a body (it sends one empty chunk), so the wait can
         // never end; the death screen and its Respawn are what the player needs, and both are behind this screen.
-        const bool loaded = (quickOpen ? playerSection : (chunks >= 1.0f && playerSection && loadElapsed_ >= minLoadSeconds_)) || (dead_ && remote_);
-        const bool timedOut = loadElapsed_ >= (remote_ ? kRemoteLoadTimeoutSeconds : kLoadTimeoutSeconds);
+        // On a remote PvP hub or small spawn island, once the player's own chunk is lit and their section is ready (or after 2.0s with
+        // partial chunks), enter the world smoothly while the outer ring continues streaming in.
+        const ChunkPos hereChunk{chunkOf(static_cast<int>(std::floor(player_.x))), chunkOf(static_cast<int>(std::floor(player_.z)))};
+        const bool remotePlayable = remote_ && renderer_.chunkLoadState(hereChunk) >= ChunkLoadState::Lit &&
+                                    ((playerSection && chunks >= 0.20f && loadElapsed_ >= 1.5) || loadElapsed_ >= 3.5);
+        const bool loaded = (quickOpen ? playerSection : (chunks >= 1.0f && playerSection && loadElapsed_ >= minLoadSeconds_)) || remotePlayable || (dead_ && remote_);
+        const bool timedOut = loadElapsed_ >= (remote_ ? std::min(kRemoteLoadTimeoutSeconds, 8.0) : kLoadTimeoutSeconds);
         if (loaded || timedOut) {
             if (!remote_ && spawnFixupPending_) settleSpawn();
             ready_ = true;

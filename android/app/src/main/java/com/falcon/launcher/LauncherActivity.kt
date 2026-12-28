@@ -7,6 +7,7 @@ import android.app.Dialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.ViewGroup
@@ -26,6 +27,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.webkit.WebViewAssetLoader
+import com.falcon.launcher.controls.ControlLayoutManager
 import com.falcon.launcher.controls.ControlsEditorActivity
 import com.falcon.launcher.controls.TouchLayoutConfig
 import org.json.JSONObject
@@ -51,7 +53,48 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
     }
 
     private val editorLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        // Touch layout is already persisted to touch_controls.json
+        notifyControlsChanged()
+    }
+
+    private val importControlsPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) importControlsFromUri(uri)
+    }
+
+    private val exportControlsPicker = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        runCatching {
+            val activeFile = ControlLayoutManager.activeFileName(this)
+            val json = ControlLayoutManager.exportLayoutJson(this, activeFile)
+            contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(json) }
+            Toast.makeText(this, "Exported MJLauncher v8 JSON", Toast.LENGTH_SHORT).show()
+        }.onFailure { err ->
+            Toast.makeText(this, "Export failed: ${err.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun importControlsFromUri(uri: Uri) {
+        runCatching {
+            val raw = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                ?: throw IllegalArgumentException("Could not read selected file")
+            val guessed = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "Imported"
+            val (_, res) = ControlLayoutManager.importFromJson(this, raw, guessed, activate = true)
+            notifyControlsChanged()
+            Toast.makeText(
+                this,
+                "Imported ${res.detectedFormat}: ${res.layout.name} (${res.layout.buttons.size}B/${res.layout.drawers.size}D/${res.layout.joysticks.size}J)",
+                Toast.LENGTH_LONG
+            ).show()
+        }.onFailure { err ->
+            Toast.makeText(this, "Import failed: ${err.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun notifyControlsChanged() {
+        val evt = JSONObject()
+            .put("type", "event")
+            .put("event", "controlsChanged")
+            .toString()
+        emitToWebView(evt)
     }
 
     companion object {
@@ -139,6 +182,10 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
         setContentView(webView)
         webView.loadUrl(LAUNCHER_ORIGIN_URL)
 
+        if (intent?.action == Intent.ACTION_VIEW && intent.data != null) {
+            importControlsFromUri(intent.data!!)
+        }
+
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (signInDialog?.isShowing == true) {
@@ -185,6 +232,13 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == Intent.ACTION_VIEW && intent.data != null) {
+            importControlsFromUri(intent.data!!)
+        }
+    }
+
     inner class AndroidSettingsJsBridge {
         @JavascriptInterface
         fun getSettings(): String = AndroidSettings.load(this@LauncherActivity).toJson().toString()
@@ -203,8 +257,81 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
         }
 
         @JavascriptInterface
+        fun openControlsEditorFor(fileName: String) {
+            runOnUiThread {
+                val i = Intent(this@LauncherActivity, ControlsEditorActivity::class.java).apply {
+                    if (fileName.isNotBlank()) putExtra(ControlsEditorActivity.EXTRA_LAYOUT_FILE, fileName)
+                }
+                editorLauncher.launch(i)
+            }
+        }
+
+        @JavascriptInterface
+        fun listControlLayouts(): String = ControlLayoutManager.listLayoutsJson(this@LauncherActivity)
+
+        @JavascriptInterface
+        fun getActiveControlLayoutJson(): String {
+            val active = ControlLayoutManager.activeFileName(this@LauncherActivity)
+            return ControlLayoutManager.exportLayoutJson(this@LauncherActivity, active)
+        }
+
+        @JavascriptInterface
+        fun selectControlLayout(fileName: String): Boolean {
+            val ok = ControlLayoutManager.setActive(this@LauncherActivity, fileName)
+            if (ok) notifyControlsChanged()
+            return ok
+        }
+
+        @JavascriptInterface
+        fun deleteControlLayout(fileName: String): Boolean {
+            val ok = ControlLayoutManager.deleteLayout(this@LauncherActivity, fileName)
+            if (ok) notifyControlsChanged()
+            return ok
+        }
+
+        @JavascriptInterface
+        fun openImportControlsPicker() {
+            runOnUiThread {
+                importControlsPicker.launch(arrayOf("application/json", "text/*", "*/*"))
+            }
+        }
+
+        @JavascriptInterface
+        fun importControlsJson(rawJson: String, name: String): String {
+            return runCatching {
+                val (fileName, res) = ControlLayoutManager.importFromJson(
+                    this@LauncherActivity,
+                    rawJson,
+                    name.ifBlank { "Imported" },
+                    activate = true
+                )
+                notifyControlsChanged()
+                JSONObject()
+                    .put("ok", true)
+                    .put("fileName", fileName)
+                    .put("name", res.layout.name)
+                    .put("detectedFormat", res.detectedFormat)
+                    .put("buttonCount", res.layout.buttons.size)
+                    .put("drawerCount", res.layout.drawers.size)
+                    .put("joystickCount", res.layout.joysticks.size)
+                    .toString()
+            }.getOrElse { err ->
+                JSONObject().put("ok", false).put("error", err.message ?: "Import failed").toString()
+            }
+        }
+
+        @JavascriptInterface
+        fun exportActiveControlLayout() {
+            runOnUiThread {
+                val active = ControlLayoutManager.loadActive(this@LauncherActivity)
+                exportControlsPicker.launch(ControlLayoutManager.sanitizeFileName(active.name))
+            }
+        }
+
+        @JavascriptInterface
         fun resetControlsLayout() {
             TouchLayoutConfig.reset(this@LauncherActivity)
+            notifyControlsChanged()
             runOnUiThread {
                 Toast.makeText(this@LauncherActivity, "Touch controls restored to defaults", Toast.LENGTH_SHORT).show()
             }
@@ -331,8 +458,8 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
         return try {
             val androidCfg = AndroidSettings.load(this)
             val finalArgs = args.toMutableList()
-            if (androidCfg.renderer != "opengl" && !finalArgs.contains("--graphics")) {
-                finalArgs.add("--graphics")
+            if (androidCfg.renderer != "opengl" && !finalArgs.contains("--graphics-api") && !finalArgs.contains("--graphics")) {
+                finalArgs.add("--graphics-api")
                 finalArgs.add(androidCfg.renderer)
             }
             val intent = Intent(this, GameActivity::class.java).apply {

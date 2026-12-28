@@ -1,20 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
+import { ControlsPage } from './components/ControlsPage';
 import { InstancePage } from './components/InstancePage';
 import { LogsPage } from './components/LogsPage';
 import { ModsPage } from './components/ModsPage';
 import { SettingsPage } from './components/SettingsPage';
 import { Setup } from './components/Setup';
-import { ShadersPage } from './components/ShadersPage';
 import { SignIn } from './components/SignIn';
-import { Sidebar } from './components/Sidebar';
-import type { Page } from './components/Sidebar';
-import { TitleBar } from './components/TitleBar';
+import { TopNav } from './components/TopNav';
+import type { Page } from './components/TopNav';
 import { useLauncher } from './hooks';
 import { falconLogo } from './logo';
 
 const pageFromHash = (): Page => {
   const hash = window.location.hash.replace('#', '');
-  if (hash === 'settings' || hash === 'logs' || hash === 'mods' || hash === 'shaders') return hash;
+  if (hash === 'settings' || hash === 'logs' || hash === 'mods' || hash === 'controls') return hash;
   return 'home';
 };
 
@@ -24,23 +23,24 @@ export default function App() {
   const content = useRef<HTMLDivElement>(null);
   const phase = state?.phase ?? 'boot';
 
-  // Signing out (or in again) starts from the home page.
   useEffect(() => {
     if (phase === 'signin' || phase === 'setup') setPage('home');
   }, [phase]);
 
-  // Each page starts at its top, like a new page.
   useEffect(() => {
     if (content.current) content.current.scrollTop = 0;
   }, [page]);
 
   if (!state || phase === 'boot') {
     return (
-      <div className="app">
-        <TitleBar platform={state?.app.platform} />
-        {/* Until the first state arrives (a few milliseconds): the same dark window with the logo, so nothing flashes. */}
-        <div className="boot">
-          <img src={falconLogo} alt="" width={64} height={64} draggable={false} />
+      <div className="silk-app">
+        <div className="silk-backdrop" aria-hidden="true" />
+        <TopNav page="home" onPage={setPage} account={null} accounts={[]} running={false} platform={state?.app.platform} minimal />
+        <div className="boot-screen">
+          <div className="boot-emblem">
+            <img src={falconLogo} alt="" width={60} height={60} draggable={false} />
+          </div>
+          <span className="boot-wordmark">SILK</span>
           <div className="boot-bar">
             <div />
           </div>
@@ -51,26 +51,42 @@ export default function App() {
 
   if (phase === 'home') {
     return (
-      <div className="app">
-        <TitleBar platform={state.app.platform} />
-        <div className="body">
-          <Sidebar page={page} onPage={setPage} account={state.account} running={state.game.status === 'running'} />
-          <div className="content" ref={content}>
-            {page === 'home' && <InstancePage state={state} />}
-            {page === 'mods' && <ModsPage state={state} />}
-            {page === 'shaders' && <ShadersPage state={state} />}
-            {page === 'logs' && <LogsPage />}
-            {page === 'settings' && <SettingsPage state={state} />}
-          </div>
-        </div>
+      <div className="silk-app">
+        <div className="silk-backdrop" aria-hidden="true" />
+        <TopNav
+          page={page}
+          onPage={setPage}
+          account={state.account}
+          accounts={state.accounts ?? []}
+          running={state.game.status === 'running'}
+          platform={state.app.platform}
+        />
+        <main className="silk-main" ref={content}>
+          {page === 'home' && <InstancePage state={state} onNavigate={setPage} />}
+          {page === 'mods' && <ModsPage state={state} />}
+          {page === 'controls' && <ControlsPage state={state} />}
+          {page === 'logs' && <LogsPage />}
+          {page === 'settings' && <SettingsPage state={state} />}
+        </main>
       </div>
     );
   }
 
   return (
-    <div className="app">
-      <TitleBar platform={state.app.platform} />
-      {phase === 'setup' ? <Setup state={state} /> : <SignIn state={state} />}
+    <div className="silk-app">
+      <div className="silk-backdrop" aria-hidden="true" />
+      <TopNav
+        page="home"
+        onPage={setPage}
+        account={state.account}
+        accounts={state.accounts ?? []}
+        running={false}
+        platform={state.app.platform}
+        minimal
+      />
+      <main className="silk-main centered-main">
+        {phase === 'setup' ? <Setup state={state} /> : <SignIn state={state} />}
+      </main>
     </div>
   );
 }

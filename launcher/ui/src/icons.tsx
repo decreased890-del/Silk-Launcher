@@ -158,3 +158,48 @@ export const Sparkles = ({ size, ...p }: IconProps) => (
     <path d="M20 3v4M22 5h-4M4 17v2M5 18H3" />
   </svg>
 );
+
+export const Gamepad = ({ size, ...p }: IconProps) => (
+  <svg {...base(size)} {...p}>
+    <rect x="2" y="6" width="20" height="12" rx="4" />
+    <path d="M6 12h4M8 10v4M15 11h.01M18 13h.01" />
+  </svg>
+);
+
+export const Plus = ({ size, ...p }: IconProps) => (
+  <svg {...base(size)} {...p}>
+    <path d="M12 5v14M5 12h14" />
+  </svg>
+);
+
+export const Trash = ({ size, ...p }: IconProps) => (
+  <svg {...base(size)} {...p}>
+    <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" />
+  </svg>
+);
+
+export const Upload = ({ size, ...p }: IconProps) => (
+  <svg {...base(size)} {...p}>
+    <path d="M12 15V4M7 9l5-5 5 5M5 20h14" />
+  </svg>
+);
+
+export const Sliders = ({ size, ...p }: IconProps) => (
+  <svg {...base(size)} {...p}>
+    <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" />
+  </svg>
+);
+
+export const ChevronDown = ({ size, ...p }: IconProps) => (
+  <svg {...base(size)} {...p}>
+    <path d="M6 9l6 6 6-6" />
+  </svg>
+);
+
+export const ElyByMark = ({ size = 18 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+    <rect x="2" y="2" width="20" height="20" rx="5" fill="#18A97C" />
+    <path d="M8 8h8M8 12h6.5M8 16h8M8 8v8" stroke="#ffffff" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+  </svg>
+);
+

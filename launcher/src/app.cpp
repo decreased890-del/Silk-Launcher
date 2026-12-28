@@ -27,6 +27,7 @@ extern char** environ;
 #endif
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -78,17 +79,89 @@ constexpr std::int64_t kAccountCheckSeconds = 24 * 60 * 60;
 
 std::int64_t nowSeconds() { return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 
-// What the launcher keeps between starts (account.bin, encrypted): either a Microsoft sign-in (refresh + access token)
-// or a local offline account (player name + standard Minecraft v3 offline UUID). A file from an older launcher (the refresh token alone) is still read.
+// What the launcher keeps between starts (legacy account.bin + multi-account accounts.bin, encrypted):
+// supports multiple Microsoft, Ely.by, and Offline accounts simultaneously.
 struct SavedSignIn {
     std::string refresh;
-    std::string access;            // for api.minecraftservices.com, what the client is given
+    std::string access;            // for api.minecraftservices.com or authserver.ely.by, what the client is given
     std::int64_t accessAt = 0;     // when it was issued (seconds since the epoch)
     std::int64_t accessLife = 0;   // how long it lasts
     bool offline = false;
     std::string offlineName;
     std::string offlineUuid;
 };
+
+struct StoredAccount {
+    std::string id;           // "microsoft:<uuid>" | "elyby:<uuid>" | "offline:<lower_name>"
+    std::string type;         // "microsoft" | "elyby" | "offline"
+    std::string name;
+    std::string uuid;         // 32 hex digits, no dashes
+    std::string avatar;       // data:image/png;base64,...
+    bool owns = true;
+    bool hasProfile = true;
+    std::string refresh;      // Microsoft refresh token
+    std::string access;       // Microsoft or Ely.by access token
+    std::string clientToken;  // Ely.by client token
+    std::int64_t accessAt = 0;
+    std::int64_t accessLife = 0;
+    std::int64_t checkedAt = 0;
+};
+
+struct AccountVault {
+    std::string activeId;
+    std::vector<StoredAccount> accounts;
+
+    StoredAccount* find(const std::string& id) {
+        for (StoredAccount& a : accounts) {
+            if (a.id == id) return &a;
+        }
+        return nullptr;
+    }
+    const StoredAccount* find(const std::string& id) const {
+        for (const StoredAccount& a : accounts) {
+            if (a.id == id) return &a;
+        }
+        return nullptr;
+    }
+    StoredAccount* active() { return find(activeId); }
+    const StoredAccount* active() const { return find(activeId); }
+    void upsert(StoredAccount acc, bool makeActive = true) {
+        if (StoredAccount* existing = find(acc.id)) {
+            if (acc.avatar.empty()) acc.avatar = existing->avatar;
+            *existing = std::move(acc);
+        } else {
+            accounts.push_back(std::move(acc));
+        }
+        if (makeActive) activeId = accounts.back().id;
+    }
+    void upsertAndActivate(StoredAccount acc) {
+        const std::string id = acc.id;
+        if (StoredAccount* existing = find(id)) {
+            if (acc.avatar.empty()) acc.avatar = existing->avatar;
+            *existing = std::move(acc);
+        } else {
+            accounts.push_back(std::move(acc));
+        }
+        activeId = id;
+    }
+    bool remove(const std::string& id) {
+        const auto it = std::find_if(accounts.begin(), accounts.end(), [&](const StoredAccount& a) { return a.id == id; });
+        if (it == accounts.end()) return false;
+        accounts.erase(it);
+        if (activeId == id) activeId = accounts.empty() ? std::string() : accounts.front().id;
+        return true;
+    }
+};
+
+std::string lowerAscii(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+std::string accountIdOf(const std::string& type, const std::string& uuid, const std::string& name) {
+    if (type == "offline") return "offline:" + lowerAscii(name);
+    return type + ":" + (uuid.empty() ? lowerAscii(name) : lowerAscii(uuid));
+}
 
 // The access token is renewed this long before it runs out, so the client is never handed one with seconds left.
 constexpr std::int64_t kAccessTokenMarginSeconds = 10 * 60;
@@ -226,12 +299,111 @@ bool freshAccount(const json& config, json& account) {
     return !account["name"].get<std::string>().empty();
 }
 
-json accountJson(const MinecraftAccount& a, const std::string& avatar, bool offline = false) {
-    return json{{"name", a.name}, {"uuid", a.uuid}, {"owns", a.ownsGame}, {"hasProfile", a.hasProfile}, {"offline", offline}, {"avatar", avatar}};
+json accountJson(const MinecraftAccount& a, const std::string& avatar, bool offline = false, const std::string& type = "") {
+    const std::string t = !type.empty() ? type : (offline ? "offline" : "microsoft");
+    return json{{"id", accountIdOf(t, a.uuid, a.name)}, {"type", t}, {"name", a.name}, {"uuid", a.uuid},
+                {"owns", a.ownsGame}, {"hasProfile", a.hasProfile}, {"offline", offline}, {"avatar", avatar}};
 }
 
 json offlineAccountJson(const std::string& name, const std::string& uuid, const std::string& avatar) {
-    return json{{"name", name}, {"uuid", uuid}, {"owns", true}, {"hasProfile", true}, {"offline", true}, {"avatar", avatar}};
+    return json{{"id", accountIdOf("offline", uuid, name)}, {"type", "offline"}, {"name", name}, {"uuid", uuid},
+                {"owns", true}, {"hasProfile", true}, {"offline", true}, {"avatar", avatar}};
+}
+
+json storedAccountJson(const StoredAccount& a) {
+    return json{{"id", a.id}, {"type", a.type}, {"name", a.name}, {"uuid", a.uuid},
+                {"owns", a.owns}, {"hasProfile", a.hasProfile}, {"offline", a.type == "offline"}, {"avatar", a.avatar}};
+}
+
+json vaultAccountsJson(const AccountVault& vault) {
+    json arr = json::array();
+    for (const StoredAccount& a : vault.accounts) {
+        json item = storedAccountJson(a);
+        item["active"] = (a.id == vault.activeId);
+        arr.push_back(std::move(item));
+    }
+    return arr;
+}
+
+AccountVault readVault(const std::filesystem::path& vaultFile, const std::filesystem::path& legacyFile, const json& config) {
+    AccountVault vault;
+    if (const auto text = unprotectFromFile(vaultFile)) {
+        const json j = json::parse(*text, nullptr, false);
+        if (j.is_object() && j.contains("accounts") && j["accounts"].is_array()) {
+            vault.activeId = j.value("activeId", std::string());
+            for (const json& item : j["accounts"]) {
+                if (!item.is_object()) continue;
+                StoredAccount a;
+                a.type = item.value("type", std::string("offline"));
+                a.name = item.value("name", std::string());
+                a.uuid = item.value("uuid", std::string());
+                a.id = item.value("id", accountIdOf(a.type, a.uuid, a.name));
+                a.avatar = item.value("avatar", std::string());
+                a.owns = item.value("owns", true);
+                a.hasProfile = item.value("hasProfile", true);
+                a.refresh = item.value("refresh", std::string());
+                a.access = item.value("access", std::string());
+                a.clientToken = item.value("clientToken", std::string());
+                a.accessAt = item.value("accessAt", static_cast<std::int64_t>(0));
+                a.accessLife = item.value("accessLife", static_cast<std::int64_t>(0));
+                a.checkedAt = item.value("checkedAt", static_cast<std::int64_t>(0));
+                if (!a.id.empty()) vault.accounts.push_back(std::move(a));
+            }
+            if (!vault.accounts.empty() && vault.active() == nullptr) vault.activeId = vault.accounts.front().id;
+            return vault;
+        }
+    }
+    // One-time migration from legacy single-account account.bin
+    const SavedSignIn legacy = readSignIn(legacyFile);
+    if (legacy.offline && !legacy.offlineName.empty()) {
+        StoredAccount a;
+        a.type = "offline";
+        a.name = legacy.offlineName;
+        a.uuid = legacy.offlineUuid.empty() ? offlineUuidFor(legacy.offlineName) : legacy.offlineUuid;
+        a.id = accountIdOf("offline", a.uuid, a.name);
+        a.owns = true;
+        a.hasProfile = true;
+        vault.upsertAndActivate(std::move(a));
+    } else if (!legacy.refresh.empty()) {
+        StoredAccount a;
+        a.type = "microsoft";
+        if (config.contains("accountCheck") && config["accountCheck"].is_object()) {
+            const json& c = config["accountCheck"];
+            a.name = c.value("name", std::string());
+            a.uuid = c.value("uuid", std::string());
+            a.avatar = c.value("avatar", std::string());
+            a.owns = c.value("owns", true);
+            a.hasProfile = c.value("hasProfile", !a.name.empty());
+            a.checkedAt = c.value("at", static_cast<std::int64_t>(0));
+        }
+        a.id = accountIdOf("microsoft", a.uuid, a.name.empty() ? "default" : a.name);
+        a.refresh = legacy.refresh;
+        a.access = legacy.access;
+        a.accessAt = legacy.accessAt;
+        a.accessLife = legacy.accessLife;
+        vault.upsertAndActivate(std::move(a));
+    }
+    return vault;
+}
+
+void writeVault(const std::filesystem::path& vaultFile, const AccountVault& vault) {
+    json arr = json::array();
+    for (const StoredAccount& a : vault.accounts) {
+        arr.push_back(json{{"id", a.id},
+                           {"type", a.type},
+                           {"name", a.name},
+                           {"uuid", a.uuid},
+                           {"avatar", a.avatar},
+                           {"owns", a.owns},
+                           {"hasProfile", a.hasProfile},
+                           {"refresh", a.refresh},
+                           {"access", a.access},
+                           {"clientToken", a.clientToken},
+                           {"accessAt", a.accessAt},
+                           {"accessLife", a.accessLife},
+                           {"checkedAt", a.checkedAt}});
+    }
+    protectToFile(vaultFile, json{{"activeId", vault.activeId}, {"accounts", std::move(arr)}}.dump());
 }
 
 // The demo mode's pretend player: a small blocky face, so the UI can be worked on and photographed without an account.
@@ -333,6 +505,7 @@ App::App(HttpClient& http, AppOptions options, AppHooks hooks, Blob bundledClien
                   {"setup", {{"steps", json::array()}, {"error", nullptr}}},
                   {"auth", {{"configured", auth_.configured() || mock}, {"status", "signedOut"}, {"message", ""}, {"error", nullptr}}},
                   {"account", nullptr},
+                  {"accounts", json::array()},
                   {"game", {{"status", "unknown"}, {"phase", ""}, {"label", ""}, {"done", 0}, {"total", 0}, {"error", nullptr}, {"version", options_.gameVersion}, {"data", mock || usableGameData().has_value()}}},
                   {"settings", {{"keepOpen", true}, {"autoUpdate", true}, {"fullscreen", false}, {"vsync", true}}},
                   {"mods", {{"dir", narrow(modsDir().wstring())}, {"gameVersion", options_.gameVersion}, {"installed", json::object()}, {"busy", json::object()}, {"blocked", json::array()}}},
@@ -437,6 +610,34 @@ std::optional<fs::path> App::usableGameData() const {
 
 fs::path App::accountFile() const { return dataRoot() / "account.bin"; }
 
+fs::path App::accountsFile() const { return dataRoot() / "accounts.bin"; }
+
+void App::syncAccountsState(json& s, const std::string& activeId, const json& activeAccountJson) {
+    if (options_.mock) {
+        if (!s.contains("accounts") || !s["accounts"].is_array()) s["accounts"] = json::array();
+        if (activeAccountJson.is_object()) {
+            bool found = false;
+            for (json& item : s["accounts"]) {
+                const bool match = item.value("id", std::string()) == activeId;
+                item["active"] = match;
+                if (match) {
+                    item = activeAccountJson;
+                    item["active"] = true;
+                    found = true;
+                }
+            }
+            if (!found) {
+                json added = activeAccountJson;
+                added["active"] = true;
+                s["accounts"].push_back(std::move(added));
+            }
+        }
+        return;
+    }
+    const AccountVault vault = readVault(accountsFile(), accountFile(), loadConfig());
+    s["accounts"] = vaultAccountsJson(vault);
+}
+
 json App::loadConfig() {
     std::string text;
     if (readFile(dataRoot() / "launcher.json", text)) {
@@ -499,6 +700,22 @@ std::string App::handleMessage(const std::string& message) {
         if (!startJob("signin", [this] { options_.mock ? mockJob("signIn") : signInJob(); })) return fail("busy", "Something else is in progress.");
         return ok();
     }
+    if (method == "signInElyBy") {
+        std::string username = stringParam(params, "username");
+        const std::string password = stringParam(params, "password");
+        std::string totp = stringParam(params, "totp");
+        while (!username.empty() && static_cast<unsigned char>(username.front()) <= ' ') username.erase(username.begin());
+        while (!username.empty() && static_cast<unsigned char>(username.back()) <= ' ') username.pop_back();
+        while (!totp.empty() && static_cast<unsigned char>(totp.front()) <= ' ') totp.erase(totp.begin());
+        while (!totp.empty() && static_cast<unsigned char>(totp.back()) <= ' ') totp.pop_back();
+        if (username.empty() || password.empty()) {
+            return fail("invalid_credentials", "Enter your Ely.by email or username and password.");
+        }
+        if (!startJob("elyby", [this, id, username, password, totp] { signInElyByJob(id, username, password, totp); })) {
+            return fail("busy", "Something else is in progress.");
+        }
+        return {};
+    }
     if (method == "signInOffline") {
         std::string username = stringParam(params, "username");
         while (!username.empty() && static_cast<unsigned char>(username.front()) <= ' ') username.erase(username.begin());
@@ -510,26 +727,172 @@ std::string App::handleMessage(const std::string& message) {
         cancel_ = true;
         if (hooks_.cancelSignIn) hooks_.cancelSignIn();
         const std::string uuid = offlineUuidFor(username);
+        const std::string accId = accountIdOf("offline", uuid, username);
+        const std::string av = mockAvatar();
         if (!options_.mock) {
-            SavedSignIn signIn;
-            signIn.offline = true;
-            signIn.offlineName = username;
-            signIn.offlineUuid = uuid;
-            writeSignIn(accountFile(), signIn);
+            AccountVault vault = readVault(accountsFile(), accountFile(), loadConfig());
+            StoredAccount a;
+            a.id = accId;
+            a.type = "offline";
+            a.name = username;
+            a.uuid = uuid;
+            a.avatar = av;
+            a.owns = true;
+            a.hasProfile = true;
+            vault.upsertAndActivate(std::move(a));
+            writeVault(accountsFile(), vault);
+            SavedSignIn legacy;
+            legacy.offline = true;
+            legacy.offlineName = username;
+            legacy.offlineUuid = uuid;
+            writeSignIn(accountFile(), legacy);
         }
         const std::string idle = options_.mock ? "ready" : gameIdleStatus();
         const bool dataFound = options_.mock || usableGameData().has_value();
+        const json activeJson = offlineAccountJson(username, uuid, av);
         logLine("signed in offline as '" + username + "' (" + uuid + ")");
         mutate([&](json& s) {
-            avatar_ = mockAvatar();
+            avatar_ = av;
             s["phase"] = "home";
             s["auth"]["status"] = "signedIn";
             s["auth"]["message"] = "";
             s["auth"]["error"] = nullptr;
-            s["account"] = offlineAccountJson(username, uuid, avatar_);
+            s["account"] = activeJson;
+            syncAccountsState(s, accId, activeJson);
             s["game"]["status"] = idle;
             s["game"]["data"] = dataFound;
             s["game"]["error"] = nullptr;
+        });
+        return ok();
+    }
+    if (method == "switchAccount") {
+        const std::string targetId = stringParam(params, "id");
+        if (targetId.empty()) return fail("bad_account", "No account id specified.");
+        if (options_.mock) {
+            bool switched = false;
+            mutate([&](json& s) {
+                for (json& item : s["accounts"]) {
+                    const bool match = item.value("id", std::string()) == targetId;
+                    item["active"] = match;
+                    if (match) {
+                        json active = item;
+                        active.erase("active");
+                        s["account"] = active;
+                        s["phase"] = "home";
+                        switched = true;
+                    }
+                }
+            });
+            return switched ? ok() : fail("not_found", "Account not found.");
+        }
+        AccountVault vault = readVault(accountsFile(), accountFile(), loadConfig());
+        StoredAccount* target = vault.find(targetId);
+        if (target == nullptr) return fail("not_found", "Account not found.");
+        vault.activeId = target->id;
+        writeVault(accountsFile(), vault);
+        const std::string idle = gameIdleStatus();
+        const bool dataFound = usableGameData().has_value();
+        const json activeJson = storedAccountJson(*target);
+        logLine("switched active account to " + target->type + " '" + target->name + "'");
+        mutate([&](json& s) {
+            avatar_ = target->avatar;
+            s["phase"] = "home";
+            s["auth"]["status"] = "signedIn";
+            s["auth"]["message"] = "";
+            s["auth"]["error"] = nullptr;
+            s["account"] = activeJson;
+            s["accounts"] = vaultAccountsJson(vault);
+            s["game"]["status"] = idle;
+            s["game"]["data"] = dataFound;
+            s["game"]["error"] = nullptr;
+        });
+        return ok();
+    }
+    if (method == "removeAccount") {
+        const std::string targetId = stringParam(params, "id");
+        if (targetId.empty()) return fail("bad_account", "No account id specified.");
+        if (options_.mock) {
+            mutate([&](json& s) {
+                json next = json::array();
+                for (const json& item : s["accounts"]) {
+                    if (item.value("id", std::string()) != targetId) next.push_back(item);
+                }
+                s["accounts"] = next;
+                if (next.empty()) {
+                    s["account"] = nullptr;
+                    s["phase"] = "signin";
+                    s["auth"]["status"] = "signedOut";
+                } else {
+                    s["accounts"][0]["active"] = true;
+                    json a = s["accounts"][0];
+                    a.erase("active");
+                    s["account"] = a;
+                }
+            });
+            return ok();
+        }
+        AccountVault vault = readVault(accountsFile(), accountFile(), loadConfig());
+        std::string elyAccess, elyClient;
+        if (const StoredAccount* victim = vault.find(targetId)) {
+            if (victim->type == "elyby" && !victim->access.empty()) {
+                elyAccess = victim->access;
+                elyClient = victim->clientToken;
+            }
+        }
+        if (!vault.remove(targetId)) return fail("not_found", "Account not found.");
+        writeVault(accountsFile(), vault);
+        if (!elyAccess.empty()) {
+            enqueueMods([this, elyAccess, elyClient] { auth_.invalidateElyBy(elyAccess, elyClient); });
+        }
+        if (vault.accounts.empty()) {
+            std::error_code ec;
+            fs::remove(accountFile(), ec);
+            json config = loadConfig();
+            config.erase("accountCheck");
+            saveConfig(config);
+            mutate([&](json& s) {
+                avatar_.clear();
+                s["phase"] = "signin";
+                s["account"] = nullptr;
+                s["accounts"] = json::array();
+                s["auth"]["status"] = "signedOut";
+                s["auth"]["error"] = nullptr;
+                s["auth"]["message"] = "";
+            });
+        } else {
+            const StoredAccount* active = vault.active();
+            const json activeJson = storedAccountJson(*active);
+            mutate([&](json& s) {
+                avatar_ = active->avatar;
+                s["phase"] = "home";
+                s["account"] = activeJson;
+                s["accounts"] = vaultAccountsJson(vault);
+                s["auth"]["status"] = "signedIn";
+                s["auth"]["error"] = nullptr;
+                s["auth"]["message"] = "";
+            });
+        }
+        return ok();
+    }
+    if (method == "openAddAccount") {
+        mutate([&](json& s) {
+            s["phase"] = "signin";
+            s["auth"]["status"] = "signedOut";
+            s["auth"]["error"] = nullptr;
+            s["auth"]["message"] = "";
+        });
+        return ok();
+    }
+    if (method == "cancelAddAccount") {
+        cancel_ = true;
+        if (hooks_.cancelSignIn) hooks_.cancelSignIn();
+        mutate([&](json& s) {
+            if (s["account"].is_object()) {
+                s["phase"] = "home";
+                s["auth"]["status"] = "signedIn";
+                s["auth"]["error"] = nullptr;
+                s["auth"]["message"] = "";
+            }
         });
         return ok();
     }
@@ -540,17 +903,51 @@ std::string App::handleMessage(const std::string& message) {
     if (method == "signOut") {
         cancel_ = true;
         if (hooks_.cancelSignIn) hooks_.cancelSignIn();
-        std::error_code ec;
-        fs::remove(accountFile(), ec);
         if (!options_.mock) {
-            json config = loadConfig();
-            config.erase("accountCheck");
-            saveConfig(config);
+            AccountVault vault = readVault(accountsFile(), accountFile(), loadConfig());
+            if (!vault.activeId.empty()) {
+                if (const StoredAccount* active = vault.active(); active && active->type == "elyby" && !active->access.empty()) {
+                    const std::string t = active->access, c = active->clientToken;
+                    enqueueMods([this, t, c] { auth_.invalidateElyBy(t, c); });
+                }
+                vault.remove(vault.activeId);
+                writeVault(accountsFile(), vault);
+            }
+            if (vault.accounts.empty()) {
+                std::error_code ec;
+                fs::remove(accountFile(), ec);
+                json config = loadConfig();
+                config.erase("accountCheck");
+                saveConfig(config);
+                mutate([&](json& s) {
+                    avatar_.clear();
+                    s["phase"] = "signin";
+                    s["account"] = nullptr;
+                    s["accounts"] = json::array();
+                    s["auth"]["status"] = "signedOut";
+                    s["auth"]["error"] = nullptr;
+                    s["auth"]["message"] = "";
+                });
+            } else {
+                const StoredAccount* next = vault.active();
+                const json nextJson = storedAccountJson(*next);
+                mutate([&](json& s) {
+                    avatar_ = next->avatar;
+                    s["phase"] = "home";
+                    s["account"] = nextJson;
+                    s["accounts"] = vaultAccountsJson(vault);
+                    s["auth"]["status"] = "signedIn";
+                    s["auth"]["error"] = nullptr;
+                    s["auth"]["message"] = "";
+                });
+            }
+            return ok();
         }
         mutate([&](json& s) {
             avatar_.clear();
             s["phase"] = "signin";
             s["account"] = nullptr;
+            s["accounts"] = json::array();
             s["auth"]["status"] = "signedOut";
             s["auth"]["error"] = nullptr;
             s["auth"]["message"] = "";
@@ -778,42 +1175,63 @@ void App::beginBoot() {
     const json config = loadConfig();
     const bool setupDone = config.value("setupVersion", 0) >= kSetupVersion && bundledClientInstalled(dataRoot(), client_);
     if (setupDone) {
-        const SavedSignIn saved = readSignIn(accountFile());
-        if (saved.offline && !saved.offlineName.empty()) {
-            const std::string uuid = saved.offlineUuid.empty() ? offlineUuidFor(saved.offlineName) : saved.offlineUuid;
+        const AccountVault vault = readVault(accountsFile(), accountFile(), config);
+        if (const StoredAccount* active = vault.active()) {
             const std::string idle = gameIdleStatus();
             const bool dataFound = usableGameData().has_value();
-            logLine("restored offline account '" + saved.offlineName + "': going straight to the home screen");
-            avatar_ = mockAvatar();
-            mutate([&](json& s) {
-                s["phase"] = "home";
-                s["auth"]["status"] = "signedIn";
-                s["auth"]["message"] = "";
-                s["auth"]["error"] = nullptr;
-                s["account"] = offlineAccountJson(saved.offlineName, uuid, avatar_);
-                s["game"]["status"] = idle;
-                s["game"]["data"] = dataFound;
-                s["game"]["error"] = nullptr;
-            });
-            return;
-        }
-        json account;
-        if (freshAccount(config, account) && !saved.refresh.empty()) {  // (checked in the last day: no request to Microsoft at all before the home screen)
-            const std::string idle = gameIdleStatus();
-            const bool dataFound = usableGameData().has_value();
-            logLine("the account was checked less than a day ago: going straight to the home screen");
-            avatar_ = account.value("avatar", std::string());
-            mutate([&](json& s) {
-                s["phase"] = "home";
-                s["auth"]["status"] = "signedIn";
-                s["auth"]["message"] = "";
-                s["auth"]["error"] = nullptr;
-                s["account"] = account;
-                s["game"]["status"] = idle;
-                s["game"]["data"] = dataFound;
-                s["game"]["error"] = nullptr;
-            });
-            return;
+            if (active->type == "offline" && !active->name.empty()) {
+                logLine("restored offline account '" + active->name + "' (" + std::to_string(vault.accounts.size()) + " saved)");
+                avatar_ = active->avatar.empty() ? mockAvatar() : active->avatar;
+                json activeJson = storedAccountJson(*active);
+                activeJson["avatar"] = avatar_;
+                mutate([&](json& s) {
+                    s["phase"] = "home";
+                    s["auth"]["status"] = "signedIn";
+                    s["auth"]["message"] = "";
+                    s["auth"]["error"] = nullptr;
+                    s["account"] = activeJson;
+                    s["accounts"] = vaultAccountsJson(vault);
+                    s["game"]["status"] = idle;
+                    s["game"]["data"] = dataFound;
+                    s["game"]["error"] = nullptr;
+                });
+                return;
+            }
+            if (active->type == "elyby" && !active->access.empty() && !active->name.empty()) {
+                logLine("restored Ely.by account '" + active->name + "' (" + std::to_string(vault.accounts.size()) + " saved)");
+                avatar_ = active->avatar.empty() ? mockAvatar() : active->avatar;
+                json activeJson = storedAccountJson(*active);
+                activeJson["avatar"] = avatar_;
+                mutate([&](json& s) {
+                    s["phase"] = "home";
+                    s["auth"]["status"] = "signedIn";
+                    s["auth"]["message"] = "";
+                    s["auth"]["error"] = nullptr;
+                    s["account"] = activeJson;
+                    s["accounts"] = vaultAccountsJson(vault);
+                    s["game"]["status"] = idle;
+                    s["game"]["data"] = dataFound;
+                    s["game"]["error"] = nullptr;
+                });
+                return;
+            }
+            if (active->type == "microsoft" && !active->refresh.empty() && !active->name.empty() && active->owns && active->hasProfile &&
+                nowSeconds() - active->checkedAt <= kAccountCheckSeconds) {
+                logLine("the Microsoft account was checked less than a day ago: going straight to the home screen");
+                avatar_ = active->avatar;
+                mutate([&](json& s) {
+                    s["phase"] = "home";
+                    s["auth"]["status"] = "signedIn";
+                    s["auth"]["message"] = "";
+                    s["auth"]["error"] = nullptr;
+                    s["account"] = storedAccountJson(*active);
+                    s["accounts"] = vaultAccountsJson(vault);
+                    s["game"]["status"] = idle;
+                    s["game"]["data"] = dataFound;
+                    s["game"]["error"] = nullptr;
+                });
+                return;
+            }
         }
         startJob("signin", [this] { silentSignInJob(); });
     } else {
@@ -874,29 +1292,87 @@ void App::setupJob() {
 }
 
 void App::silentSignInJob() {
+    const AccountVault vault = readVault(accountsFile(), accountFile(), loadConfig());
     mutate([&](json& s) {
         s["phase"] = "signin";
         s["auth"]["error"] = nullptr;
+        s["accounts"] = vaultAccountsJson(vault);
     });
-    const SavedSignIn saved = readSignIn(accountFile());
-    if (saved.offline && !saved.offlineName.empty()) {
-        const std::string uuid = saved.offlineUuid.empty() ? offlineUuidFor(saved.offlineName) : saved.offlineUuid;
-        const std::string idle = gameIdleStatus();
-        const bool dataFound = usableGameData().has_value();
+    const StoredAccount* active = vault.active();
+    if (active == nullptr) {
         mutate([&](json& s) {
-            avatar_ = mockAvatar();
+            s["auth"]["status"] = "signedOut";
+            s["auth"]["message"] = "";
+        });
+        return;
+    }
+    const std::string idle = gameIdleStatus();
+    const bool dataFound = usableGameData().has_value();
+    if (active->type == "offline" && !active->name.empty()) {
+        avatar_ = active->avatar.empty() ? mockAvatar() : active->avatar;
+        json activeJson = storedAccountJson(*active);
+        activeJson["avatar"] = avatar_;
+        mutate([&](json& s) {
             s["phase"] = "home";
             s["auth"]["status"] = "signedIn";
             s["auth"]["message"] = "";
             s["auth"]["error"] = nullptr;
-            s["account"] = offlineAccountJson(saved.offlineName, uuid, avatar_);
+            s["account"] = activeJson;
+            s["accounts"] = vaultAccountsJson(vault);
             s["game"]["status"] = idle;
             s["game"]["data"] = dataFound;
             s["game"]["error"] = nullptr;
         });
         return;
     }
-    if (saved.refresh.empty()) {
+    if (active->type == "elyby" && !active->access.empty()) {
+        mutate([&](json& s) {
+            s["auth"]["status"] = "working";
+            s["auth"]["message"] = "Checking your Ely.by session…";
+        });
+        AccountVault updated = vault;
+        StoredAccount* slot = updated.active();
+        if (!auth_.validateElyBy(slot->access, slot->clientToken)) {
+            const auto refreshed = auth_.refreshElyBy(slot->access, slot->clientToken);
+            if (!refreshed) {
+                if (refreshed.error.code == "invalid_grant") {
+                    mutate([&](json& s) {
+                        s["auth"]["status"] = "signedOut";
+                        s["auth"]["message"] = "Your Ely.by session expired. Sign in again to refresh it.";
+                    });
+                    return;
+                }
+                return setAuthError(refreshed.error);
+            }
+            slot->access = refreshed->accessToken;
+            if (!refreshed->clientToken.empty()) slot->clientToken = refreshed->clientToken;
+            if (!refreshed->name.empty()) slot->name = refreshed->name;
+            if (!refreshed->uuid.empty()) slot->uuid = refreshed->uuid;
+        }
+        const std::string skinUrl = auth_.fetchElyBySkinUrl(slot->name);
+        if (!skinUrl.empty()) {
+            const std::string av = fetchAvatar(skinUrl);
+            if (!av.empty()) slot->avatar = av;
+        }
+        slot->checkedAt = nowSeconds();
+        writeVault(accountsFile(), updated);
+        avatar_ = slot->avatar.empty() ? mockAvatar() : slot->avatar;
+        json activeJson = storedAccountJson(*slot);
+        activeJson["avatar"] = avatar_;
+        mutate([&](json& s) {
+            s["phase"] = "home";
+            s["auth"]["status"] = "signedIn";
+            s["auth"]["message"] = "";
+            s["auth"]["error"] = nullptr;
+            s["account"] = activeJson;
+            s["accounts"] = vaultAccountsJson(updated);
+            s["game"]["status"] = idle;
+            s["game"]["data"] = dataFound;
+            s["game"]["error"] = nullptr;
+        });
+        return;
+    }
+    if (active->refresh.empty()) {
         mutate([&](json& s) {
             s["auth"]["status"] = "signedOut";
             s["auth"]["message"] = "";
@@ -908,18 +1384,95 @@ void App::silentSignInJob() {
         s["auth"]["status"] = "working";
         s["auth"]["message"] = "Signing you in…";
     });
-    const auto tokens = auth_.refresh(saved.refresh);
+    const auto tokens = auth_.refresh(active->refresh);
     if (tokens) return finishSignIn(*tokens);
     if (tokens.error.code == "invalid_grant") {
-        std::error_code ec;
-        fs::remove(accountFile(), ec);
+        AccountVault updated = vault;
+        updated.remove(active->id);
+        writeVault(accountsFile(), updated);
         mutate([&](json& s) {
+            s["accounts"] = vaultAccountsJson(updated);
             s["auth"]["status"] = "signedOut";
-            s["auth"]["message"] = "Your sign-in has expired. Please sign in again.";
+            s["auth"]["message"] = "Your Microsoft sign-in has expired. Please sign in again.";
         });
         return;
     }
     setAuthError(tokens.error);
+}
+
+void App::signInElyByJob(const json& id, std::string username, std::string password, std::string totp) {
+    if (options_.mock) {
+        const std::string uuid = offlineUuidFor("ElyBy:" + username);
+        const std::string accId = accountIdOf("elyby", uuid, username);
+        const std::string av = mockAvatar();
+        const json activeJson = {{"id", accId}, {"type", "elyby"}, {"name", username}, {"uuid", uuid},
+                                 {"owns", true}, {"hasProfile", true}, {"offline", false}, {"avatar", av}};
+        mutate([&](json& s) {
+            avatar_ = av;
+            s["phase"] = "home";
+            s["auth"]["status"] = "signedIn";
+            s["auth"]["message"] = "";
+            s["auth"]["error"] = nullptr;
+            s["account"] = activeJson;
+            syncAccountsState(s, accId, activeJson);
+            s["game"]["status"] = "ready";
+            s["game"]["data"] = true;
+            s["game"]["error"] = nullptr;
+        });
+        answerLater(id, true, activeJson);
+        return;
+    }
+    mutate([&](json& s) {
+        s["auth"]["status"] = "working";
+        s["auth"]["message"] = "Signing in to Ely.by…";
+        s["auth"]["error"] = nullptr;
+    });
+    const std::string clientToken = randomHex(16);
+    const auto res = auth_.authenticateElyBy(username, password, totp, clientToken);
+    if (!res) {
+        mutate([&](json& s) {
+            s["auth"]["status"] = "signedOut";
+            s["auth"]["message"] = "";
+        });
+        answerLater(id, false, errorJson(res.error));
+        return;
+    }
+    const std::string fetchedAvatar = !res->skinUrl.empty() ? fetchAvatar(res->skinUrl) : std::string();
+    const std::string av = fetchedAvatar.empty() ? mockAvatar() : fetchedAvatar;
+    StoredAccount a;
+    a.type = "elyby";
+    a.name = res->name;
+    a.uuid = res->uuid;
+    a.id = accountIdOf("elyby", a.uuid, a.name);
+    a.avatar = av;
+    a.owns = true;
+    a.hasProfile = true;
+    a.access = res->accessToken;
+    a.clientToken = res->clientToken;
+    a.accessAt = nowSeconds();
+    a.checkedAt = nowSeconds();
+
+    AccountVault vault = readVault(accountsFile(), accountFile(), loadConfig());
+    vault.upsertAndActivate(a);
+    writeVault(accountsFile(), vault);
+
+    const std::string idle = gameIdleStatus();
+    const bool dataFound = usableGameData().has_value();
+    const json activeJson = storedAccountJson(a);
+    logLine("signed in to Ely.by as '" + a.name + "' (" + a.uuid + ")");
+    mutate([&](json& s) {
+        avatar_ = av;
+        s["phase"] = "home";
+        s["auth"]["status"] = "signedIn";
+        s["auth"]["message"] = "";
+        s["auth"]["error"] = nullptr;
+        s["account"] = activeJson;
+        s["accounts"] = vaultAccountsJson(vault);
+        s["game"]["status"] = idle;
+        s["game"]["data"] = dataFound;
+        s["game"]["error"] = nullptr;
+    });
+    answerLater(id, true, activeJson);
 }
 
 void App::signInJob() {
@@ -928,17 +1481,21 @@ void App::signInJob() {
         s["auth"]["error"] = nullptr;
         s["auth"]["message"] = "";
     });
-    // An earlier sign-in that is still good makes the window unnecessary.
-    if (const SavedSignIn saved = readSignIn(accountFile()); !saved.refresh.empty()) {
-        mutate([&](json& s) {
-            s["auth"]["status"] = "working";
-            s["auth"]["message"] = "Signing you in…";
-        });
-        const auto tokens = auth_.refresh(saved.refresh);
-        if (tokens) return finishSignIn(*tokens);
-        if (tokens.error.code != "invalid_grant") return setAuthError(tokens.error);
-        std::error_code ec;
-        fs::remove(accountFile(), ec);
+    // Only reuse an existing legacy refresh token if the user currently has zero saved accounts;
+    // when adding another account, always open the Microsoft sign-in window so they can choose any account.
+    const AccountVault existingVault = readVault(accountsFile(), accountFile(), loadConfig());
+    if (existingVault.accounts.empty()) {
+        if (const SavedSignIn saved = readSignIn(accountFile()); !saved.refresh.empty()) {
+            mutate([&](json& s) {
+                s["auth"]["status"] = "working";
+                s["auth"]["message"] = "Signing you in…";
+            });
+            const auto tokens = auth_.refresh(saved.refresh);
+            if (tokens) return finishSignIn(*tokens);
+            if (tokens.error.code != "invalid_grant") return setAuthError(tokens.error);
+            std::error_code ec;
+            fs::remove(accountFile(), ec);
+        }
     }
     bool inBrowser = false;
 #ifdef _WIN32
@@ -1058,9 +1615,26 @@ void App::finishSignIn(const MicrosoftTokens& tokens) {
     const std::string avatar = account->hasProfile ? fetchAvatar(account->skinUrl) : std::string();
     {   // what was just checked is good for kAccountCheckSeconds: the next starts skip the entitlements and the profile
         json config = loadConfig();
-        config["accountCheck"] = json{{"at", nowSeconds()}, {"name", account->name}, {"uuid", account->uuid}, {"avatar", avatar}};
+        config["accountCheck"] = json{{"at", nowSeconds()}, {"owns", account->ownsGame}, {"hasProfile", account->hasProfile}, {"name", account->name}, {"uuid", account->uuid}, {"avatar", avatar}};
         saveConfig(config);
     }
+    AccountVault vault = readVault(accountsFile(), accountFile(), loadConfig());
+    StoredAccount stored;
+    stored.type = "microsoft";
+    stored.name = account->name;
+    stored.uuid = account->uuid;
+    stored.id = accountIdOf("microsoft", stored.uuid, stored.name);
+    stored.avatar = avatar;
+    stored.owns = account->ownsGame;
+    stored.hasProfile = account->hasProfile;
+    stored.refresh = tokens.refreshToken;
+    stored.access = account->accessToken;
+    stored.accessAt = nowSeconds();
+    stored.accessLife = account->expiresInSeconds;
+    stored.checkedAt = nowSeconds();
+    vault.upsertAndActivate(stored);
+    writeVault(accountsFile(), vault);
+
     const bool dataFound = usableGameData().has_value();
     const std::string idle = gameIdleStatus();
     mutate([&](json& s) {
@@ -1069,7 +1643,8 @@ void App::finishSignIn(const MicrosoftTokens& tokens) {
         s["auth"]["status"] = "signedIn";
         s["auth"]["message"] = "";
         s["auth"]["error"] = nullptr;
-        s["account"] = accountJson(*account, avatar_);
+        s["account"] = accountJson(*account, avatar_, false, "microsoft");
+        s["accounts"] = vaultAccountsJson(vault);
         s["game"]["status"] = idle;
         s["game"]["data"] = dataFound;
         s["game"]["error"] = nullptr;
@@ -1078,55 +1653,104 @@ void App::finishSignIn(const MicrosoftTokens& tokens) {
 
 void App::launchJob() {
     // 1. the bundled client is in place
-    setGameProgress("working", {"client", "Preparing the Falcon client", 0, 0});
+    setGameProgress("working", {"client", "Preparing the Silk client", 0, 0});
     const auto exe = installBundledClient(dataRoot(), client_);
     if (!exe) return setGameError(exe.error);
 
-    // 2. the account is checked again (or used directly for an offline account)
+    // 2. the active account is checked (Offline, Ely.by, or Microsoft)
     setGameProgress("working", {"account", "Checking your account", 0, 0});
-    SavedSignIn signIn = readSignIn(accountFile());
+    AccountVault vault = readVault(accountsFile(), accountFile(), loadConfig());
+    StoredAccount* active = vault.active();
     MinecraftAccount account;
-    if (signIn.offline && !signIn.offlineName.empty()) {
-        account.name = signIn.offlineName;
-        account.uuid = signIn.offlineUuid.empty() ? offlineUuidFor(signIn.offlineName) : signIn.offlineUuid;
+    std::string sessionServer;
+    if (active == nullptr) {
+        mutate([&](json& s) {
+            s["phase"] = "signin";
+            s["account"] = nullptr;
+            s["accounts"] = json::array();
+            s["auth"]["status"] = "signedOut";
+        });
+        return;
+    }
+    if (active->type == "offline" && !active->name.empty()) {
+        account.name = active->name;
+        account.uuid = active->uuid.empty() ? offlineUuidFor(active->name) : active->uuid;
         account.ownsGame = true;
         account.hasProfile = true;
         account.accessToken.clear();
         logLine("starting the game with offline account '" + account.name + "'");
-        mutate([&](json& s) { s["account"] = offlineAccountJson(account.name, account.uuid, avatar_); });
-    } else {
-        if (signIn.refresh.empty()) {
+        mutate([&](json& s) { s["account"] = storedAccountJson(*active); });
+    } else if (active->type == "elyby") {
+        if (active->access.empty()) {
             mutate([&](json& s) {
                 s["phase"] = "signin";
-                s["account"] = nullptr;
+                s["auth"]["status"] = "signedOut";
+                s["auth"]["message"] = "Sign in to your Ely.by account again.";
+            });
+            return;
+        }
+        if (!auth_.validateElyBy(active->access, active->clientToken)) {
+            const auto refreshed = auth_.refreshElyBy(active->access, active->clientToken);
+            if (!refreshed) {
+                if (refreshed.error.code == "invalid_grant") {
+                    mutate([&](json& s) {
+                        s["phase"] = "signin";
+                        s["auth"]["status"] = "signedOut";
+                        s["auth"]["message"] = "Your Ely.by session expired. Please sign in again.";
+                    });
+                    return;
+                }
+                return setGameError(refreshed.error);
+            }
+            active->access = refreshed->accessToken;
+            if (!refreshed->clientToken.empty()) active->clientToken = refreshed->clientToken;
+            if (!refreshed->name.empty()) active->name = refreshed->name;
+            if (!refreshed->uuid.empty()) active->uuid = refreshed->uuid;
+            active->accessAt = nowSeconds();
+            active->checkedAt = nowSeconds();
+            writeVault(accountsFile(), vault);
+        }
+        account.name = active->name;
+        account.uuid = active->uuid;
+        account.ownsGame = true;
+        account.hasProfile = true;
+        account.accessToken = active->access;
+        sessionServer = kElyBySessionServer;
+        logLine("starting the game with Ely.by account '" + account.name + "'");
+        mutate([&](json& s) {
+            s["account"] = storedAccountJson(*active);
+            s["accounts"] = vaultAccountsJson(vault);
+        });
+    } else {
+        if (active->refresh.empty()) {
+            mutate([&](json& s) {
+                s["phase"] = "signin";
                 s["auth"]["status"] = "signedOut";
             });
             return;
         }
-        // The sign-in is not renewed when it does not have to be. The Minecraft access token the client is started with is kept beside the refresh token and lasts about a day:
-        // while it is still good, starting the game asks Microsoft nothing at all. (Renewing here on every launch was what made a launch fail on a sign-in that was perfectly good:
-        // Microsoft rotates the refresh token on every use, so a renewal that races another one, or one that follows a rotated-away token, comes back as an expired sign-in.)
-        json cached;
-        const bool accountFresh = freshAccount(loadConfig(), cached);
-        if (accountFresh && accessStillGood(signIn)) {
-            account.name = cached.value("name", std::string());
-            account.uuid = cached.value("uuid", std::string());
+        const bool accessFresh = !active->access.empty() && active->accessLife > 0 && nowSeconds() < active->accessAt + active->accessLife - kAccessTokenMarginSeconds;
+        const bool checkFresh = active->owns && active->hasProfile && !active->name.empty() && (nowSeconds() - active->checkedAt <= kAccountCheckSeconds);
+        if (checkFresh && accessFresh) {
+            account.name = active->name;
+            account.uuid = active->uuid;
             account.ownsGame = true;
             account.hasProfile = true;
-            account.accessToken = signIn.access;
-            logLine("the sign-in is still good: starting the game without asking Microsoft again");
+            account.accessToken = active->access;
+            logLine("the Microsoft sign-in is still good: starting the game without asking Microsoft again");
         } else {
-            auto tokens = auth_.refresh(signIn.refresh);
-            if (!tokens && tokens.error.code == "invalid_grant") tokens = auth_.refresh(signIn.refresh);  // (a renewal can be refused once when two of them race: one more try)
+            auto tokens = auth_.refresh(active->refresh);
+            if (!tokens && tokens.error.code == "invalid_grant") tokens = auth_.refresh(active->refresh);
             if (!tokens) {
                 if (tokens.error.code == "invalid_grant") {
-                    std::error_code ec;
-                    fs::remove(accountFile(), ec);
+                    vault.remove(active->id);
+                    writeVault(accountsFile(), vault);
                     mutate([&](json& s) {
                         s["phase"] = "signin";
-                        s["account"] = nullptr;
+                        s["account"] = vault.active() ? storedAccountJson(*vault.active()) : json(nullptr);
+                        s["accounts"] = vaultAccountsJson(vault);
                         s["auth"]["status"] = "signedOut";
-                        s["auth"]["message"] = "Your sign-in has expired. Please sign in again.";
+                        s["auth"]["message"] = "Your Microsoft sign-in has expired. Please sign in again.";
                     });
                     return;
                 }
@@ -1135,16 +1759,27 @@ void App::launchJob() {
             const auto checked = auth_.minecraftAccount(tokens->accessToken);
             if (!checked) return setGameError(checked.error);
             account = *checked;
-            signIn.refresh = tokens->refreshToken.empty() ? signIn.refresh : tokens->refreshToken;  // (Microsoft rotates it on every use)
-            signIn.access = account.accessToken;
-            signIn.accessAt = nowSeconds();
-            signIn.accessLife = account.expiresInSeconds;
-            writeSignIn(accountFile(), signIn);
-            json config = loadConfig();
-            config["accountCheck"] = json{{"at", nowSeconds()}, {"owns", account.ownsGame}, {"hasProfile", account.hasProfile}, {"name", account.name}, {"uuid", account.uuid}, {"avatar", avatar_}};
-            saveConfig(config);
+            if (!tokens->refreshToken.empty()) active->refresh = tokens->refreshToken;
+            active->access = account.accessToken;
+            active->accessAt = nowSeconds();
+            active->accessLife = account.expiresInSeconds;
+            active->checkedAt = nowSeconds();
+            active->name = account.name;
+            active->uuid = account.uuid;
+            active->owns = account.ownsGame;
+            active->hasProfile = account.hasProfile;
+            writeVault(accountsFile(), vault);
+            SavedSignIn legacy;
+            legacy.refresh = active->refresh;
+            legacy.access = active->access;
+            legacy.accessAt = active->accessAt;
+            legacy.accessLife = active->accessLife;
+            writeSignIn(accountFile(), legacy);
         }
-        mutate([&](json& s) { s["account"] = accountJson(account, avatar_); });
+        mutate([&](json& s) {
+            s["account"] = storedAccountJson(*active);
+            s["accounts"] = vaultAccountsJson(vault);
+        });
         if (!account.ownsGame || !account.hasProfile) {
             mutate([&](json& s) { s["game"]["status"] = gameIdleStatus(); });
             return;
@@ -1190,6 +1825,7 @@ void App::launchJob() {
 #ifdef _WIN32
     std::wstring command = quoteArg(exe->wstring()) + L" --assets " + quoteArg(files_.assetsDir(options_.gameVersion).wstring()) + L" --username " + quoteArg(widen(account.name)) + L" --uuid " +
                            quoteArg(widen(account.uuid));
+    if (!sessionServer.empty()) command += L" --session-server " + quoteArg(widen(sessionServer));
     if (exportedData && *exportedData != files_.versionDir(options_.gameVersion)) command += L" --data " + quoteArg(exportedData->wstring());
     command += L" --size 1280x720";  // (an ordinary window with its system title bar, of a good size)
     logLine("starting the client; game data: " + (exportedData ? narrow(exportedData->wstring()) : std::string("none found")));
@@ -1229,6 +1865,10 @@ void App::launchJob() {
     CloseHandle(pi.hProcess);
 #else
     std::vector<std::string> arguments = {exe->string(), "--assets", files_.assetsDir(options_.gameVersion).string(), "--username", account.name, "--uuid", account.uuid};
+    if (!sessionServer.empty()) {
+        arguments.push_back("--session-server");
+        arguments.push_back(sessionServer);
+    }
     if (exportedData && *exportedData != files_.versionDir(options_.gameVersion)) {
         arguments.push_back("--data");
         arguments.push_back(exportedData->string());

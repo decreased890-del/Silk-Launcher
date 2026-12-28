@@ -159,27 +159,52 @@ bool parseChatKeysResponse(const std::string& body, ChatKeys& out, std::string& 
     return true;
 }
 
-bool joinSession(const std::string& accessToken, const std::string& profileId, const std::string& serverHash, std::string& error) {
+bool joinSession(const std::string& accessToken, const std::string& profileId, const std::string& serverHash, std::string& error,
+                 const std::string& sessionServer) {
     std::array<std::uint8_t, 16> id{};
     if (!parseUuid(profileId, id)) {
         error = "the account's id is not known: start Falcon from the launcher";
         return false;
     }
+    std::string host = "sessionserver.mojang.com";
+    std::string path = "/session/minecraft/join";
+    std::string label = "Minecraft's session server";
+    if (!sessionServer.empty()) {
+        std::string url = sessionServer;
+        if (url.rfind("https://", 0) == 0) url.erase(0, 8);
+        else if (url.rfind("http://", 0) == 0) url.erase(0, 7);
+        while (!url.empty() && url.back() == '/') url.pop_back();
+        const std::size_t slash = url.find('/');
+        if (slash == std::string::npos) {
+            if (!url.empty()) host = url;
+            path = "/session/minecraft/join";
+        } else {
+            host = url.substr(0, slash);
+            std::string prefix = url.substr(slash);
+            while (!prefix.empty() && prefix.back() == '/') prefix.pop_back();
+            if (prefix.size() >= 8 && prefix.compare(prefix.size() - 8, 8, "/session") == 0) {
+                path = prefix + "/minecraft/join";
+            } else {
+                path = prefix + "/session/minecraft/join";
+            }
+        }
+        label = host;
+    }
     nlohmann::json body;
     body["accessToken"] = accessToken;
     body["selectedProfile"] = uuidWithoutDashes(id);
     body["serverId"] = serverHash;
-    const HttpAnswer answer = httpsRequestPatient("POST", "sessionserver.mojang.com", "/session/minecraft/join", {}, body.dump());
+    const HttpAnswer answer = httpsRequestPatient("POST", host, path, {}, body.dump());
     if (answer.status == 204 || answer.status == 200) return true;
     if (answer.status == 0) {
-        error = "Falcon could not reach Minecraft's session server (" + answer.error + ")";
+        error = "Silk could not reach " + label + " (" + answer.error + ")";
     } else if (answer.status == 401 || answer.status == 403) {
         const std::string words = serverWords(answer);
-        error = "Minecraft's session server did not accept the sign-in" + (words.empty() ? std::string() : " (" + words + ")") + ": start Falcon from the launcher again";
+        error = label + " did not accept the sign-in" + (words.empty() ? std::string() : " (" + words + ")") + ": sign in again from Silk Launcher";
     } else if (answer.status == 429 || answer.status >= 500) {
         error = busyAnswerWords(answer);
     } else {
-        error = "Minecraft's session server answered " + std::to_string(answer.status);
+        error = label + " answered " + std::to_string(answer.status);
     }
     return false;
 }

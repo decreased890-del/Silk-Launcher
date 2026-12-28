@@ -405,7 +405,8 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         account.accessToken = services_.accessToken;
         account.profileId = services_.playerUuid;
         account.name = username;
-        if (!account.accessToken.empty() && account.profileId.empty()) {  // not told who it is: Mojang knows
+        account.sessionServer = services_.sessionServer;
+        if (!account.accessToken.empty() && account.profileId.empty() && account.sessionServer.empty()) {  // not told who it is: Mojang knows
             std::string id, name;
             if (!net::fetchProfile(account.accessToken, id, name, error)) {
                 remote_.reset();

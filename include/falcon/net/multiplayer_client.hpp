@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "falcon/net/connection.hpp"
 #include "falcon/net/last_seen.hpp"
@@ -41,6 +41,7 @@ struct Account {
     std::string accessToken;  // Minecraft's, for Mojang's servers (the launcher hands it over)
     std::string profileId;    // the account's id, with or without dashes
     std::string name;
+    std::string sessionServer;  // optional Yggdrasil session server URL (empty = Mojang, or https://authserver.ely.by/session for Ely.by)
 };
 
 // One line of the player list (Tab).
