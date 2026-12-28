@@ -74,6 +74,13 @@ private:
     int selected_ = 0;
     int firstShown_ = 0;
     bool hidden_ = false;  // Esc closed the list until the text changes
+    int suggestionBoxLeft_ = 0;
+    int suggestionBoxTop_ = 0;
+    int suggestionBoxRight_ = 0;
+    int suggestionBoxBottom_ = 0;
+    int suggestionBoxCount_ = 0;
+    int lastMouseX_ = -1;
+    int lastMouseY_ = -1;
 
     const Font* font_ = nullptr;  // the GUI font of the last frame, which the log's hit tests measure with
 };

@@ -136,15 +136,15 @@ constexpr std::uint32_t kGrey = pack(0.6f, 0.6f, 0.6f, 1.0f);
 constexpr int kMargin = 10, kPageWidth = 100, kWidgetHeight = 20, kWidgetMargin = 5;
 constexpr int kListTop = 32, kListBottom = 60, kItemMargin = 3, kIconHeight = 28;
 
-// How far out the LODs reach, for a place on the slider: 64 chunks to the whole world on a scale where every doubling is the same distance, in steps that grow with the
+// How far out the LODs reach, for a place on the slider: 16 chunks to the whole world on a scale where every doubling is the same distance, in steps that grow with the
 // number. The very top of the slider is the world's edge (29 999 984 blocks across, so 1 874 999 chunks from the middle).
 int lodChunksFromSlider(double t) {
     if (t >= 1.0) return kLodMaxChunks;
-    const double raw = 64.0 * std::pow(128.0, std::clamp(t, 0.0, 1.0));
-    const int step = raw < 128 ? 8 : raw < 256 ? 16 : raw < 512 ? 32 : raw < 1024 ? 64 : raw < 2048 ? 128 : raw < 4096 ? 256 : 512;
+    const double raw = 16.0 * std::pow(512.0, std::clamp(t, 0.0, 1.0));
+    const int step = raw < 64 ? 4 : raw < 128 ? 8 : raw < 256 ? 16 : raw < 512 ? 32 : raw < 1024 ? 64 : raw < 2048 ? 128 : raw < 4096 ? 256 : 512;
     return std::clamp(static_cast<int>(std::lround(raw / step)) * step, kLodMinChunks, kLodMaxChunks);
 }
-double sliderFromLodChunks(int chunks) { return std::clamp(std::log(std::max(chunks, 1) / 64.0) / std::log(128.0), 0.0, 1.0); }
+double sliderFromLodChunks(int chunks) { return std::clamp(std::log(std::max(chunks, kLodMinChunks) / 16.0) / std::log(512.0), 0.0, 1.0); }
 
 std::string lower(std::string s) {
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));

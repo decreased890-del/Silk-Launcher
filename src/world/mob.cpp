@@ -1047,7 +1047,7 @@ struct MobBrain final : MobActs {
             const double ddx = tx - m.x, ddz = tz - m.z;
             if (ddx * ddx + ddz * ddz > 0.04) {
                 m.moveSpeed = speed;
-                turnBody(yawTo(ddx, ddz), 90.0f);
+                turnBody(yawTo(ddx, ddz), 22.0f);
                 if (m.horizontalCollision && m.onGround) m.wantsJump = true;
             }
         }
@@ -1076,7 +1076,8 @@ struct MobBrain final : MobActs {
                 continue;
             }
             m.moveSpeed = speed;
-            turnBody(yawTo(ddx, ddz), 90.0f);
+            // Smooth vanilla BodyRotationControl turning (~22 deg/tick instead of instant 90-deg robotic snaps).
+            turnBody(yawTo(ddx, ddz), 22.0f);
             // Jump when a wall stops it, or when the next cell is a block higher and it is nearly there (a mob climbs one block; a step of 0.6 needs no jump).
             const bool stepUp = node[1] > m.y + 0.5;
             if (m.onGround && (m.horizontalCollision || (stepUp && ddx * ddx + ddz * ddz < 2.25))) m.wantsJump = true;
@@ -1407,7 +1408,7 @@ struct MobBrain final : MobActs {
             if (++m.stuckTimer > 100) stop();
         } else {
             m.stuckTimer = 0;
-            if (mobs.randomInt(120) == 0 && mobs.pathBudget_ > 0) {  // (RandomStrollGoal, at 0.8)
+            if (mobs.randomInt(100) == 0 && mobs.pathBudget_ > 0) {  // (RandomStrollGoal, at 0.8)
                 const int tx = fl(m.x) + mobs.randomInt(21) - 10, tz = fl(m.z) + mobs.randomInt(21) - 10;
                 if (level.isLoaded(tx, tz)) {
                     --mobs.pathBudget_;
@@ -1416,11 +1417,16 @@ struct MobBrain final : MobActs {
                 }
             }
         }
-        // LookAtPlayerGoal: a hostile one that is not hunting still turns its head to a player within eight blocks for two seconds.
-        if (distSq < 64.0 && in.playerTargetable && mobs.randomInt(50) < 3) m.flyTimer = 40;
+        // LookAtPlayerGoal (works in Creative too, matching vanilla) & RandomLookAroundGoal when idle.
+        if (distSq < 64.0 && mobs.randomInt(45) < 3) m.flyTimer = 45;
         if (m.flyTimer > 0) {
             --m.flyTimer;
             lookAt(in.player[0], in.playerEyeY, in.player[2]);
+        } else if (m.pathIndex >= m.path.size()) {
+            // Subtle idle glance left/right while standing still (RandomLookAroundGoal).
+            const float glance = std::sin(static_cast<float>(m.age + m.id * 37) * 0.035f) * 28.0f;
+            m.headYaw += std::clamp(glance - m.headYaw, -6.0f, 6.0f);
+            m.headPitch *= 0.85f;
         } else {
             lookAhead();
         }
@@ -1434,6 +1440,7 @@ struct MobBrain final : MobActs {
         if (swell) {
             m.moveSpeed = 0.0f;
             m.path.clear();
+            turnBody(yawTo(dx, dz), 15.0f);
             if (before < 0 && mobs.host_.sound) mobs.host_.sound("entity.creeper.primed", m.x, m.y, m.z, 1.0f, 0.5f, true);
         } else {
             walkTo(in.player[0], in.player[1], in.player[2], 1.0f);
@@ -1445,13 +1452,15 @@ struct MobBrain final : MobActs {
         if (dist > 14.0 || !sees) {
             walkTo(in.player[0], in.player[1], in.player[2], 1.0f);
         } else {
-            m.moveSpeed = 0.0f;
             m.path.clear();
-            turnBody(yawTo(dx, dz), 30.0f);
-            if (dist < 5.0 && m.onGround) {  // too close: back off
-                m.moveSpeed = 0.6f;
-                m.yaw = yawTo(-dx, -dz);
-            }
+            // Vanilla RangedBowAttackGoal: strafe sideways around the target (and back away when close) while facing the player.
+            const float aimYaw = yawTo(dx, dz);
+            const bool strafeLeft = ((m.age / 40 + m.id) & 1) == 0;
+            const float strafeOffset = dist < 4.5 ? 140.0f : (dist > 11.0 ? 45.0f : 90.0f);
+            m.moveSpeed = 0.55f;
+            turnBody(aimYaw + (strafeLeft ? strafeOffset : -strafeOffset), 20.0f);
+            if (m.horizontalCollision && m.onGround) m.wantsJump = true;
+            lookAt(in.player[0], in.playerEyeY, in.player[2]);
         }
         if (m.shootCooldown > 0) --m.shootCooldown;
         if (sees && dist < 15.0 && m.shootCooldown <= 0) {

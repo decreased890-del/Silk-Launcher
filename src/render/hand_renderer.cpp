@@ -382,32 +382,6 @@ HandRenderer::DisplayModel HandRenderer::buildHeldModel(const ItemStack& stack, 
             out.push_back(v);
         }
     };
-    if (shield) {
-        const int layer = models_.layerFor("entity/shield/shield_base");
-        const auto shadeOf = [](const std::array<double, 3>& n) {
-            constexpr double kL0[3] = {0.161696, 0.808479, -0.565936};
-            constexpr double kL1[3] = {-0.161696, 0.808479, 0.565936};
-            const double lit = std::max(0.0, n[0] * kL0[0] + n[1] * kL0[1] + n[2] * kL0[2]) + std::max(0.0, n[0] * kL1[0] + n[1] * kL1[1] + n[2] * kL1[2]);
-            return static_cast<float>(std::min(1.0, lit * 0.6 + 0.4));
-        };
-        const auto addBox = [&](double tu, double tv, double x, double y, double z, double w, double h, double d) {
-            for (const BoxFace& face : boxFaces(tu, tv, x, y, z, w, h, d, 0.0)) {
-                const auto pt = [](const std::array<double, 3>& p) {
-                    return std::array<float, 3>{static_cast<float>((p[0] + 8.0) / 16.0), static_cast<float>((p[1] + 8.0) / 16.0), static_cast<float>((p[2] + 8.0) / 16.0)};
-                };
-                const std::array<std::array<float, 3>, 4> pos = {{pt(face.tl), pt(face.tr), pt(face.bl), pt(face.br)}};
-                const std::array<std::array<float, 2>, 4> uv = {{{static_cast<float>(face.u0 / 64.0), static_cast<float>(face.v0 / 64.0)},
-                                                                 {static_cast<float>(face.u1 / 64.0), static_cast<float>(face.v0 / 64.0)},
-                                                                 {static_cast<float>(face.u0 / 64.0), static_cast<float>(face.v1 / 64.0)},
-                                                                 {static_cast<float>(face.u1 / 64.0), static_cast<float>(face.v1 / 64.0)}}};
-                push(model.vertices, pos, uv, layer, 0xFFFFFFu, shadeOf(face.normal));
-            }
-        };
-        addBox(0.0, 0.0, -6.0, -11.0, -2.0, 12.0, 22.0, 1.0);
-        addBox(26.0, 0.0, -1.0, -3.0, -1.0, 2.0, 6.0, 6.0);
-        model.empty = model.vertices.empty();
-        return model;
-    }
     for (const IconPart& part : resolved.parts) {
         const auto info = models_.itemModelInfo(part.model);
         if (!info) continue;
@@ -444,16 +418,29 @@ HandRenderer::DisplayModel HandRenderer::buildHeldModel(const ItemStack& stack, 
                 if (it != entityTextures_.end()) model.texture = &it->second;
             }
             const int layer = models_.layerFor(texture);
-            // Chest parts use block coordinates. Shields and tridents have the entity Y and Z axes inverted.
+            // Chest parts use block coordinates [0,1]. Shields and tridents have entity Y and Z inverted and origin at (0,0,0),
+            // so shifting them by +0.5 places them in the [0,1] model box that translate(-0.5,-0.5,-0.5) expects.
             const float sign = part.special == "chest" ? 1.0f : -1.0f;
+            const float shift = part.special == "chest" ? 0.0f : 0.5f;
             const auto addPart = [&](const auto& self, const EntityPart& p, float ox, float oy, float oz) -> void {
                 const float px = ox + p.offset[0], py = oy + p.offset[1], pz = oz + p.offset[2];
                 for (const EntityPolygon& poly : p.polygons) {
                     ModelQuad q;
                     for (std::size_t i = 0; i < 4; ++i) {
                         const auto& v = poly.vertex[i];
-                        q.pos[i] = {(v[0] + px) / 16.0f, sign * (v[1] + py) / 16.0f, sign * (v[2] + pz) / 16.0f};
+                        q.pos[i] = {(v[0] + px) / 16.0f + shift, sign * (v[1] + py) / 16.0f + shift, sign * (v[2] + pz) / 16.0f + shift};
                         q.uv[i] = {v[3], v[4]};
+                    }
+                    // Ensure outward CCW winding so back-face culling keeps the exterior faces visible in 1st & 3rd person.
+                    const std::array<float, 3> e1{q.pos[1][0] - q.pos[0][0], q.pos[1][1] - q.pos[0][1], q.pos[1][2] - q.pos[0][2]};
+                    const std::array<float, 3> e2{q.pos[2][0] - q.pos[0][0], q.pos[2][1] - q.pos[0][1], q.pos[2][2] - q.pos[0][2]};
+                    const float nx = e1[1] * e2[2] - e1[2] * e2[1];
+                    const float ny = e1[2] * e2[0] - e1[0] * e2[2];
+                    const float nz = e1[0] * e2[1] - e1[1] * e2[0];
+                    const float oxn = poly.normal[0], oyn = sign * poly.normal[1], ozn = sign * poly.normal[2];
+                    if (nx * oxn + ny * oyn + nz * ozn < 0.0f) {
+                        std::swap(q.pos[1], q.pos[3]);
+                        std::swap(q.uv[1], q.uv[3]);
                     }
                     push(model.vertices, q.pos, q.uv, layer, 0xFFFFFFu, itemShade(q, info->guiLight == "front"));
                 }

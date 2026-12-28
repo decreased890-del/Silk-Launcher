@@ -279,10 +279,10 @@ object ControlFormatImporter {
             val cx = (center?.optDouble(0, 0.145) ?: 0.145).toFloat().coerceIn(0.05f, 0.95f)
             val cy = (center?.optDouble(1, 0.72) ?: 0.72).toFloat().coerceIn(0.08f, 0.95f)
             val sizeNorm = joyObj.optDouble("size", 0.32).toFloat().coerceIn(0.12f, 0.65f)
-            val sizeDp = (sizeNorm * 430f * globalScale).coerceIn(96f, 240f)
-            val opacity = joyObj.optDouble("opacity", 0.75).toFloat().coerceIn(0.15f, 1.0f)
-            val rawBg = parseColor(joyObj.opt("button_color"), Color.argb(95, 18, 22, 34))
-            val bgColor = Color.argb((Color.alpha(rawBg) * 0.45f).toInt().coerceIn(45, 160), Color.red(rawBg), Color.green(rawBg), Color.blue(rawBg))
+            val sizeFracH = (sizeNorm * globalScale).coerceIn(0.14f, 0.72f)
+            val sizeDp = (sizeFracH * 410f).coerceIn(80f, 260f)
+            val opacity = joyObj.optDouble("opacity", 0.75).toFloat().coerceIn(0.10f, 1.0f)
+            val bgColor = parseColor(joyObj.opt("button_color"), Color.argb(95, 18, 22, 34))
             val strokeColor = parseColor(joyObj.opt("stroke_color"), Color.argb(175, 255, 255, 255))
             joysticks.add(
                 MojoControlJoystick(
@@ -291,10 +291,11 @@ object ControlFormatImporter {
                     xFrac = cx,
                     yFrac = cy,
                     sizeDp = sizeDp,
+                    sizeFracH = sizeFracH,
                     opacity = opacity,
                     bgColor = bgColor,
                     strokeColor = strokeColor,
-                    strokeWidthDp = joyObj.optDouble("stroke_size", 1.6).toFloat().coerceIn(0.5f, 6f),
+                    strokeWidthDp = joyObj.optDouble("stroke_size", 1.6).toFloat().coerceIn(0f, 6f),
                     forwardLock = root.optBoolean("sprint_with_joystick", true),
                     absolute = !root.optBoolean("dynamic_joystick", false),
                     isHideable = true,
@@ -337,24 +338,36 @@ object ControlFormatImporter {
                 val xFrac = (center?.optDouble(0, 0.5) ?: 0.5).toFloat().coerceIn(0.02f, 0.98f)
                 val yFrac = (center?.optDouble(1, 0.5) ?: 0.5).toFloat().coerceIn(0.02f, 0.98f)
 
-                val sizeNorm = l0.optDouble("size", 0.13).toFloat().coerceIn(0.04f, 0.45f)
-                val widthRatio = l0.optDouble("width_ratio", 1.0).toFloat().coerceIn(0.35f, 4.0f)
-                val heightRatio = l0.optDouble("height_ratio", 1.0).toFloat().coerceIn(0.35f, 4.0f)
-                val baseDp = sizeNorm * 380f * globalScale
-                val widthDp = (baseDp * widthRatio).coerceIn(24f, 220f)
-                val heightDp = (baseDp * heightRatio).coerceIn(20f, 220f)
+                val sizeNorm = l0.optDouble("size", 0.13).toFloat().coerceIn(0.04f, 0.55f)
+                val widthRatio = l0.optDouble("width_ratio", 1.0).toFloat().coerceIn(0.25f, 4.0f)
+                val heightRatio = l0.optDouble("height_ratio", 1.0).toFloat().coerceIn(0.25f, 4.0f)
+                // Horizon/Goy sizes buttons directly as fractions of screen height: width = size * screenH * width_ratio.
+                val widthFracH = (sizeNorm * widthRatio * globalScale).coerceIn(0.04f, 0.80f)
+                val heightFracH = (sizeNorm * heightRatio * globalScale).coerceIn(0.04f, 0.65f)
+                val widthDp = (widthFracH * 410f).coerceIn(20f, 260f)
+                val heightDp = (heightFracH * 410f).coerceIn(18f, 260f)
 
+                // Exact Horizon/Goy shape enum: 0 = rounded rect (uses roundness), 1 = sharp rectangle (0dp radius), 2 = circle/oval.
                 val shape = l0.optInt("shape", 0)
-                val roundness = l0.optDouble("roundness", 10.0).toFloat().coerceIn(0f, 80f)
-                val cornerRadiusDp = if (shape == 1) minOf(widthDp, heightDp) * 0.5f else roundness
+                val roundness = l0.optDouble("roundness", 0.0).toFloat().coerceIn(0f, 80f)
+                val isCircle = shape == 2
+                val cornerRadiusDp = when (shape) {
+                    1 -> 0f
+                    2 -> minOf(widthDp, heightDp) * 0.5f
+                    else -> roundness
+                }
 
-                val opacity = l0.optDouble("opacity", 0.85).toFloat().coerceIn(0.10f, 1.0f)
-                val rawBg = parseColor(l0.opt("button_color"), Color.argb(135, 18, 22, 34))
-                val bgColor = if (Color.alpha(rawBg) > 175) {
-                    Color.argb(145, Color.red(rawBg), Color.green(rawBg), Color.blue(rawBg))
-                } else rawBg
-                val strokeColor = parseColor(l0.opt("stroke_color"), Color.argb(180, 255, 255, 255))
-                val strokeWidthDp = l0.optDouble("stroke_size", 1.5).toFloat().coerceIn(0f, 6f)
+                val opacity = l0.optDouble("opacity", 1.0).toFloat().coerceIn(0.05f, 1.0f)
+                val bgColor = parseColor(l0.opt("button_color"), Color.argb(128, 0, 0, 0))
+                val rawClick = l0.opt("on_click_color")
+                val pressedBgColor = if (rawClick != null && rawClick != JSONObject.NULL) parseColor(rawClick, 0) else 0
+                val rawToggle = l0.opt("on_toggle_color")
+                val toggledBgColor = if (rawToggle != null && rawToggle != JSONObject.NULL) parseColor(rawToggle, 0) else 0
+                val rawText = l0.opt("text_color")
+                val parsedText = if (rawText != null && rawText != JSONObject.NULL) parseColor(rawText, 0) else 0
+                val textColor = if (parsedText == 0 || Color.alpha(parsedText) == 0) Color.WHITE else parsedText
+                val strokeColor = parseColor(l0.opt("stroke_color"), Color.WHITE)
+                val strokeWidthDp = l0.optDouble("stroke_size", 0.0).toFloat().coerceIn(0f, 6f)
 
                 val label = obj.optString("custom_label", "").trim().ifEmpty {
                     friendlyLabelForKey(keyFields.firstOrNull { it.isNotBlank() } ?: "")
@@ -369,11 +382,17 @@ object ControlFormatImporter {
                         yFrac = yFrac,
                         widthDp = widthDp,
                         heightDp = heightDp,
+                        widthFracH = widthFracH,
+                        heightFracH = heightFracH,
                         opacity = opacity,
                         bgColor = bgColor,
+                        pressedBgColor = pressedBgColor,
+                        toggledBgColor = toggledBgColor,
+                        textColor = textColor,
                         strokeColor = strokeColor,
                         strokeWidthDp = strokeWidthDp,
                         cornerRadiusDp = cornerRadiusDp,
+                        isCircle = isCircle,
                         isToggle = l0.optBoolean("toggleable", false),
                         passThruEnabled = l0.optBoolean("passthrough", false),
                         isSwipeable = l0.optBoolean("swipeable", false),
@@ -467,6 +486,7 @@ object ControlFormatImporter {
                         xFrac = xFrac,
                         yFrac = yFrac,
                         sizeDp = sizeDp,
+                        sizeFracH = obj.optDouble("sizeFracH", 0.0).toFloat().coerceIn(0f, 0.8f),
                         opacity = obj.optDouble("opacity", 0.9).toFloat().coerceIn(0.1f, 1f),
                         bgColor = parseColor(obj.opt("bgColor"), Color.argb(95, 18, 22, 34)),
                         strokeColor = parseColor(obj.opt("strokeColor"), Color.argb(165, 255, 255, 255)),
@@ -540,11 +560,17 @@ object ControlFormatImporter {
             yFrac = yFrac,
             widthDp = wDp,
             heightDp = hDp,
+            widthFracH = obj.optDouble("widthFracH", 0.0).toFloat().coerceIn(0f, 0.9f),
+            heightFracH = obj.optDouble("heightFracH", 0.0).toFloat().coerceIn(0f, 0.8f),
             opacity = normOpacity,
             bgColor = parseColor(obj.opt("bgColor"), Color.argb(128, 18, 22, 34)),
+            pressedBgColor = if (obj.has("pressedBgColor")) parseColor(obj.opt("pressedBgColor"), 0) else 0,
+            toggledBgColor = if (obj.has("toggledBgColor")) parseColor(obj.opt("toggledBgColor"), 0) else 0,
+            textColor = if (obj.has("textColor")) parseColor(obj.opt("textColor"), Color.WHITE) else Color.WHITE,
             strokeColor = parseColor(obj.opt("strokeColor"), Color.argb(175, 255, 255, 255)),
             strokeWidthDp = obj.optDouble("strokeWidth", 1.5).toFloat().coerceIn(0f, 8f),
             cornerRadiusDp = obj.optDouble("cornerRadius", 12.0).toFloat().coerceIn(0f, 80f),
+            isCircle = obj.optBoolean("isCircle", false),
             isToggle = obj.optBoolean("isToggle", false),
             passThruEnabled = obj.optBoolean("passThruEnabled", false),
             isSwipeable = obj.optBoolean("isSwipeable", false),

@@ -88,9 +88,14 @@ void GameSession::tickPlayer(double seconds, bool steering) {
     // A menu that does not stop the game (the inventory) takes the keys: no walking, no jumping, but the world goes on.
     const PlayerInput input = steering ? sampleInput() : PlayerInput{};
     if (steering && services_.options.toggleSprint && !input.forward) sprintLatched_ = false;  // stopping ends a toggled sprint
-    // The game's own catch-up limit, on a server too: see kMaxTicksPerFrame (the server resets its one-position-a-tick count on
-    // client_tick_end, which goes out after every tick here).
-    for (int i = 0; i < std::min(due, kMaxTicksPerFrame); ++i) {
+    // Cap multiplayer burst catch-up to 3 ticks per frame and drain network packets between ticks so frame hiccups
+    // do not burst 10 movement packets past anti-cheat (Grim/Paper) pings or teleports and cause movement freezes.
+    const int maxTicks = remote_ ? 3 : kMaxTicksPerFrame;
+    for (int i = 0; i < std::min(due, maxTicks); ++i) {
+        if (remote_ && i > 0) {
+            pumpRemote();
+            if (!remote_ || remote_->closed()) break;
+        }
         if (remote_) remote_->releaseActions();  // (what the clicks and keys since the last tick sent: before this tick's movement)
         // ItemInHandRenderer.tick belongs to the game tick: its two heights are drawn between on that tick's partialTick_. A second accumulator of its own
         // (tickHud) fell out of step on a server, which ticks the player while the world loads, and the hand then jumped back and forth whenever it moved.

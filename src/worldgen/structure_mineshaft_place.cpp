@@ -252,9 +252,10 @@ void maybePlaceCobWeb(Ctx& ctx, float probability, int x, int y, int z) {
     }
 }
 
-void fillColumnBetween(Ctx& ctx, Block state, int x, int z, int from, int to) {
-    for (int y = from; y < to; ++y) {
-        ctx.target.set(worldX(ctx.piece, x, z), worldY(ctx.piece, y), worldZ(ctx.piece, x, z), state);
+void fillColumnBetween(Ctx& ctx, Block state, int wx, int wz, int fromWorldY, int toWorldY) {
+    for (int wy = fromWorldY; wy < toWorldY; ++wy) {
+        if (wy < ctx.chunk.y0 || wy > ctx.chunk.y1) continue;
+        ctx.target.set(wx, wy, wz, state);
     }
 }
 
@@ -263,35 +264,52 @@ void fillColumnBetween(Ctx& ctx, Block state, int x, int z, int from, int to) {
 void fillPillarDownOrChainUp(Ctx& ctx, Block state, int x, int y, int z) {
     const int wx = worldX(ctx.piece, x, z), wz = worldZ(ctx.piece, x, z), baseY = worldY(ctx.piece, y);
     if (!inside(ctx.chunk, wx, baseY, wz)) return;
-    bool down = true, up = true;
+    const auto isReplaceable = [&](Block at, bool allowLava) {
+        const std::string& name = ctx.registry.type(at).name;
+        if (!allowLava && name == "lava") return false;
+        return isAir(ctx, at) || isLiquid(ctx, at) || name == "glow_lichen" || name == "seagrass" || name == "tall_seagrass";
+    };
+    const auto canHangChainBelow = [&](Block at) {
+        if (!isFaceSturdy(ctx, at)) return false;
+        const std::string& name = ctx.registry.type(at).name;
+        return name != "sand" && name != "red_sand" && name != "gravel" && name != "suspicious_sand" && name != "suspicious_gravel";
+    };
+    bool down = true;
+    // Vanilla only considers hanging chains if baseY + 1 (where the fence goes) is itself replaceable.
+    bool up = (baseY + 1 <= ctx.chunk.y1) && isReplaceable(ctx.target.block(wx, baseY + 1, wz), true);
     for (int step = 1; down || up; ++step) {
         if (down) {
             const int wy = baseY - step;
-            const Block at = ctx.target.block(wx, wy, wz);
-            const bool replaceable = (isAir(ctx, at) || isLiquid(ctx, at) || ctx.registry.type(at).name == "glow_lichen" ||
-                                      ctx.registry.type(at).name == "seagrass" || ctx.registry.type(at).name == "tall_seagrass") &&
-                                     ctx.registry.type(at).name != "lava";
-            if (!replaceable) {
-                if (isFaceSturdy(ctx, at)) {
-                    fillColumnBetween(ctx, state, x, z, baseY - step + 1, baseY);
-                    return;
+            if (wy < ctx.chunk.y0) {
+                down = false;
+            } else {
+                const Block at = ctx.target.block(wx, wy, wz);
+                const bool replaceable = isReplaceable(at, false);
+                if (!replaceable) {
+                    if (isFaceSturdy(ctx, at)) {
+                        fillColumnBetween(ctx, state, wx, wz, baseY - step + 1, baseY);
+                        return;
+                    }
                 }
+                down = step <= kMaxPillarHeight && replaceable;
             }
-            down = step <= kMaxPillarHeight && replaceable;
         }
         if (up) {
-            const int wy = baseY + step;
-            const Block at = ctx.target.block(wx, wy, wz);
-            const bool replaceable = isAir(ctx, at) || isLiquid(ctx, at) || ctx.registry.type(at).name == "glow_lichen" ||
-                                     ctx.registry.type(at).name == "seagrass" || ctx.registry.type(at).name == "tall_seagrass";
-            if (!replaceable) {
-                if (isFaceSturdy(ctx, at)) {  // (canHangChainBelow: the block's own undersides hold a chain)
-                    ctx.target.set(wx, baseY + 1, wz, ctx.blocks.fence);
-                    fillColumnBetween(ctx, defaultState(ctx, "iron_chain"), x, z, baseY + 2, baseY + step);
-                    return;
+            const int wy = baseY + 1 + step;
+            if (wy > ctx.chunk.y1) {
+                up = false;
+            } else {
+                const Block at = ctx.target.block(wx, wy, wz);
+                const bool replaceable = isReplaceable(at, true);
+                if (!replaceable) {
+                    if (canHangChainBelow(at)) {
+                        ctx.target.set(wx, baseY + 1, wz, ctx.blocks.fence);
+                        fillColumnBetween(ctx, defaultState(ctx, "iron_chain"), wx, wz, baseY + 2, wy);
+                        return;
+                    }
                 }
+                up = step <= kMaxChainHeight && replaceable;
             }
-            up = step <= kMaxChainHeight && replaceable;
         }
     }
 }

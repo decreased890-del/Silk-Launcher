@@ -537,20 +537,51 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
                 leftArm->rotation[2] = -(std::cos(age * 0.09f) * 0.05f + 0.05f);
             }
         } else {
-            if (rightArm != nullptr) rightArm->rotation[0] = std::cos(p + kPi) * 2.0f * s * 0.5f;
-            if (leftArm != nullptr) leftArm->rotation[0] = std::cos(p) * 2.0f * s * 0.5f;
+            // HumanoidModel.setupAnim + AnimationUtils.bobArms: natural walk swing plus gentle idle breathing sway.
+            if (rightArm != nullptr) {
+                rightArm->rotation[0] = std::cos(p + kPi) * 2.0f * s * 0.5f + std::sin(age * 0.067f) * 0.05f;
+                rightArm->rotation[2] += std::cos(age * 0.09f) * 0.05f + 0.05f;
+            }
+            if (leftArm != nullptr) {
+                leftArm->rotation[0] = std::cos(p) * 2.0f * s * 0.5f - std::sin(age * 0.067f) * 0.05f;
+                leftArm->rotation[2] -= std::cos(age * 0.09f) * 0.05f + 0.05f;
+            }
         }
         if (type == "skeleton" || type == "stray" || type == "bogged" || type == "wither_skeleton") {  // AbstractSkeletonModel.holdWeaponHigh / poseRightArm: a bow is held out in front
             if (pose.mainHand == "bow") {
-                if (rightArm != nullptr) { rightArm->rotation[0] = -kPi / 2.0f; rightArm->rotation[1] = 0.0f; rightArm->rotation[2] = 0.0f; }
-                if (leftArm != nullptr) { leftArm->rotation[0] = -kPi / 2.0f; leftArm->rotation[1] = 0.3f; leftArm->rotation[2] = 0.0f; }
+                if (rightArm != nullptr) { rightArm->rotation[0] = -kPi / 2.0f + pose.headPitch * kDegrees; rightArm->rotation[1] = -0.1f + pose.headYaw * kDegrees; rightArm->rotation[2] = 0.0f; }
+                if (leftArm != nullptr) { leftArm->rotation[0] = -kPi / 2.0f + pose.headPitch * kDegrees; leftArm->rotation[1] = 0.4f + pose.headYaw * kDegrees; leftArm->rotation[2] = 0.0f; }
             }
         }
-        if (type == "spider" || type == "cave_spider") {  // SpiderModel.setupAnim: the legs step as the spider walks
-            const char* legs[8] = {"leg1", "leg2", "leg3", "leg4", "leg5", "leg6", "leg7", "leg8"};
-            for (int i = 0; i < 8; ++i) {
-                if (EntityPart* leg = model.find(legs[i])) leg->rotation[0] = (i % 2 == 0 ? swingA : swingB);
+    }
+    // SpiderModel.setupAnim (outside kind=='a'/'b' because spiders use kind=='s'): vanilla 8-leg alternating Y-stride & Z-lift.
+    if (type == "spider" || type == "cave_spider") {
+        const float y0 = -(std::cos(p * 2.0f + 0.0f) * 0.4f) * s;
+        const float y1 = -(std::cos(p * 2.0f + kPi) * 0.4f) * s;
+        const float y2 = -(std::cos(p * 2.0f + kPi * 0.5f) * 0.4f) * s;
+        const float y3 = -(std::cos(p * 2.0f + kPi * 1.5f) * 0.4f) * s;
+        const float z0 = std::abs(std::sin(p + 0.0f) * 0.4f) * s;
+        const float z1 = std::abs(std::sin(p + kPi) * 0.4f) * s;
+        const float z2 = std::abs(std::sin(p + kPi * 0.5f) * 0.4f) * s;
+        const float z3 = std::abs(std::sin(p + kPi * 1.5f) * 0.4f) * s;
+        const auto setLeg = [&](const char* name, float baseY, float baseZ, float dy, float dz) {
+            if (EntityPart* leg = model.find(name)) {
+                leg->rotation[1] = baseY + dy;
+                leg->rotation[2] = baseZ + dz;
             }
+        };
+        setLeg("right_hind_leg",         kPi * 0.25f,  -kPi * 0.25f,  y0,  z0);
+        setLeg("left_hind_leg",         -kPi * 0.25f,   kPi * 0.25f, -y0, -z0);
+        setLeg("right_middle_hind_leg",  kPi * 0.125f, -0.58119464f,  y1,  z1);
+        setLeg("left_middle_hind_leg",  -kPi * 0.125f,  0.58119464f, -y1, -z1);
+        setLeg("right_middle_front_leg",-kPi * 0.125f, -0.58119464f,  y2,  z2);
+        setLeg("left_middle_front_leg",  kPi * 0.125f,  0.58119464f, -y2, -z2);
+        setLeg("right_front_leg",       -kPi * 0.25f,  -kPi * 0.25f,  y3,  z3);
+        setLeg("left_front_leg",         kPi * 0.25f,   kPi * 0.25f, -y3, -z3);
+        // Fallback for older leg1..leg8 naming if present.
+        const char* legacyLegs[8] = {"leg1", "leg2", "leg3", "leg4", "leg5", "leg6", "leg7", "leg8"};
+        for (int i = 0; i < 8; ++i) {
+            if (EntityPart* leg = model.find(legacyLegs[i])) leg->rotation[1] += (i % 2 == 0 ? y0 : -y0);
         }
     }
     animateMobModel(type, model, pose);

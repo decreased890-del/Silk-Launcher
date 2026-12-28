@@ -81,11 +81,17 @@ data class MojoControlButton(
     val yFrac: Float = 0.5f,          // fallback center Y (0..1) when dynamicY is empty
     val widthDp: Float = 56f,
     val heightDp: Float = 56f,
+    val widthFracH: Float = 0f,       // optional screen-height fraction (> 0 overrides widthDp for 1:1 Horizon/Goy fidelity)
+    val heightFracH: Float = 0f,      // optional screen-height fraction (> 0 overrides heightDp for 1:1 Horizon/Goy fidelity)
     val opacity: Float = 1.0f,        // 0.05..1.0 per-button opacity multiplier
     val bgColor: Int = Color.argb(128, 18, 22, 34),
+    val pressedBgColor: Int = 0,      // optional ARGB when pressed (0 = default highlight)
+    val toggledBgColor: Int = 0,      // optional ARGB when toggled ON (0 = default highlight)
+    val textColor: Int = Color.WHITE, // label ARGB color
     val strokeColor: Int = Color.argb(175, 255, 255, 255),
     val strokeWidthDp: Float = 1.5f,
     val cornerRadiusDp: Float = 12f,
+    val isCircle: Boolean = false,    // true for circular/oval buttons (Horizon shape == 2)
     val isToggle: Boolean = false,
     val passThruEnabled: Boolean = false,
     val isSwipeable: Boolean = false,
@@ -103,8 +109,16 @@ data class MojoControlButton(
     fun activeKeycodes(): List<Int> = keycodes.filter { it != 0 }
 
     fun resolveRectPx(screenW: Float, screenH: Float, density: Float, globalScale: Float): FloatArray {
-        val w = (widthDp * density * globalScale).coerceAtLeast(24f * density)
-        val h = (heightDp * density * globalScale).coerceAtLeast(20f * density)
+        val w = if (widthFracH > 0f) {
+            (widthFracH * screenH * globalScale).coerceAtLeast(18f * density)
+        } else {
+            (widthDp * density * globalScale).coerceAtLeast(24f * density)
+        }
+        val h = if (heightFracH > 0f) {
+            (heightFracH * screenH * globalScale).coerceAtLeast(16f * density)
+        } else {
+            (heightDp * density * globalScale).coerceAtLeast(20f * density)
+        }
         val fallbackLeft = xFrac * screenW - w * 0.5f
         val fallbackTop = yFrac * screenH - h * 0.5f
         val vars = ControlExpression.Vars(screenW, screenH, w, h, margin = 8f * density, preferredScale = globalScale)
@@ -129,11 +143,17 @@ data class MojoControlButton(
         put("yFrac", yFrac.toDouble())
         put("width", (widthDp * scaledAt / 100f).toDouble())
         put("height", (heightDp * scaledAt / 100f).toDouble())
+        if (widthFracH > 0f) put("widthFracH", widthFracH.toDouble())
+        if (heightFracH > 0f) put("heightFracH", heightFracH.toDouble())
         put("opacity", opacity.toDouble())
         put("bgColor", bgColor)
+        if (pressedBgColor != 0) put("pressedBgColor", pressedBgColor)
+        if (toggledBgColor != 0) put("toggledBgColor", toggledBgColor)
+        if (textColor != Color.WHITE) put("textColor", textColor)
         put("strokeColor", strokeColor)
         put("strokeWidth", strokeWidthDp.toDouble())
         put("cornerRadius", cornerRadiusDp.toDouble())
+        if (isCircle) put("isCircle", true)
         put("isToggle", isToggle)
         put("passThruEnabled", passThruEnabled)
         put("isSwipeable", isSwipeable)
@@ -175,6 +195,7 @@ data class MojoControlJoystick(
     val xFrac: Float = 0.145f,
     val yFrac: Float = 0.72f,
     val sizeDp: Float = 152f,
+    val sizeFracH: Float = 0f,        // optional screen-height fraction (> 0 overrides sizeDp)
     val opacity: Float = 0.9f,
     val bgColor: Int = Color.argb(95, 18, 22, 34),
     val strokeColor: Int = Color.argb(165, 255, 255, 255),
@@ -186,7 +207,11 @@ data class MojoControlJoystick(
     val displayInMenu: Boolean = false
 ) {
     fun resolveRectPx(screenW: Float, screenH: Float, density: Float, globalScale: Float): FloatArray {
-        val sz = (sizeDp * density * globalScale).coerceAtLeast(80f * density)
+        val sz = if (sizeFracH > 0f) {
+            (sizeFracH * screenH * globalScale).coerceAtLeast(64f * density)
+        } else {
+            (sizeDp * density * globalScale).coerceAtLeast(80f * density)
+        }
         val fallbackLeft = xFrac * screenW - sz * 0.5f
         val fallbackTop = yFrac * screenH - sz * 0.5f
         val vars = ControlExpression.Vars(screenW, screenH, sz, sz, margin = 8f * density, preferredScale = globalScale)
@@ -208,6 +233,7 @@ data class MojoControlJoystick(
         put("yFrac", yFrac.toDouble())
         put("width", (sizeDp * scaledAt / 100f).toDouble())
         put("height", (sizeDp * scaledAt / 100f).toDouble())
+        if (sizeFracH > 0f) put("sizeFracH", sizeFracH.toDouble())
         put("opacity", opacity.toDouble())
         put("bgColor", bgColor)
         put("strokeColor", strokeColor)

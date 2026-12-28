@@ -846,16 +846,16 @@ StyledText MultiplayerClient::decoratedName(const std::string& name) const {
     const TeamInfo* team = teamOfPlayer(name);
     StyledText out;
     if (team == nullptr) {
-        out.push_back(TextSpan{name});
+        appendLegacyStyled(name, TextSpan{}, out);
         return out;
     }
     out = team->prefix;
-    TextSpan span{name};
+    TextSpan span;
     if (team->color >= 0 && team->color < 16) {
         span.rgb = formattingColor(team->color);
         span.hasColor = true;
     }
-    out.push_back(std::move(span));
+    appendLegacyStyled(name, span, out);
     out.insert(out.end(), team->suffix.begin(), team->suffix.end());
     return out;
 }
@@ -1133,8 +1133,20 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             ack.f32(now.yaw);
             ack.f32(now.pitch);
             connection_.send(0, ack.data);
+            // Vanilla ClientPacketListener.handleMovePlayer also follows immediately with PosRot (packet 31, onGround=false)
+            // so Paper/Grim/ViaVersion servers exit awaitingPositionFromClient immediately instead of rubberbanding/freezing movement.
+            Writer confirm;
+            confirm.f64(now.x);
+            confirm.f64(now.y);
+            confirm.f64(now.z);
+            confirm.f32(now.yaw);
+            confirm.f32(now.pitch);
+            confirm.u8(0);
+            connection_.send(31, confirm.data);
             last_ = now;
             haveLast_ = true;
+            lastOnGround_ = false;
+            lastHorizontal_ = false;
             positionReminder_ = 0;
             break;
         }
@@ -1787,7 +1799,7 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             break;
         }
         // The scoreboard: what a server's sidebar, its hearts and numbers
-        // and its per-player scores are made of. Everything after the part that is shown (the criteria, the render type, a number format) is left unread.
+        // and its per-player scores are made of, including modern 1.20.3+ / 26.3 optional display components and number formats.
         case 108: {  // set_objective: the name, then the method (0 add, 2 change, 1 remove)
             const std::string name = r.string();
             const int method = r.u8();
@@ -1798,9 +1810,31 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             }
             ObjectiveInfo& objective = objectives_[name];
             objective.display = readComponent(r);
+            (void)r.varint();  // renderType (0=integer, 1=hearts)
+            objective.numberFormat = ScoreNumberFormat{};
+            if (r.ok && r.left() > 0 && r.boolean()) {
+                const int fmtType = r.varint();
+                if (fmtType == 0) {
+                    objective.numberFormat.kind = ScoreNumberFormat::Kind::Blank;
+                } else if (fmtType == 1) {
+                    objective.numberFormat.kind = ScoreNumberFormat::Kind::Styled;
+                    NbtTag styleTag = readNetworkNbt(r);
+                    if (styleTag.type == NbtTag::Type::Compound) {
+                        NbtTag dummy;
+                        dummy.type = NbtTag::Type::String;
+                        dummy.text = "0";
+                        styleTag.fields.emplace_back("text", std::move(dummy));
+                        const StyledText styled = componentToStyled(styleTag);
+                        if (!styled.empty()) objective.numberFormat.style = styled.front();
+                    }
+                } else if (fmtType == 2) {
+                    objective.numberFormat.kind = ScoreNumberFormat::Kind::Fixed;
+                    objective.numberFormat.fixed = readComponent(r);
+                }
+            }
             break;
         }
-        case 112: {  // set_score: the owner, the objective, the value
+        case 112: {  // set_score: the owner, the objective, the value, optional display component, optional number format
             const std::string owner = r.string();
             const std::string objective = r.string();
             const long value = r.varint();
@@ -1808,6 +1842,36 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             ScoreEntry& score = objectives_[objective].scores[owner];
             score.owner = owner;
             score.value = value;
+            score.hasDisplay = false;
+            score.display.clear();
+            score.numberFormat = ScoreNumberFormat{};
+            if (r.left() > 0) {
+                const bool hasDisplay = r.boolean();
+                if (hasDisplay && r.ok) {
+                    score.display = readComponent(r);
+                    score.hasDisplay = true;
+                }
+                if (r.ok && r.left() > 0 && r.boolean()) {
+                    const int fmtType = r.varint();
+                    if (fmtType == 0) {
+                        score.numberFormat.kind = ScoreNumberFormat::Kind::Blank;
+                    } else if (fmtType == 1) {
+                        score.numberFormat.kind = ScoreNumberFormat::Kind::Styled;
+                        NbtTag styleTag = readNetworkNbt(r);
+                        if (styleTag.type == NbtTag::Type::Compound) {
+                            NbtTag dummy;
+                            dummy.type = NbtTag::Type::String;
+                            dummy.text = "0";
+                            styleTag.fields.emplace_back("text", std::move(dummy));
+                            const StyledText styled = componentToStyled(styleTag);
+                            if (!styled.empty()) score.numberFormat.style = styled.front();
+                        }
+                    } else if (fmtType == 2) {
+                        score.numberFormat.kind = ScoreNumberFormat::Kind::Fixed;
+                        score.numberFormat.fixed = readComponent(r);
+                    }
+                }
+            }
             break;
         }
         case 80: {  // reset_score: the owner, then one objective or (no objective) all of them

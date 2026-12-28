@@ -317,27 +317,44 @@ class TouchControlsOverlayView @JvmOverloads constructor(
         // Draw Buttons & Drawer Triggers
         for (btn in liveButtons) {
             val c = btn.config
-            val active = pressedButtonIds.contains(c.id) || toggledButtons.contains(c.id) || (btn.isDrawerToggle && openDrawers.contains(btn.drawerId))
-            val alpha = (globalAlpha * c.opacity).coerceIn(0.08f, 1f)
-            val radius = min(c.cornerRadiusDp * dp, min(btn.rect.width(), btn.rect.height()) * 0.5f)
+            val isPressed = pressedButtonIds.contains(c.id)
+            val isToggled = toggledButtons.contains(c.id) || (btn.isDrawerToggle && openDrawers.contains(btn.drawerId))
+            val active = isPressed || isToggled
+            val alpha = (globalAlpha * c.opacity).coerceIn(0.05f, 1f)
+            val halfMin = min(btn.rect.width(), btn.rect.height()) * 0.5f
+            val radius = if (c.isCircle) halfMin else min(c.cornerRadiusDp * dp, halfMin)
 
-            val baseBg = if (active) {
-                Color.argb(200, 238, 174, 78)
-            } else {
-                c.bgColor
+            val baseBg = when {
+                isPressed && c.pressedBgColor != 0 -> c.pressedBgColor
+                isToggled && c.toggledBgColor != 0 -> c.toggledBgColor
+                active -> Color.argb(200, 238, 174, 78)
+                else -> c.bgColor
             }
             fillPaint.color = scaleAlpha(baseBg, alpha)
-            canvas.drawRoundRect(btn.rect, radius, radius, fillPaint)
+            if (radius <= 0.5f) {
+                canvas.drawRect(btn.rect, fillPaint)
+            } else {
+                canvas.drawRoundRect(btn.rect, radius, radius, fillPaint)
+            }
 
             if (c.strokeWidthDp > 0.05f) {
                 strokePaint.strokeWidth = c.strokeWidthDp * dp
-                strokePaint.color = scaleAlpha(if (active) Color.rgb(255, 236, 190) else c.strokeColor, alpha)
-                canvas.drawRoundRect(btn.rect, radius, radius, strokePaint)
+                strokePaint.color = scaleAlpha(if (active && c.pressedBgColor == 0 && c.toggledBgColor == 0) Color.rgb(255, 236, 190) else c.strokeColor, alpha)
+                if (radius <= 0.5f) {
+                    canvas.drawRect(btn.rect, strokePaint)
+                } else {
+                    canvas.drawRoundRect(btn.rect, radius, radius, strokePaint)
+                }
             }
 
-            // Label
-            textPaint.color = scaleAlpha(if (active) Color.rgb(26, 18, 8) else Color.WHITE, (alpha * 1.15f).coerceAtMost(1f))
-            val targetText = min(btn.rect.height() * 0.38f, 13.5f * dp)
+            // Label: keep crisp luminance contrast against pressed/toggled/default background
+            val labelBaseColor = if (active && c.pressedBgColor == 0 && c.toggledBgColor == 0) {
+                Color.rgb(26, 18, 8)
+            } else {
+                c.textColor
+            }
+            textPaint.color = scaleAlpha(labelBaseColor, (alpha * 1.2f).coerceIn(0.35f, 1f))
+            val targetText = min(btn.rect.height() * 0.36f, 13.5f * dp)
             textPaint.textSize = targetText.coerceAtLeast(8.5f * dp)
             val fm = textPaint.fontMetrics
             val ty = btn.rect.centerY() - (fm.ascent + fm.descent) * 0.5f

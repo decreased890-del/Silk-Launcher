@@ -299,7 +299,13 @@ void Mobs::naturalSpawning(const MobTick& in) {
                 y = 40 + randomInt(60);
             } else {
                 const int top = host_.surfaceY ? host_.surfaceY(x, z) : 80;
-                y = kMinY + 1 + randomInt(std::max(2, top + 2 - kMinY));  // (anywhere under the surface: a cave is as good as a field)
+                if (category == SpawnCategory::Creature) {
+                    y = top;  // Surface animals spawn on the grass/surface layer rather than wasting rolls inside underground stone.
+                } else if (category == SpawnCategory::Monster && randomInt(3) == 0) {
+                    y = top;  // Give surface night spawns a healthy vanilla share alongside cave spawns.
+                } else {
+                    y = kMinY + 1 + randomInt(std::max(2, top + 2 - kMinY));
+                }
             }
             if (water && !registry.state(level.block(x, y, z)).has(kStateWater)) continue;
             const double dx = x + 0.5 - in.player[0], dy = static_cast<double>(y) - in.player[1], dz = z + 0.5 - in.player[2];
@@ -310,7 +316,8 @@ void Mobs::naturalSpawning(const MobTick& in) {
         return false;
     };
     const auto attempt = [&](SpawnCategory category) {
-        if (alive[static_cast<std::size_t>(category)] >= kCategoryCap[static_cast<std::size_t>(category)] * spawnable / kCapAreaChunks) return false;
+        const int scaledCap = std::max(kCategoryCap[static_cast<std::size_t>(category)] / 2, kCategoryCap[static_cast<std::size_t>(category)] * spawnable / kCapAreaChunks);
+        if (alive[static_cast<std::size_t>(category)] >= scaledCap) return false;
         int x = 0, y = 0, z = 0;
         if (!pickPos(category, x, y, z)) return false;
         const std::vector<SpawnChoice>* list = spawnList(in, category, x, y, z);
@@ -319,8 +326,8 @@ void Mobs::naturalSpawning(const MobTick& in) {
         const int count = choice.minGroup + randomInt(choice.maxGroup - choice.minGroup + 1);
         return spawnGroup(choice.id, count, x, y, z, in, category) > 0;
     };
-    // Monsters: while the cap (scaled by the spawnable chunks) has room, a few packs are tried every other tick; the first that finds a place stops the go.
-    if (in.spawnMonsters && in.difficulty > 0 && in.playerTargetable && tickCount_ % 2 == 0) {
+    // Monsters spawn in Creative too (just like vanilla Minecraft Java) — they only skip aggroing creative players.
+    if (in.spawnMonsters && in.difficulty > 0 && tickCount_ % 2 == 0) {
         for (int tries = 0; tries < 3; ++tries) {
             if (attempt(SpawnCategory::Monster)) break;
         }

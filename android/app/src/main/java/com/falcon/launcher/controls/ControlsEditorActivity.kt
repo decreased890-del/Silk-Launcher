@@ -601,13 +601,17 @@ class ControlsEditorActivity : AppCompatActivity() {
         }
 
         private fun drawBtnRect(canvas: Canvas, btn: MojoControlButton, rect: RectF, label: String, isSel: Boolean, dimmed: Boolean = false) {
-            val radius = min(btn.cornerRadiusDp * dp, min(rect.width(), rect.height()) * 0.5f)
+            val halfMin = min(rect.width(), rect.height()) * 0.5f
+            val radius = if (btn.isCircle) halfMin else min(btn.cornerRadiusDp * dp, halfMin)
             val alphaMult = if (dimmed) 0.25f else 1f
             fillPaint.color = Color.argb((Color.alpha(btn.bgColor) * alphaMult).toInt(), Color.red(btn.bgColor), Color.green(btn.bgColor), Color.blue(btn.bgColor))
-            canvas.drawRoundRect(rect, radius, radius, fillPaint)
-            strokePaint.color = if (isSel) Color.parseColor("#F5C26B") else btn.strokeColor
-            strokePaint.strokeWidth = (if (isSel) 2.5f else btn.strokeWidthDp) * dp
-            canvas.drawRoundRect(rect, radius, radius, strokePaint)
+            if (radius <= 0.5f) canvas.drawRect(rect, fillPaint) else canvas.drawRoundRect(rect, radius, radius, fillPaint)
+            if (isSel || btn.strokeWidthDp > 0.05f) {
+                strokePaint.color = if (isSel) Color.parseColor("#F5C26B") else btn.strokeColor
+                strokePaint.strokeWidth = (if (isSel) 2.5f else btn.strokeWidthDp) * dp
+                if (radius <= 0.5f) canvas.drawRect(rect, strokePaint) else canvas.drawRoundRect(rect, radius, radius, strokePaint)
+            }
+            textPaint.color = btn.textColor
             textPaint.textSize = min(rect.height() * 0.36f, 13f * dp).coerceAtLeast(8.5f * dp)
             textPaint.alpha = (255 * alphaMult).toInt()
             val fm = textPaint.fontMetrics
