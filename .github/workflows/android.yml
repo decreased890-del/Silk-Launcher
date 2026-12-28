@@ -102,10 +102,25 @@ jobs:
             exit 1
           fi
 
+      - name: Verify APK Contents
+        run: |
+          python3 - <<'PY'
+          import zipfile, sys
+          apk = "android/app/build/outputs/apk/release/app-release.apk"
+          with zipfile.ZipFile(apk) as z:
+              names = set(z.namelist())
+              assert "lib/arm64-v8a/libfalcon_android.so" in names, "missing arm64-v8a .so"
+              assert "lib/x86_64/libfalcon_android.so" in names, "missing x86_64 .so"
+              html = z.read("assets/launcher/index.html").decode("utf-8", errors="replace")
+              assert "Continue with Offline Account" in html, "offline UI missing in APK index.html!"
+              assert "Falcon needs a Microsoft account" not in html, "stale SignIn text still in APK!"
+              print(f"::notice title=ApkVerified::Verified APK ({len(html)} bytes index.html, offline UI present, arm64-v8a + x86_64 .so present)")
+          PY
+
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: FalconLauncher-Android-release
+          name: FalconLauncher-Android-1.5.1
           path: android/app/build/outputs/apk/release/*.apk
 
       - name: Publish Direct Download APK Release
@@ -114,13 +129,28 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           RELEASE_APK="android/app/build/outputs/apk/release/app-release.apk"
-          cp "$RELEASE_APK" /tmp/FalconLauncher-Android-release.apk
-          TAG="android-latest"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" /tmp/FalconLauncher-Android-release.apk --clobber
+          VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' android/app/build.gradle.kts | head -n1)
+          SHORT_SHA="${GITHUB_SHA::7}"
+          VERSIONED_NAME="FalconLauncher-Android-${VERSION}-${SHORT_SHA}.apk"
+          cp "$RELEASE_APK" "/tmp/${VERSIONED_NAME}"
+          cp "$RELEASE_APK" "/tmp/FalconLauncher-Android-release.apk"
+
+          VERSION_TAG="android-v${VERSION}"
+          if gh release view "$VERSION_TAG" >/dev/null 2>&1; then
+            gh release upload "$VERSION_TAG" "/tmp/${VERSIONED_NAME}" --clobber
           else
-            gh release create "$TAG" /tmp/FalconLauncher-Android-release.apk \
+            gh release create "$VERSION_TAG" "/tmp/${VERSIONED_NAME}" \
+              --title "Falcon Launcher Android v${VERSION}" \
+              --notes "Android build v${VERSION} (${SHORT_SHA}, arm64-v8a + x86_64) of Falcon Launcher with Offline Account support on the first screen + bundled Falcon C++20 Minecraft: Java Edition (26.4) client and customizable touch controls." \
+              --prerelease
+          fi
+
+          LATEST_TAG="android-latest"
+          if gh release view "$LATEST_TAG" >/dev/null 2>&1; then
+            gh release upload "$LATEST_TAG" "/tmp/FalconLauncher-Android-release.apk" "/tmp/${VERSIONED_NAME}" --clobber
+          else
+            gh release create "$LATEST_TAG" "/tmp/FalconLauncher-Android-release.apk" "/tmp/${VERSIONED_NAME}" \
               --title "Falcon Launcher Android (Latest Build)" \
-              --notes "Latest automated Android build (arm64-v8a + x86_64) of Falcon Launcher + bundled Falcon C++20 Minecraft: Java Edition (26.4) client with customizable touch controls." \
+              --notes "Latest automated Android build (arm64-v8a + x86_64) of Falcon Launcher + bundled Falcon C++20 Minecraft: Java Edition (26.4) client with Offline Account & customizable touch controls." \
               --prerelease
           fi

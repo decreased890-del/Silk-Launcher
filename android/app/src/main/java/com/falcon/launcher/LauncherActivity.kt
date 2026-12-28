@@ -20,6 +20,7 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.pm.PackageInfoCompat
 import androidx.webkit.WebViewAssetLoader
 import com.falcon.launcher.controls.ControlsEditorActivity
 import com.falcon.launcher.controls.TouchLayoutConfig
