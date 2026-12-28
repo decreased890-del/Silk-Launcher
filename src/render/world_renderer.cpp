@@ -885,6 +885,8 @@ void WorldRenderer::arenaCompact(std::size_t newCapacity) {
         s->arenaBase = at;
         at += s->arenaVerts;
     }
+    gl::BindBuffer(gl::COPY_READ_BUFFER, 0);
+    gl::BindBuffer(gl::COPY_WRITE_BUFFER, 0);
     gl::DeleteBuffers(1, &arenaBuffer_);
     arenaBuffer_ = packed;
     if (idArenaBuffer_ != 0) {  // the pack's ids follow the same sections to the same places
@@ -899,6 +901,8 @@ void WorldRenderer::arenaCompact(std::size_t newCapacity) {
                                   static_cast<gl::GLintptr>(idAt * sizeof(std::uint16_t)), static_cast<gl::GLsizeiptr>(live[i]->arenaVerts * sizeof(std::uint16_t)));
             idAt += live[i]->arenaVerts;
         }
+        gl::BindBuffer(gl::COPY_READ_BUFFER, 0);
+        gl::BindBuffer(gl::COPY_WRITE_BUFFER, 0);
         gl::DeleteBuffers(1, &idArenaBuffer_);
         idArenaBuffer_ = packedId;
     }
@@ -910,8 +914,13 @@ void WorldRenderer::arenaCompact(std::size_t newCapacity) {
 // Gives the memory of the buffer back when the world got much smaller (a lower render distance, or the player moved on): the driver
 // keeps the whole buffer in system memory as well, so a buffer that stays at its largest size keeps all that RAM for nothing.
 void WorldRenderer::arenaMaybeShrink() {
+#ifdef __ANDROID__
+    constexpr std::size_t kStep = 512u * 1024u;      // vertices: 10 MB
+    constexpr std::size_t kMinimum = 512u * 1024u;   // match Android initial size
+#else
     constexpr std::size_t kStep = 2u * 1024u * 1024u;  // vertices: 40 MB
     constexpr std::size_t kMinimum = 2u * 1024u * 1024u;  // match initial size
+#endif
     if (arenaCapacity_ <= kMinimum || arenaUsed_ < arenaDead_) return;
     const std::size_t live = arenaUsed_ - arenaDead_;
     if (live * 3 > arenaCapacity_ * 2) return;  // still more than 2/3 full: leave it (was 1/2)
@@ -924,9 +933,13 @@ void WorldRenderer::arenaMaybeShrink() {
 }
 
 void WorldRenderer::arenaGrow(std::size_t needed) {
-    // A quarter more each time (and at least what is needed, in steps of 40 MB), not twice as much: the buffer is a big part of the
+    // A quarter more each time (and at least what is needed), not twice as much: the buffer is a big part of the
     // game's memory and a doubled one is half empty.
+#ifdef __ANDROID__
+    constexpr std::size_t kStep = 512u * 1024u;      // 10 MB steps on mobile unified RAM
+#else
     constexpr std::size_t kStep = 2u * 1024u * 1024u;
+#endif
     // (on Direct3D 9 a grow copies everything on this thread and uploads it again, so it grows by half, to do it less often)
     const std::size_t extra = arenaCapacity_ / (gfxActiveApi() == GraphicsApi::Direct3D9 ? 2 : 4);
     std::size_t newCapacity = std::max<std::size_t>(arenaCapacity_ + extra, arenaUsed_ + needed);
@@ -937,6 +950,8 @@ void WorldRenderer::arenaGrow(std::size_t needed) {
     gl::BufferData(gl::COPY_WRITE_BUFFER, static_cast<gl::GLsizeiptr>(newCapacity * sizeof(MeshVertex)), nullptr, gl::STATIC_DRAW);
     gl::BindBuffer(gl::COPY_READ_BUFFER, arenaBuffer_);
     gl::CopyBufferSubData(gl::COPY_READ_BUFFER, gl::COPY_WRITE_BUFFER, 0, 0, static_cast<gl::GLsizeiptr>(arenaUsed_ * sizeof(MeshVertex)));
+    gl::BindBuffer(gl::COPY_READ_BUFFER, 0);
+    gl::BindBuffer(gl::COPY_WRITE_BUFFER, 0);
     gl::DeleteBuffers(1, &arenaBuffer_);
     arenaBuffer_ = bigger;
     arenaCapacity_ = newCapacity;
@@ -1394,7 +1409,13 @@ void WorldRenderer::uploadMesh(MeshResult&& result) {
     // the draws already queued. Writing straight into the arena made the driver wait for every frame in flight that was still drawing from it: with
     // vsync that is one frame, without it (hundreds of fps) a queue of them, and each upload became a stall.
     const auto bytes = static_cast<gl::GLsizeiptr>(verts) * static_cast<gl::GLsizeiptr>(sizeof(MeshVertex));
+#ifdef __ANDROID__
+    // Mobile GPUs (Mali / Adreno / PowerVR) use unified memory: direct glBufferSubData avoids
+    // staging-buffer duplication and Mali glCopyBufferSubData driver hazards.
+    const bool directUpload = true;
+#else
     static const bool directUpload = std::getenv("FALCON_DIRECT_UPLOAD") != nullptr;  // (the old way, to compare)
+#endif
     gl::BindBuffer(gl::ARRAY_BUFFER, arenaBuffer_);
     if (directUpload || appendOnly) {  // (Direct3D 9 has no GPU copy between buffers: a staging buffer only adds a CPU copy)
         gl::BufferSubData(gl::ARRAY_BUFFER, static_cast<gl::GLintptr>(s.arenaBase) * static_cast<gl::GLintptr>(sizeof(MeshVertex)), bytes, result.vertices.data());

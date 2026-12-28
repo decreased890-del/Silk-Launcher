@@ -718,6 +718,12 @@ std::string App::handleMessage(const std::string& message) {
                 const std::size_t lineStart = text.find('\n');
                 if (lineStart != std::string::npos) text.erase(0, lineStart + 1);  // (starts on a whole line)
             }
+#ifdef __ANDROID__
+            std::string exitInfo;
+            if (readFile(dataRoot() / "logs" / "android_exit_info.log", exitInfo) && !exitInfo.empty()) {
+                text += exitInfo;
+            }
+#endif
         }
         return ok(json{{"text", text}});
     }

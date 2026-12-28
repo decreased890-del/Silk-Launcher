@@ -3,6 +3,7 @@
 // The small things the parts of GameSession share (game_session*.cpp): the length of a tick, a printf into a string, a little statistics, the light a held item gives.
 #include "falcon/game/fps_test.hpp"
 #include "falcon/game/game_session.hpp"
+#include "falcon/platform/system_info.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -53,7 +54,9 @@ inline unsigned workerCount() {
 #ifdef __ANDROID__
     // Mobile SoCs share RAM across CPU/GPU and have strict LMK budgets; keep concurrent chunk
     // generation workers modest so peak working memory stays low after joining a world.
-    return std::clamp(cores / 2u, 1u, 3u);
+    const std::uint64_t ram = systemInfo().totalMemory;
+    const unsigned cap = (ram > 0 && ram <= 4800ULL * 1024ULL * 1024ULL) ? 2u : 3u;
+    return std::clamp(cores / 2u, 1u, cap);
 #else
     if (fps_test::useAllCores()) return std::clamp(cores, 3u, 32u);
     const unsigned leave = cores >= 6 ? 2u : (cores >= 2 ? 1u : 0u);
@@ -65,7 +68,9 @@ inline unsigned workerCount() {
 inline unsigned loadWorkerCount() {
     const unsigned cores = logicalCores();
 #ifdef __ANDROID__
-    return std::clamp(cores / 2u, 2u, 4u);
+    const std::uint64_t ram = systemInfo().totalMemory;
+    const unsigned cap = (ram > 0 && ram <= 4800ULL * 1024ULL * 1024ULL) ? 2u : 3u;
+    return std::clamp(cores / 2u, 2u, cap);
 #else
     if (fps_test::useAllCores()) return std::clamp(cores, 3u, 32u);
     return std::clamp(std::max(cores > 1 ? cores - 1 : 1u, std::min(cores, 2u)), workerCount(), 32u);
@@ -77,7 +82,9 @@ inline unsigned loadWorkerCount() {
 inline unsigned lodWorkerCount() {
     const unsigned cores = logicalCores();
 #ifdef __ANDROID__
-    return std::clamp(cores / 2u, 1u, 3u);
+    const std::uint64_t ram = systemInfo().totalMemory;
+    const unsigned cap = (ram > 0 && ram <= 4800ULL * 1024ULL * 1024ULL) ? 2u : 3u;
+    return std::clamp(cores / 2u, 1u, cap);
 #else
     if (fps_test::useAllCores()) return std::clamp(cores, 3u, 32u);
     return std::clamp(cores > 1 ? cores - 1 : 1u, workerCount(), 32u);

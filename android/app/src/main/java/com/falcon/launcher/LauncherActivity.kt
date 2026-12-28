@@ -1,9 +1,13 @@
 package com.falcon.launcher
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.app.Dialog
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -26,7 +30,11 @@ import com.falcon.launcher.controls.ControlsEditorActivity
 import com.falcon.launcher.controls.TouchLayoutConfig
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.nio.charset.StandardCharsets
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 
 class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks {
@@ -37,6 +45,8 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
     private val rpcExecutor = Executors.newSingleThreadExecutor()
 
     private val gameLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (::webView.isInitialized) webView.onResume()
+        recordAndroidGameExitReasons()
         NativeBridge.nativeLauncherNotifyGameExited()
     }
 
@@ -78,6 +88,7 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
 
         val dataDir = NativeBridge.falconDataDir(this).absolutePath
         val cacheDir = (externalCacheDir ?: cacheDir).absolutePath
+        recordAndroidGameExitReasons()
         NativeBridge.nativeInitHost(dataDir, cacheDir, NativeBridge.DefaultHostCallbacks(this))
 
         val mock = intent.getBooleanExtra("mock", false)
@@ -329,11 +340,65 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
                 putExtra(GameActivity.EXTRA_ACCESS_TOKEN, accessToken)
             }
             runOnUiThread {
+                if (::webView.isInitialized) {
+                    webView.clearCache(false)
+                    webView.onPause()
+                }
                 gameLauncher.launch(intent)
             }
             ""
         } catch (t: Throwable) {
             t.message ?: "Failed to launch Falcon client activity"
+        }
+    }
+
+    private fun recordAndroidGameExitReasons() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        runCatching {
+            val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
+            val reasons = am.getHistoricalProcessExitReasons(packageName, 0, 8)
+            val gameExits = reasons.filter { it.processName.endsWith(":game") }
+            if (gameExits.isEmpty()) return
+            val logsDir = File(NativeBridge.falconDataDir(this), "logs")
+            logsDir.mkdirs()
+            val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+            val sb = StringBuilder()
+            sb.append("\n---- Android OS process exit history (:game) ----\n")
+            for (info in gameExits.take(3)) {
+                val reasonName = when (info.reason) {
+                    ApplicationExitInfo.REASON_EXIT_SELF -> "EXIT_SELF"
+                    ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED"
+                    ApplicationExitInfo.REASON_LOW_MEMORY -> "LOW_MEMORY (OOM / LMK)"
+                    ApplicationExitInfo.REASON_CRASH -> "CRASH (Java/Kotlin)"
+                    ApplicationExitInfo.REASON_CRASH_NATIVE -> "CRASH_NATIVE (SIGSEGV/SIGABRT)"
+                    ApplicationExitInfo.REASON_ANR -> "ANR"
+                    ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "INIT_FAILURE"
+                    ApplicationExitInfo.REASON_USER_REQUESTED -> "USER_REQUESTED"
+                    ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "EXCESSIVE_RESOURCE_USAGE"
+                    else -> "REASON_${info.reason}"
+                }
+                val ts = fmt.format(Date(info.timestamp))
+                val pssMb = info.pss / 1024.0
+                val rssMb = info.rss / 1024.0
+                sb.append(String.format(
+                    Locale.US,
+                    "%s  pid=%d  reason=%s  status=%d  pss=%.1f MB  rss=%.1f MB  desc=%s\n",
+                    ts, info.pid, reasonName, info.status, pssMb, rssMb, info.description ?: ""
+                ))
+                if (info.reason == ApplicationExitInfo.REASON_CRASH_NATIVE || info.reason == ApplicationExitInfo.REASON_CRASH) {
+                    runCatching {
+                        info.traceInputStream?.bufferedReader()?.use { reader ->
+                            var lines = 0
+                            while (lines < 35) {
+                                val line = reader.readLine() ?: break
+                                sb.append("  ").append(line).append('\n')
+                                lines++
+                            }
+                        }
+                    }
+                }
+            }
+            File(logsDir, "android_exit_info.log").writeText(sb.toString())
         }
     }
 

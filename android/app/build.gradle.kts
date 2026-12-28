@@ -22,8 +22,8 @@ android {
         applicationId = "com.falcon.launcher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10502
-        versionName = "1.5.2"
+        versionCode = 10503
+        versionName = "1.5.3"
 
         ndk {
             abiFilters += falconAbis

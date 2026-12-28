@@ -713,7 +713,11 @@ private:
     bool measuring_ = false;
     int statTick_ = 0;
     // Chunks that were let go of, kept compressed (a few KB each) for when the player comes back or raises the Render Distance.
+#ifdef __ANDROID__
+    ChunkCache chunkCache_{16u * 1024u * 1024u};
+#else
     ChunkCache chunkCache_{128u * 1024u * 1024u};
+#endif
     std::vector<VisibleSection> visible_;  // reused every frame
     std::vector<VisibleSection> visibleScratch_;  // working space of sortByDistance
     std::array<double, 3> lastCameraPos_{};

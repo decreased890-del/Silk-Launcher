@@ -368,11 +368,45 @@ int Client::run() {
     GameOptions gameOptions;
     gameOptions.load(optionsFile);
     // The first start on a modest PC begins with the Fast preset. Settings that were saved are never touched, and neither are automated runs.
+#ifdef __ANDROID__
+    // One-time mobile RAM tuning (also migrates devices that ran an earlier build where desktop
+    // isModestPc() forced renderDistance=8 on 3-4 GB phones). Future user edits are always preserved.
+    if (persistOptions && !options_.capturePath && !optionsFile.contains("androidRamTuned")) {
+        optionsFile.set("androidRamTuned", 1);
+        const std::uint64_t ramBytes = systemInfo().totalMemory;
+        const bool lowRamPhone = ramBytes > 0 && ramBytes <= 4800ULL * 1024ULL * 1024ULL;
+        if (lowRamPhone) {
+            gameOptions.graphicsPreset = GraphicsPreset::Fast;
+            gameOptions.renderDistance = std::min(gameOptions.renderDistance, 4);
+            gameOptions.simulationDistance = std::min(gameOptions.simulationDistance, 4);
+            gameOptions.biomeBlendRadius = 0;
+            gameOptions.ambientOcclusion = true;
+            gameOptions.cloudStatus = CloudStatus::Fast;
+            gameOptions.cloudRange = 32;
+            gameOptions.particles = ParticleStatus::Decreased;
+            gameOptions.mipmapLevels = 2;
+            gameOptions.entityShadows = false;
+            gameOptions.cutoutLeaves = false;
+            gameOptions.lodsEnabled = false;
+            gameOptions.lodRealRadius = 0;
+            falcon::log::line("Android low-RAM tuning (%.1f GB): render distance %d, simulation %d, LODs off\n",
+                              static_cast<double>(ramBytes) / (1024.0 * 1024.0 * 1024.0),
+                              gameOptions.renderDistance, gameOptions.simulationDistance);
+        } else if (!optionsFile.contains("renderDistance")) {
+            gameOptions.renderDistance = 6;
+            gameOptions.simulationDistance = 5;
+            gameOptions.lodsEnabled = false;
+            gameOptions.lodRealRadius = 0;
+            falcon::log::line("first start on Android: using mobile defaults (render distance 6, LODs off)\n");
+        }
+    }
+#else
     if (persistOptions && !options_.capturePath && !optionsFile.contains("renderDistance") &&
         isModestPc(systemInfo().logicalProcessors, systemInfo().totalMemory)) {
         VideoSettingsScreen::applyPreset(gameOptions, GraphicsPreset::Fast);
         falcon::log::line("first start on a modest PC: using the Fast graphics preset (change it in Video Settings)\n");
     }
+#endif
     if (options_.language) gameOptions.language = *options_.language;
     std::string savedOptionsText = optionsFile.toString();
     const auto saveOptions = [&] {

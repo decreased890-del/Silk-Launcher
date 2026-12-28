@@ -267,7 +267,11 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
       overworld_(makeOverworld(dataRoot_, *registry_, info)),
       // The pool holds every core the Highest FPS Test may activate; setActiveWorkers() decides how many
       // take jobs: all but one while loading, all but two while playing, and every core for the test.
+#ifdef __ANDROID__
+      renderer_(models_, info.seed, info.style, loadWorkerCount(), overworld_, dataRoot_) {
+#else
       renderer_(models_, info.seed, info.style, std::clamp(everyCore(), 3u, 32u), overworld_, dataRoot_) {
+#endif
     falcon::log::line("chunk workers: %u of %u logical processors (%u while loading, %u for LODs)\n", workerCount(), logicalCores(), loadWorkerCount(), lodWorkerCount());
     // The particles of this world: their pictures come out of the game's own assets (particles/<name>.json and textures/particle/), and the light of the block a
     // particle is in is the world's own, a torch in the hand included - the same one the entities round it are drawn with.
@@ -1419,6 +1423,10 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
             progress_ = smoothedProgress_ = 1.0f;
             if (timedOut && !loaded) falcon::log::line("the spawn area did not finish loading in %.0f s: starting anyway\n", loadElapsed_);
             falcon::log::line("spawn area loaded in %.2f s\n", loadElapsed_);
+#ifdef __ANDROID__
+            trimWorkingSet();
+            falcon::log::info("android", "post-load memory: process RSS %.1f MB", megabytes(processWorkingSetBytes()));
+#endif
         }
         // On a server the world is already running while this screen is up: the body is ticked from the moment the server put it
         // somewhere, as the game's client does, so it falls if it was put in the air and the server is told where it is every tick.
@@ -1524,7 +1532,21 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
         interact(dt, active);
     }
     // The game's clock runs while the player steers and while the inventory is open; the pause menu and the others stop it.
+#ifdef __ANDROID__
+    static bool sLoggedFirstReadyTick = false;
+    if (!sLoggedFirstReadyTick && ready_) {
+        sLoggedFirstReadyTick = true;
+        falcon::log::info("android", "first ready tick starting (RSS %.1f MB)", megabytes(processWorkingSetBytes()));
+    }
+#endif
     if (active || keepTicking) tickPlayer(frameSeconds, active);  // (a pinned camera, for screenshots, freezes the player, not the world)
+#ifdef __ANDROID__
+    static bool sLoggedFirstReadyTickDone = false;
+    if (!sLoggedFirstReadyTickDone && ready_) {
+        sLoggedFirstReadyTickDone = true;
+        falcon::log::info("android", "first ready tick done (RSS %.1f MB)", megabytes(processWorkingSetBytes()));
+    }
+#endif
     if (active || keepTicking) tickHud(frameSeconds);
     tickOverlays(frameSeconds);  // the big text and the action bar go on while a menu is open (Gui.tick), so they are not stopped with the world
     if (playerAgeTicks_ - lastSaveTicks_ >= 6000.0) {  // every five minutes of play, as the game does

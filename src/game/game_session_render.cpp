@@ -9,6 +9,7 @@
 #include "falcon/game/menu_background.hpp"
 #include "falcon/version.hpp"
 #include "falcon/platform/memory.hpp"
+#include "falcon/util/log.hpp"
 #include "falcon/util/text_util.hpp"
 #include "falcon/world/recipes.hpp"
 #include "falcon/world/water_fog.hpp"
@@ -484,6 +485,13 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
         if (handWithWorld) drawHand();
     };
     renderer_.render(cam, framebufferWidth, framebufferHeight, renderDistance(), drawEntities);
+#ifdef __ANDROID__
+    static bool sLoggedFirstReadyRender = false;
+    if (ready_ && !sLoggedFirstReadyRender) {
+        sLoggedFirstReadyRender = true;
+        falcon::log::info("android", "first ready world render done (RSS %.1f MB)", megabytes(processWorkingSetBytes()));
+    }
+#endif
     // The particles over the finished world and under the hand, where the game draws its ParticleEngine: the frame is drawn between the tick it is on and the
     // next one (partialTick_), sorted back to front and blended over the water and glass as well as the stone (they are drawn after every layer of the world).
     if (ready_) {
