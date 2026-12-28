@@ -644,10 +644,10 @@ WorldRenderer::WorldRenderer(BlockModels& models, std::int64_t seed, TerrainStyl
     gl::BufferData(gl::ELEMENT_ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(indices.size() * sizeof(std::uint32_t)), indices.data(), gl::STATIC_DRAW);
     gl::BindVertexArray(0);
 
-    // The shared vertex arena: one buffer, one vertex array. Start at 20 MB on Android so dense PvP hubs
-    // don't immediately reallocate during initial spawn loading, while staying well within mobile unified RAM.
+    // The shared vertex arena: one buffer, one vertex array. Start at 30 MB on Android so exploring new
+    // chunks doesn't trigger frequent glCopyBufferSubData GPU pipeline stalls while staying mobile-friendly.
 #ifdef __ANDROID__
-    arenaCapacity_ = 1024u * 1024u;
+    arenaCapacity_ = 1536u * 1024u;
 #else
     arenaCapacity_ = 2u * 1024u * 1024u;
 #endif
@@ -883,13 +883,24 @@ void WorldRenderer::arenaCompact(std::size_t newCapacity) {
     for (GpuSection* s : live) oldBase.push_back(s->arenaBase);
     gl::BindBuffer(gl::COPY_READ_BUFFER, arenaBuffer_);
     std::uint32_t at = 0;
-    for (GpuSection* s : live) {
-        if (s->arenaVerts > 0) {
-            gl::CopyBufferSubData(gl::COPY_READ_BUFFER, gl::COPY_WRITE_BUFFER, static_cast<gl::GLintptr>(s->arenaBase) * sizeof(MeshVertex),
-                                  static_cast<gl::GLintptr>(at) * sizeof(MeshVertex), static_cast<gl::GLsizeiptr>(s->arenaVerts) * sizeof(MeshVertex));
+    // Coalesce adjacent live sections into contiguous copy runs so compaction issues a handful of
+    // glCopyBufferSubData calls instead of one per section (which causes heavy Mali/Adreno stalls).
+    for (std::size_t i = 0; i < live.size();) {
+        const std::uint32_t runSrc = live[i]->arenaBase;
+        const std::uint32_t runDst = at;
+        std::uint32_t runVerts = 0;
+        while (i < live.size() && live[i]->arenaBase == runSrc + runVerts) {
+            live[i]->arenaBase = at;
+            at += live[i]->arenaVerts;
+            runVerts += live[i]->arenaVerts;
+            ++i;
         }
-        s->arenaBase = at;
-        at += s->arenaVerts;
+        if (runVerts > 0) {
+            gl::CopyBufferSubData(gl::COPY_READ_BUFFER, gl::COPY_WRITE_BUFFER,
+                                  static_cast<gl::GLintptr>(runSrc) * sizeof(MeshVertex),
+                                  static_cast<gl::GLintptr>(runDst) * sizeof(MeshVertex),
+                                  static_cast<gl::GLsizeiptr>(runVerts) * sizeof(MeshVertex));
+        }
     }
     gl::BindBuffer(gl::COPY_READ_BUFFER, 0);
     gl::BindBuffer(gl::COPY_WRITE_BUFFER, 0);
@@ -902,10 +913,21 @@ void WorldRenderer::arenaCompact(std::size_t newCapacity) {
         gl::BufferData(gl::COPY_WRITE_BUFFER, static_cast<gl::GLsizeiptr>(newCapacity * sizeof(std::uint16_t)), nullptr, gl::STATIC_DRAW);
         gl::BindBuffer(gl::COPY_READ_BUFFER, idArenaBuffer_);
         std::uint32_t idAt = 0;
-        for (std::size_t i = 0; i < live.size(); ++i) {
-            gl::CopyBufferSubData(gl::COPY_READ_BUFFER, gl::COPY_WRITE_BUFFER, static_cast<gl::GLintptr>(oldBase[i] * sizeof(std::uint16_t)),
-                                  static_cast<gl::GLintptr>(idAt * sizeof(std::uint16_t)), static_cast<gl::GLsizeiptr>(live[i]->arenaVerts * sizeof(std::uint16_t)));
-            idAt += live[i]->arenaVerts;
+        for (std::size_t i = 0; i < live.size();) {
+            const std::uint32_t runSrc = oldBase[i];
+            const std::uint32_t runDst = idAt;
+            std::uint32_t runVerts = 0;
+            while (i < live.size() && oldBase[i] == runSrc + runVerts) {
+                idAt += live[i]->arenaVerts;
+                runVerts += live[i]->arenaVerts;
+                ++i;
+            }
+            if (runVerts > 0) {
+                gl::CopyBufferSubData(gl::COPY_READ_BUFFER, gl::COPY_WRITE_BUFFER,
+                                      static_cast<gl::GLintptr>(runSrc) * sizeof(std::uint16_t),
+                                      static_cast<gl::GLintptr>(runDst) * sizeof(std::uint16_t),
+                                      static_cast<gl::GLsizeiptr>(runVerts) * sizeof(std::uint16_t));
+            }
         }
         gl::BindBuffer(gl::COPY_READ_BUFFER, 0);
         gl::BindBuffer(gl::COPY_WRITE_BUFFER, 0);
@@ -921,15 +943,22 @@ void WorldRenderer::arenaCompact(std::size_t newCapacity) {
 // keeps the whole buffer in system memory as well, so a buffer that stays at its largest size keeps all that RAM for nothing.
 void WorldRenderer::arenaMaybeShrink() {
 #ifdef __ANDROID__
-    constexpr std::size_t kStep = 512u * 1024u;      // vertices: 10 MB
-    constexpr std::size_t kMinimum = 512u * 1024u;   // match Android initial size
+    // Never trigger a synchronous compaction shrink while actively streaming/generating new chunks,
+    // and only reclaim when live usage is well below capacity so we don't thrash shrink <-> grow.
+    if (generating_.load() > 0 || meshing_.load() > 0 || lighting_.load() > 0) return;
+    constexpr std::size_t kStep = 1024u * 1024u;      // vertices: 20 MB
+    constexpr std::size_t kMinimum = 1536u * 1024u;   // match Android initial size (30 MB)
 #else
     constexpr std::size_t kStep = 2u * 1024u * 1024u;  // vertices: 40 MB
     constexpr std::size_t kMinimum = 2u * 1024u * 1024u;  // match initial size
 #endif
     if (arenaCapacity_ <= kMinimum || arenaUsed_ < arenaDead_) return;
     const std::size_t live = arenaUsed_ - arenaDead_;
+#ifdef __ANDROID__
+    if (live * 4 > arenaCapacity_) return;  // wait until < 25% live on mobile to avoid grow/shrink hitches
+#else
     if (live * 3 > arenaCapacity_ * 2) return;  // still more than 2/3 full: leave it (was 1/2)
+#endif
     std::size_t target = (live + live / 4 + kStep - 1) / kStep * kStep;  // a quarter of room to grow into
     target = std::max(target, kMinimum);
     if (target >= arenaCapacity_) return;
@@ -942,7 +971,7 @@ void WorldRenderer::arenaGrow(std::size_t needed) {
     // A quarter more each time (and at least what is needed), not twice as much: the buffer is a big part of the
     // game's memory and a doubled one is half empty.
 #ifdef __ANDROID__
-    constexpr std::size_t kStep = 512u * 1024u;      // 10 MB steps on mobile unified RAM
+    constexpr std::size_t kStep = 1024u * 1024u;      // 20 MB steps to minimize mobile realloc stalls
 #else
     constexpr std::size_t kStep = 2u * 1024u * 1024u;
 #endif
@@ -1226,7 +1255,7 @@ void WorldRenderer::requestSectionMesh(const SectionKey& key, float priority) {
     ++meshing_;
     meshPending_.insert(key);  // until its result is applied (uploadMesh): what sectionReady() looks at
     auto job = [this, key, gen, merge = iris_ == nullptr, stamp = stampOf({key.x, key.z}), around = snapshotNeighborhood(level_, key.x, key.y, key.z)] {
-        MeshResult result{key, stamp, {}, 0, 0, 0, gen, {}, {}, kVisibilityOpen, {}};
+        MeshResult result{key, stamp, {}, 0, 0, 0, gen, {}, {}, kVisibilityOpen, {}, false};
         const int ddx = key.x - playerChunkX_.load();
         const int ddz = key.z - playerChunkZ_.load();
         const int far = wantedRadius_.load() + 3;
@@ -1238,6 +1267,10 @@ void WorldRenderer::requestSectionMesh(const SectionKey& key, float priority) {
             started = std::chrono::steady_clock::now();
             packMesh(result, std::move(mesh));
             addStageTime(kStagePack, started);
+        } else {
+            // Worker skipped meshing because the section was temporarily out of range: mark skipped so uploadMesh
+            // removes the key from meshRequested_ instead of leaving it permanently invisible as an empty mesh.
+            result.skipped = true;
         }
         {
             std::lock_guard<std::mutex> lock(resultsMutex_);
@@ -1399,6 +1432,10 @@ void WorldRenderer::uploadMesh(MeshResult&& result) {
     if (const auto g = meshGen_.find(result.key); g != meshGen_.end() && g->second != result.gen) return;  // a newer request is on its way
     editRemesh_.erase(result.key);
     meshPending_.erase(result.key);  // the latest request for this section is back (even if it has nothing to draw)
+    if (result.skipped) {
+        meshRequested_.erase(result.key);
+        return;
+    }
 
     auto existing = sections_.find(result.key);
     if (result.vertices.empty()) {  // nothing to see here any more
@@ -1581,11 +1618,13 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
         std::lock_guard<std::mutex> lock(resultsMutex_);
         done.swap(chunkResults_);
     }
-    // Taking a chunk in (and a light, below) queues more work from this thread: no more of it in one frame than the upload budget, at least one.
-    auto acceptStarted = std::chrono::steady_clock::now();
+    // Taking a chunk in (and a light, below) queues more work from this thread: share one frame budget
+    // across chunk acceptance, lighting, and GPU mesh uploads so a busy frame never runs 3x over budget.
+    const auto frameUpdateStart = std::chrono::steady_clock::now();
     const auto overBudget = [&](std::size_t handled) {
-        return handled > 0 && std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - acceptStarted).count() >= uploadBudgetMs;
+        return handled > 0 && std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frameUpdateStart).count() >= uploadBudgetMs;
     };
+    bool anyChunkDropped = false;
     std::size_t handled = 0;
     for (; handled < done.size() && !overBudget(handled); ++handled) {
         ChunkResult& r = done[handled];
@@ -1601,6 +1640,7 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
         chunkRequested_.erase(r.pos);
         if (r.chunk == nullptr) {
             if (lodFill_.erase(r.pos) > 0) ++fillDone;  // (a fill chunk the worker dropped counts as done)
+            else anyChunkDropped = true;                // dropped/deferred real chunk: re-check range even if player stood still
             continue;  // dropped: the player went elsewhere
         }
         const int dx = r.pos.x - pcx;
@@ -1679,7 +1719,6 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
         std::lock_guard<std::mutex> lock(resultsMutex_);
         lit.swap(lightResults_);
     }
-    acceptStarted = std::chrono::steady_clock::now();
     std::size_t relitCount = 0;
     for (; relitCount < lit.size() && !overBudget(relitCount); ++relitCount) applyLight(std::move(lit[relitCount]));
     if (relitCount < lit.size()) {
@@ -1700,21 +1739,32 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
     }
 
     if (moved) pool_.reprioritize(pcx, pcz);
-    if (moved && !remote_) {
+    if ((moved || anyChunkDropped || (statTick_ % 30 == 0)) && !remote_) {
         // Ask for every missing chunk in range (a ring wider than the drawn one, so the drawn chunks have their
-        // neighbours), nearest first; the pool keeps them in that order.
-        // Light needs the ring around the drawn chunks, and meshing the ring after that: see streamRadius() for why this is
-        // R + 3 (R + 2 left the loading area unfinishable at small render distances).
+        // neighbours), nearest first; the pool keeps them in that order. Running on dropped chunks and periodically
+        // ensures no chunk stays permanently missing/unlit/unmeshed while the player stands still.
         const int generateRadius = streamRadius(renderDistance);
+        const int drawRadius2 = (renderDistance + 1) * (renderDistance + 1);
         for (const Offset& o : offsetsByDistance()) {
             if (o.d2 > generateRadius * generateRadius) break;
             const ChunkPos pos{pcx + o.dx, pcz + o.dz};
-            if (level_.chunk(pos) == nullptr && !chunkRequested_.contains(pos)) requestChunk(pos, static_cast<float>(o.d2));
+            const Chunk* chunk = level_.chunk(pos);
+            if (chunk == nullptr) {
+                if (!chunkRequested_.contains(pos)) requestChunk(pos, static_cast<float>(o.d2));
+            } else if (o.d2 <= drawRadius2) {
+                if (chunk->light == nullptr && !lightRequested_.contains(pos) && neighborsLoaded(pos)) {
+                    requestLight(pos, false);
+                } else if (neighborsLit(pos)) {
+                    requestMeshes(pos);
+                }
+            }
         }
         // The chunks a zoom looks at, beyond the circle (and the ring that lets them be lit): nearest first, like the rest.
         for (const auto& [pos, d2] : zoomOrder_) {
             if (level_.chunk(pos) == nullptr && !chunkRequested_.contains(pos)) requestChunk(pos, static_cast<float>(d2));
         }
+    }
+    if (moved && !remote_) {
         // Let go of what is now too far away (the chunks of the zoom stay while it lasts).
         std::vector<ChunkPos> unload;
         const int keep = streamRadius(renderDistance) * streamRadius(renderDistance);
@@ -1974,14 +2024,24 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
     // A region is rewritten whole (and read back at the next chunk that falls in it), so not every frame: the changes of two seconds go out together.
     if (lodStore_.pendingRegions() > 0 && std::chrono::steady_clock::now() - lodRegionWritten_ >= std::chrono::seconds(2)) {
         lodRegionWritten_ = std::chrono::steady_clock::now();
-        if (auto region = lodStore_.takeRegion()) world::LodStore::writeRegionFile(*region);
+        if (auto region = lodStore_.takeRegion()) {
+            // Offload 256-chunk region file disk I/O to a low-priority worker so flash writes never hitch the render thread.
+            auto shared = std::make_shared<world::LodStore::RegionWrite>(std::move(*region));
+            pool_.submit(1.0e8f, [shared] { world::LodStore::writeRegionFile(*shared); });
+        }
     }
     if (statTick_ % 90 == 0) arenaMaybeShrink();  // (every second or two: after a lower render distance the buffer gets smaller)
 
     // Finished meshes go to the GPU, a few per frame.
-    const auto start = std::chrono::steady_clock::now();
     int uploads = 0;
-    for (;;) {
+#ifdef __ANDROID__
+    // Cap per-frame glBufferSubData uploads during gameplay (uploadBudgetMs <= 2.5) so Mali/Adreno
+    // tiled GPUs don't suffer frame-time spikes while streaming newly generated chunks.
+    const int maxUploads = uploadBudgetMs <= 2.5 ? 4 : 16;
+#else
+    const int maxUploads = 64;
+#endif
+    for (; uploads < maxUploads;) {
         MeshResult result;
         {
             std::lock_guard<std::mutex> lock(resultsMutex_);
@@ -1991,7 +2051,7 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
         }
         uploadMesh(std::move(result));
         ++uploads;
-        if (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() >= uploadBudgetMs) break;
+        if (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frameUpdateStart).count() >= uploadBudgetMs) break;
     }
 
     stats_.chunksLoaded = static_cast<int>(level_.chunks().size());

@@ -1157,6 +1157,29 @@ void WorldRenderer::collectVisibleByTraversal(const Camera& camera, const Frustu
         gridIncoming_[startCell] = 0;
         gridTravelled_[startCell] = 0;
         traversal_.push_back({startCell, cameraChunkX, cameraChunkZ, static_cast<std::int8_t>(cameraSection), true});
+        // Always seed the immediate 3x3x3 neighborhood around the camera section (when inside the frustum) so
+        // overhangs, cave mouths, and hillside edges directly in front of the player can never be falsely occluded
+        // by single-path BFS backtracking or section-boundary visibility transitions.
+        for (int dy = -1; dy <= 1; ++dy) {
+            const int ny = cameraSection + dy;
+            if (ny < 0 || ny >= kSectionCount) continue;
+            for (int dz = -1; dz <= 1; ++dz) {
+                for (int dx = -1; dx <= 1; ++dx) {
+                    if (dx == 0 && dy == 0 && dz == 0) continue;
+                    const int nx = cameraChunkX + dx, nz = cameraChunkZ + dz;
+                    const float ox = static_cast<float>(nx * 16 - camera.x);
+                    const float oy = static_cast<float>(kMinY + ny * 16 - camera.y);
+                    const float oz = static_cast<float>(nz * 16 - camera.z);
+                    if (!frustum.mayContain({ox, oy, oz}, {ox + 16.0f, oy + 16.0f, oz + 16.0f})) continue;
+                    const auto cell = static_cast<std::uint32_t>(gridIndex(nx, ny, nz));
+                    if (gridStamp_[cell] == traversalStamp_) continue;
+                    gridStamp_[cell] = traversalStamp_;
+                    gridIncoming_[cell] = 0;
+                    gridTravelled_[cell] = 0;
+                    traversal_.push_back({cell, nx, nz, static_cast<std::int8_t>(ny), true});
+                }
+            }
+        }
     }
 
     for (std::size_t head = 0; head < traversal_.size(); ++head) {
@@ -1182,8 +1205,12 @@ void WorldRenderer::collectVisibleByTraversal(const Camera& camera, const Frustu
                 if ((incoming >> a & 1u) != 0) outgoing |= static_cast<unsigned>(connections >> (a * 6)) & 0x3Fu;
             }
         }
-        for (int f = 0; f < 6; ++f) {
-            if ((travelled >> (f ^ 1) & 1u) != 0) outgoing &= ~(1u << f);  // (never back the way it came)
+        const bool nearCamera = std::abs(node.x - cameraChunkX) <= 2 && std::abs(node.z - cameraChunkZ) <= 2 &&
+                                std::abs(node.y - cameraSection) <= 2;
+        if (!nearCamera) {
+            for (int f = 0; f < 6; ++f) {
+                if ((travelled >> (f ^ 1) & 1u) != 0) outgoing &= ~(1u << f);  // (never back the way it came)
+            }
         }
         for (int f = 0; f < 6; ++f) {
             if ((outgoing >> f & 1u) == 0) continue;

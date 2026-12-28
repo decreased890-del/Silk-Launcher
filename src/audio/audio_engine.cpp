@@ -29,6 +29,12 @@ ma_device* createDevice(AudioEngine* engine, const unsigned char* id, std::strin
     config.sampleRate = 0;  // the device's native rate
     config.dataCallback = dataCallback;
     config.pUserData = engine;
+#ifdef __ANDROID__
+    // Mobile SoCs run heavy chunk-generation threads concurrently; use a 60 ms hardware buffer
+    // (3 x 20 ms periods) so AAudio/OpenSL callbacks never underrun during CPU spikes.
+    config.periodSizeInMilliseconds = 20;
+    config.periods = 3;
+#endif
     ma_device_id deviceId;
     if (id != nullptr) {
         std::memcpy(&deviceId, id, sizeof(deviceId));
@@ -294,11 +300,11 @@ void AudioEngine::playMusic(std::unique_ptr<OggStream> stream, float volume) {
     music->step = static_cast<double>(stream->sampleRate()) / sampleRate_.load();
     music->stream = std::shared_ptr<OggStream>(std::move(stream));
 #ifdef __ANDROID__
-    // Pre-decode initial frames on the caller thread so the realtime AAudio/OpenSL callback
-    // never runs stb_vorbis on its tiny OS callback stack.
+    // Pre-decode initial ~0.55 s on the caller thread so the realtime AAudio/OpenSL callback
+    // never runs stb_vorbis on its tiny OS callback stack and starts with a deep jitter cushion.
     if (!offline_) {
         const auto channels = static_cast<std::size_t>(music->stream->channels());
-        for (int c = 0; c < 2 && !music->endOfStream; ++c) {
+        for (int c = 0; c < 6 && !music->endOfStream; ++c) {
             const std::size_t old = music->buffer.size();
             music->buffer.resize(old + static_cast<std::size_t>(kMusicChunkFrames) * channels);
             const int got = music->stream->read(music->buffer.data() + old, kMusicChunkFrames);
@@ -412,18 +418,33 @@ void AudioEngine::stopMusicDecoder() {
 
 void AudioEngine::musicDecoderLoop() {
     std::vector<float> tmp;
+    constexpr std::size_t kTargetUnreadFrames = static_cast<std::size_t>(kMusicChunkFrames) * 10;
+    constexpr std::size_t kCompactThreshold = static_cast<std::size_t>(kMusicChunkFrames) * 4;
+    const auto unreadOf = [](const Music& m) -> std::size_t {
+        const auto pos = static_cast<std::size_t>(std::max(0.0, m.position));
+        return m.bufferFrames > pos ? m.bufferFrames - pos : 0;
+    };
     for (;;) {
         std::shared_ptr<OggStream> stream;
         std::size_t channels = 2;
         std::uint64_t gen = 0;
         {
             std::unique_lock<std::mutex> lock(mutex_);
-            musicCv_.wait(lock, [this] {
+            musicCv_.wait(lock, [this, &unreadOf] {
                 return musicDecoderStop_ ||
-                       (music_ && !music_->endOfStream &&
-                        music_->bufferFrames < static_cast<std::size_t>(kMusicChunkFrames) * 4);
+                       (music_ && !music_->endOfStream && unreadOf(*music_) < kTargetUnreadFrames);
             });
             if (musicDecoderStop_) return;
+            // Compact consumed prefix off the realtime audio callback thread so mixMusic never
+            // has to shift tens of thousands of floats while AAudio/OpenSL is waiting.
+            const auto consumed = static_cast<std::size_t>(std::max(0.0, music_->position));
+            if (consumed >= kCompactThreshold && consumed <= music_->bufferFrames) {
+                const auto ch = static_cast<std::size_t>(music_->stream->channels());
+                music_->buffer.erase(music_->buffer.begin(),
+                                     music_->buffer.begin() + static_cast<std::ptrdiff_t>(consumed * ch));
+                music_->bufferFrames -= consumed;
+                music_->position -= static_cast<double>(consumed);
+            }
             stream = music_->stream;
             channels = static_cast<std::size_t>(stream->channels());
             gen = musicGen_;
@@ -451,6 +472,17 @@ void AudioEngine::refillMusic() {
     Music& m = *music_;
     const auto channels = static_cast<std::size_t>(m.stream->channels());
 
+#ifdef __ANDROID__
+    if (!offline_ && hasMusicDecoder_) {
+        const auto pos = static_cast<std::size_t>(std::max(0.0, m.position));
+        const std::size_t unread = m.bufferFrames > pos ? m.bufferFrames - pos : 0;
+        if (!m.endOfStream && unread < static_cast<std::size_t>(kMusicChunkFrames) * 6) {
+            musicCv_.notify_one();
+        }
+        return;
+    }
+#endif
+
     // Drop frames that have been fully played, keeping the interpolation neighbour.
     const auto consumed = static_cast<std::size_t>(m.position);
     if (consumed > 0 && consumed <= m.bufferFrames) {
@@ -460,14 +492,6 @@ void AudioEngine::refillMusic() {
         m.position -= static_cast<double>(consumed);
     }
 
-#ifdef __ANDROID__
-    if (!offline_ && hasMusicDecoder_) {
-        if (!m.endOfStream && m.bufferFrames < static_cast<std::size_t>(kMusicChunkFrames) * 4) {
-            musicCv_.notify_one();
-        }
-        return;
-    }
-#endif
     while (!m.endOfStream && m.bufferFrames < static_cast<std::size_t>(kMusicChunkFrames) * 2) {
         const std::size_t old = m.buffer.size();
         m.buffer.resize(old + static_cast<std::size_t>(kMusicChunkFrames) * channels);
@@ -485,6 +509,18 @@ void AudioEngine::mixMusic(float* out, int frames) {
     Music& m = *music_;
     const auto channels = static_cast<std::size_t>(m.stream->channels());
     const bool stereo = channels == 2;
+
+#ifdef __ANDROID__
+    // Proactively wake the background decoder whenever unread headroom drops below ~0.55 s
+    // instead of waiting until 2 frames remain (which caused periodic OGG underrun chops).
+    if (!offline_ && hasMusicDecoder_ && !m.endOfStream) {
+        const auto pos = static_cast<std::size_t>(std::max(0.0, m.position));
+        const std::size_t unread = m.bufferFrames > pos ? m.bufferFrames - pos : 0;
+        if (unread < static_cast<std::size_t>(kMusicChunkFrames) * 6) {
+            musicCv_.notify_one();
+        }
+    }
+#endif
 
     for (int i = 0; i < frames; ++i) {
         if (static_cast<std::size_t>(m.position) + 2 >= m.bufferFrames) refillMusic();

@@ -250,6 +250,10 @@ std::optional<GpuAdapter> findGpuAdapter(const std::string& glRenderer) {
 void lowerCurrentThreadPriority() {
 #ifdef _WIN32
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#elif defined(__ANDROID__)
+    // Use Android's background nice level (+10) so chunk-generation and meshing workers run on
+    // efficiency/mid cores and never preempt the render thread or realtime audio callback.
+    setpriority(PRIO_PROCESS, 0, 10);
 #elif defined(__linux__)
     // (on Linux a "process" priority with id 0 is the calling thread's alone; if it is refused the thread just stays as it was)
     setpriority(PRIO_PROCESS, 0, 5);

@@ -427,6 +427,7 @@ private:
         std::array<int, kFacingGroups> opaqueGroups{}, cutoutGroups{};
         std::uint64_t visibility = kVisibilityOpen;  // how the faces of the section connect (occlusion culling)
         std::vector<std::uint16_t> entityIds;        // the pack's mc_Entity id per vertex, in the same order as vertices
+        bool skipped = false;                        // worker dropped the job as out of range: clear meshRequested_ so it can be retried
     };
     struct ChunkResult {
         ChunkPos pos;

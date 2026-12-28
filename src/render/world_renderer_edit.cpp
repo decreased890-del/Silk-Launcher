@@ -32,7 +32,7 @@ void WorldRenderer::meshNow(const SectionKey& key) {
     const ChunkPos pos{key.x, key.z};
     if (key.y < 0 || key.y >= kSectionCount || level_.chunk(pos) == nullptr || !neighborsLit(pos)) return;
     editRemesh_.erase(key);  // (this is the newest mesh of the section: a worker's older one is dropped by its generation)
-    MeshResult result{key, stampOf(pos), {}, 0, 0, 0, ++meshGen_[key], {}, {}, kVisibilityOpen, {}};
+    MeshResult result{key, stampOf(pos), {}, 0, 0, 0, ++meshGen_[key], {}, {}, kVisibilityOpen, {}, false};
     if (level_.chunk(pos)->sections[static_cast<std::size_t>(key.y)]) {
         SectionMesh mesh = meshSection(snapshotNeighborhood(level_, key.x, key.y, key.z), models_, key.x * 16, kMinY + key.y * 16, key.z * 16, smoothLighting_, cutoutLeaves_, iris_ == nullptr);
         result.visibility = mesh.visibility;

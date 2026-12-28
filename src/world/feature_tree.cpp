@@ -913,7 +913,9 @@ bool placeTree(Context& context, const nlohmann::json& config, int x, int y, int
             int x, y, z, base;
         };
         std::vector<Limb> limbs;
-        limbs.push_back({x, y + trunkTo - 5, z, topOffset});  // (the crown on the trunk itself, added first)
+        // Vanilla FancyTrunkPlacer stores the branch base in world Y (topY = y + topOffset), not the relative offset;
+        // passing topOffset made `limb.base - y` negative and dropped the main canopy on every fancy oak tree.
+        limbs.push_back({x, y + trunkTo - 5, z, topY});  // (the crown on the trunk itself, added first)
         for (int depth = trunkTo - 5; depth >= 0; --depth) {
             const float shape = fancyTreeShape(trunkTo, depth);
             if (shape < 0.0f) continue;

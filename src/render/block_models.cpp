@@ -271,6 +271,11 @@ TintSource tintSourceOf(const std::string& n) {
     if (n == "water" || n == "water_cauldron" || n == "bubble_column") return TintSource::Water;
     if (n == "short_dry_grass" || n == "tall_dry_grass" || n == "leaf_litter") return TintSource::DryFoliage;
     if (n == "birch_leaves" || n == "spruce_leaves" || n == "lily_pad") return TintSource::Constant;
+    if (n == "cherry_leaves" || n == "azalea_leaves" || n == "flowering_azalea_leaves" || n == "pale_oak_leaves") {
+        // Vanilla pre-colored leaf textures carry their own color (pink cherry, bright azalea, pale grey-green)
+        // and must NOT be multiplied by the biome foliage tint map.
+        return TintSource::None;
+    }
     if (n == "vine" || n == "oak_leaves" || n == "jungle_leaves" || n == "acacia_leaves" || n == "dark_oak_leaves" || n == "mangrove_leaves") {
         return TintSource::Foliage;
     }
