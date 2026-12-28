@@ -14,7 +14,7 @@ namespace {
 // A JSON number as a double. Apple's libc++ declares the floating-point std::from_chars overloads deleted, so a Mac reads them with strtod, which rounds
 // the same way (both are correctly rounded) and is unaffected by a locale the program never changes.
 bool parseNumber(const char* first, const char* last, double& out) {
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__ANDROID__)
     if (first == last) return false;
     const std::string text(first, last);
     char* end = nullptr;
@@ -27,7 +27,7 @@ bool parseNumber(const char* first, const char* last, double& out) {
 }
 
 bool parseNumber(const char* first, const char* last, float& out) {
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__ANDROID__)
     if (first == last) return false;
     const std::string text(first, last);
     char* end = nullptr;
