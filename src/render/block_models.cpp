@@ -793,9 +793,9 @@ QuadList BlockModels::modelQuads(const std::string& model, int xRotation, int yR
 // their geometry here from the game's chest entity model (and cutting each face out of its 64x64 sheet into a layer) lets
 // them sit in the chunk mesh with every other block.
 QuadList BlockModels::chestQuads(Block block) const {
-    const BlockType& type = registry_.typeOf(block);
-    const std::string facing = registry_.get(block, "facing");
-    const std::string half = registry_.get(block, "type");  // "single", "left", "right" (empty for ender chests)
+    const BlockType& type = registry_.type(block);
+    const std::string_view facing = registry_.get(block, "facing");
+    const std::string_view half = registry_.get(block, "type");  // "single", "left", "right" (empty for ender chests)
     const char* layer = half == "left" ? "minecraft:double_chest_left#main" : half == "right" ? "minecraft:double_chest_right#main" : "minecraft:chest#main";
     std::string error;
     const auto model = loadEntityModel(resources_.dataRoot(), layer, error);
@@ -823,7 +823,7 @@ QuadList BlockModels::chestQuads(Block block) const {
     if (facing == "west") yRot = 90;
     else if (facing == "north") yRot = 180;
     else if (facing == "east") yRot = 270;
-    QuadList out;
+    auto out = std::make_shared<std::vector<ModelQuad>>();
     const auto addPart = [&](const auto& self, const EntityPart& p, float ox, float oy, float oz) -> void {
         const float px = ox + p.offset[0], py = oy + p.offset[1], pz = oz + p.offset[2];
         for (const EntityPolygon& poly : p.polygons) {
@@ -839,10 +839,10 @@ QuadList BlockModels::chestQuads(Block block) const {
             const int sy = static_cast<int>(std::lround(v0 * 64.0f));
             const int sw = std::max(1, static_cast<int>(std::lround((u1 - u0) * 64.0f)));
             const int sh = std::max(1, static_cast<int>(std::lround((v1 - v0) * 64.0f)));
-            BakedQuad q;
+            ModelQuad q;
             q.layer = layerFor(sheet + "@" + std::to_string(sx) + "," + std::to_string(sy) + "," + std::to_string(sw) + "," + std::to_string(sh));
             q.type = RenderType::Opaque;
-            q.cull = kNoCull;
+            q.cullFace = -1;
             q.shade = true;
             q.ao = true;
             // The entity model's face winding is the reverse of a block quad's; reading the four corners in reverse puts the
@@ -857,8 +857,8 @@ QuadList BlockModels::chestQuads(Block block) const {
             const Vec3 e1{q.pos[1][0] - q.pos[0][0], q.pos[1][1] - q.pos[0][1], q.pos[1][2] - q.pos[0][2]};
             const Vec3 e2{q.pos[2][0] - q.pos[0][0], q.pos[2][1] - q.pos[0][1], q.pos[2][2] - q.pos[0][2]};
             const Vec3 n{e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
-            q.face = nearestFace(n);
-            out.push_back(q);
+            q.face = static_cast<std::uint8_t>(nearestFace(n));
+            out->push_back(q);
         }
         for (const EntityPart& c : p.children) self(self, c, px, py, pz);
     };
@@ -991,7 +991,7 @@ const StateRender* BlockModels::bake(Block block) const {
         if (isChest) {
             ModelVariant mv;
             mv.quads = chestQuads(block);
-            if (!mv.quads.empty()) {
+            if (mv.quads && !mv.quads->empty()) {
                 ModelPart part;
                 part.totalWeight = 1;
                 part.variants.push_back(std::move(mv));
