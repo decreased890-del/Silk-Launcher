@@ -1194,11 +1194,11 @@ bool placeTree(Context& context, const nlohmann::json& config, int x, int y, int
                 const int bx = x + kHorizontal[dir][0];
                 const int bz = z + kHorizontal[dir][1];
                 if (tree.valid(bx, y + by, bz)) {
-                    tree.placeLog(bx, y + by, bz, axis);
+                    tree.placeLogAxis(bx, y + by, bz, axis);
                     if (free >= 9 && context.random.nextInt(3) == 0) {
                         const int bx2 = bx + kHorizontal[dir][0];
                         const int bz2 = bz + kHorizontal[dir][1];
-                        if (tree.valid(bx2, y + by + 1, bz2)) tree.placeLog(bx2, y + by + 1, bz2, axis);
+                        if (tree.valid(bx2, y + by + 1, bz2)) tree.placeLogAxis(bx2, y + by + 1, bz2, axis);
                     }
                 }
             }
