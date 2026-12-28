@@ -20,7 +20,7 @@ namespace {
 constexpr std::uint32_t kTooltipRed = 0xFFFF5555u;
 
 // Replaces the first placeholder ("%s", "%1$s", "%2$s") of each kind in turn with the values.
-std::string format(std::string pattern, const std::string& a, const std::string& b = {}) {
+std::string formatTooltip(std::string pattern, const std::string& a, const std::string& b = {}) {
     const std::string* values[2] = {&a, &b};
     std::size_t next = 0;
     for (std::size_t at = pattern.find('%'); at != std::string::npos; at = pattern.find('%', at)) {
@@ -67,7 +67,7 @@ constexpr EffectAttribute kEffectAttributes[] = {
 
 std::string effectName(const MobEffectSpec& spec, const Language& language) {
     std::string name = language.get("effect.minecraft." + spec.id);
-    if (spec.amplifier > 0) name = format(language.get("potion.withAmplifier"), name, language.get("potion.potency." + std::to_string(spec.amplifier)));
+    if (spec.amplifier > 0) name = formatTooltip(language.get("potion.withAmplifier"), name, language.get("potion.potency." + std::to_string(spec.amplifier)));
     return name;
 }
 
@@ -82,9 +82,9 @@ void addPotionLines(std::vector<TooltipLine>& lines, const std::vector<MobEffect
         std::string line = effectName(spec, language);
         const int ticks = static_cast<int>(std::floor(static_cast<float>(spec.duration) * durationScale));
         if (spec.duration < 0) {
-            line = format(language.get("potion.withDuration"), line, language.get("effect.duration.infinite"));
+            line = formatTooltip(language.get("potion.withDuration"), line, language.get("effect.duration.infinite"));
         } else if (spec.duration > 20) {
-            line = format(language.get("potion.withDuration"), line, formatTickDuration(ticks));
+            line = formatTooltip(language.get("potion.withDuration"), line, formatTickDuration(ticks));
         }
         lines.push_back({std::move(line), isHarmful(spec.id) ? kTooltipRed : kTooltipBlue});
     }
@@ -100,7 +100,7 @@ void addPotionLines(std::vector<TooltipLine>& lines, const std::vector<MobEffect
             const double amount = a.amount * (spec.amplifier + 1);
             const double shown = std::abs(a.percent ? amount * 100.0 : amount);
             const std::string key = std::string("attribute.modifier.") + (amount > 0.0 ? "plus." : "take.") + (a.percent ? "2" : "0");
-            lines.push_back({format(language.get(key), formatTooltipNumber(shown), language.get(std::string("attribute.name.") + a.attribute)),
+            lines.push_back({formatTooltip(language.get(key), formatTooltipNumber(shown), language.get(std::string("attribute.name.") + a.attribute)),
                              amount > 0.0 ? kTooltipBlue : kTooltipRed});
         }
     }
@@ -188,15 +188,15 @@ void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& st
     // Fireworks.addToTooltip: how long a rocket flies.
     if (name == "firework_rocket") {
         const int flight = projectiles::rocketFlightDuration(stack.components);
-        if (flight > 0) lines.push_back({format(language.get("item.minecraft.firework_rocket.flight_duration"), std::to_string(flight)), kTooltipGray});
+        if (flight > 0) lines.push_back({formatTooltip(language.get("item.minecraft.firework_rocket.flight_duration"), std::to_string(flight)), kTooltipGray});
         // (the bursts, alike ones counted together)
         const std::vector<std::string_view> explosions = compoundsOf(compoundField(componentValue(stack.components, "fireworks"), "explosions"));
         for (std::size_t i = 0; i < explosions.size(); ++i) {
             if (std::find(explosions.begin(), explosions.begin() + static_cast<std::ptrdiff_t>(i), explosions[i]) != explosions.begin() + static_cast<std::ptrdiff_t>(i)) continue;
             const auto count = std::count(explosions.begin(), explosions.end(), explosions[i]);
             const std::string shape = shapeName(explosions[i], language);
-            lines.push_back({count == 1 ? format(language.get("item.minecraft.firework_rocket.single_star"), shape)
-                                        : format(language.get("item.minecraft.firework_rocket.multiple_stars"), std::to_string(count), shape),
+            lines.push_back({count == 1 ? formatTooltip(language.get("item.minecraft.firework_rocket.single_star"), shape)
+                                        : formatTooltip(language.get("item.minecraft.firework_rocket.multiple_stars"), std::to_string(count), shape),
                              kTooltipGray});
             addExplosionDetails(lines, explosions[i], "  ", language);
         }
@@ -219,11 +219,11 @@ void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& st
             lines.push_back({language.get("item.minecraft.bundle.empty.description"), kTooltipGray});
         } else {
             for (const ItemStack& held : stack.contents) {
-                lines.push_back({format(language.get("item.container.item_count"), itemDisplayName(held, language), std::to_string(held.count)), 0xFFFFFFFFu});
+                lines.push_back({formatTooltip(language.get("item.container.item_count"), itemDisplayName(held, language), std::to_string(held.count)), 0xFFFFFFFFu});
             }
         }
         const int weight = bundle::contentWeight(stack);
-        lines.push_back({format(language.get("item.minecraft.bundle.fullness"), std::to_string(weight), std::to_string(bundle::kFull)), kTooltipGray});
+        lines.push_back({formatTooltip(language.get("item.minecraft.bundle.fullness"), std::to_string(weight), std::to_string(bundle::kFull)), kTooltipGray});
     }
     // ItemContainerContents.addToTooltip: the first five stacks of a shulker box, and how many more there are.
     if (name.ends_with("shulker_box") && !stack.contents.empty()) {
@@ -231,13 +231,13 @@ void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& st
         for (const ItemStack& held : stack.contents) {
             if (held.isEmpty()) continue;
             if (shown < 5) {
-                lines.push_back({format(language.get("item.container.item_count"), itemDisplayName(held, language), std::to_string(held.count)), 0xFFFFFFFFu});
+                lines.push_back({formatTooltip(language.get("item.container.item_count"), itemDisplayName(held, language), std::to_string(held.count)), 0xFFFFFFFFu});
                 ++shown;
             } else {
                 ++more;
             }
         }
-        if (more > 0) lines.push_back({format(language.get("item.container.more_items"), std::to_string(more)), 0xFFFFFFFFu});
+        if (more > 0) lines.push_back({formatTooltip(language.get("item.container.more_items"), std::to_string(more)), 0xFFFFFFFFu});
     }
     // (a stack from a server or the creative inventory only has this in its components' text)
     if (const std::vector<std::string_view> held = compoundsOf(componentValue(stack.components, "container")); !held.empty()) {
@@ -251,10 +251,10 @@ void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& st
             const auto known = itemRegistry().find(std::string(id));
             if (!known) continue;
             const long count = std::max(1L, std::strtol(std::string(compoundField(entry, "count")).c_str(), nullptr, 10));
-            lines.push_back({format(language.get("item.container.item_count"), itemDisplayName(ItemStack(*known, 1), language), std::to_string(count)), 0xFFFFFFFFu});
+            lines.push_back({formatTooltip(language.get("item.container.item_count"), itemDisplayName(ItemStack(*known, 1), language), std::to_string(count)), 0xFFFFFFFFu});
         }
         if (held.size() > kShown) {
-            lines.push_back({format(language.get("item.container.more_items"), std::to_string(held.size() - kShown)), 0xFFFFFFFFu});
+            lines.push_back({formatTooltip(language.get("item.container.more_items"), std::to_string(held.size() - kShown)), 0xFFFFFFFFu});
         }
     }
     // FireworkExplosion.addToTooltip: a star's own burst.
@@ -267,7 +267,7 @@ void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& st
     // Item.getTooltipLines: an unbreakable thing says so.
     if (stack.components.find("unbreakable") != std::string::npos) lines.push_back({language.get("item.unbreakable"), kTooltipBlue});
     // MapId.addToTooltip
-    if (stack.mapId >= 0) lines.push_back({format(language.get("filled_map.id"), std::to_string(stack.mapId)), kTooltipGray});
+    if (stack.mapId >= 0) lines.push_back({formatTooltip(language.get("filled_map.id"), std::to_string(stack.mapId)), kTooltipGray});
     // SpawnerBlock.appendHoverText: an empty spawner says how it is set.
     if ((name == "spawner" || name == "trial_spawner") && stack.components.empty()) {
         lines.push_back({"", kTooltipGray});
@@ -287,7 +287,7 @@ void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& st
     // WrittenBookContent.addToTooltip: "by <author>" and which copy it is.
     if (name == "written_book") {
         const BookContent& book = bookOf(stack);
-        if (!book.author.empty()) lines.push_back({format(language.get("book.byAuthor"), book.author), kTooltipGray});
+        if (!book.author.empty()) lines.push_back({formatTooltip(language.get("book.byAuthor"), book.author), kTooltipGray});
         if (book.present) lines.push_back({language.get(bookGenerationKey(book.generation)), kTooltipGray});
     }
     // ChargedProjectiles.addToTooltip: what a wound crossbow holds, three of it with multishot.
@@ -296,8 +296,8 @@ void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& st
         loaded.potion = makePotionContents(stack.loadedPotion);
         const std::string shown = "[" + itemDisplayName(loaded, language) + "]";
         const bool multishot = std::any_of(stack.enchantments.begin(), stack.enchantments.end(), [](const AppliedEnchantment& e) { return e.id == "minecraft:multishot"; });
-        lines.push_back({multishot ? format(language.get("item.minecraft.crossbow.projectile.multiple"), "3", shown)
-                                   : format(language.get("item.minecraft.crossbow.projectile.single"), shown),
+        lines.push_back({multishot ? formatTooltip(language.get("item.minecraft.crossbow.projectile.multiple"), "3", shown)
+                                   : formatTooltip(language.get("item.minecraft.crossbow.projectile.single"), shown),
                          0xFFFFFFFFu});
     }
     // OminousBottleAmplifier.addToTooltip

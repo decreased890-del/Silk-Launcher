@@ -50,14 +50,14 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
-      - name: Build Debug & Release APKs
+      - name: Build Release APK
         working-directory: android
         run: |
           set -o pipefail
           OK=0
           for ATTEMPT in 1 2; do
             echo "=== Gradle build attempt $ATTEMPT ==="
-            if gradle assembleRelease assembleDebug --stacktrace --console=plain 2>&1 | tee /tmp/gradle-build.log; then
+            if gradle assembleRelease --stacktrace --console=plain 2>&1 | tee /tmp/gradle-build.log; then
               OK=1
               break
             fi
@@ -96,12 +96,6 @@ jobs:
             exit 1
           fi
 
-      - name: Upload Debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: FalconLauncher-Android-debug
-          path: android/app/build/outputs/apk/debug/*.apk
-
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
@@ -114,15 +108,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           RELEASE_APK="android/app/build/outputs/apk/release/app-release.apk"
-          DEBUG_APK="android/app/build/outputs/apk/debug/app-debug.apk"
           cp "$RELEASE_APK" /tmp/FalconLauncher-Android-release.apk
-          cp "$DEBUG_APK" /tmp/FalconLauncher-Android-debug.apk
           TAG="android-latest"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" /tmp/FalconLauncher-Android-release.apk /tmp/FalconLauncher-Android-debug.apk --clobber
+            gh release upload "$TAG" /tmp/FalconLauncher-Android-release.apk --clobber
           else
-            gh release create "$TAG" /tmp/FalconLauncher-Android-release.apk /tmp/FalconLauncher-Android-debug.apk \
+            gh release create "$TAG" /tmp/FalconLauncher-Android-release.apk \
               --title "Falcon Launcher Android (Latest Build)" \
-              --notes "Latest automated Android build of Falcon Launcher + bundled Falcon C++20 Minecraft: Java Edition (26.4) client with customizable touch controls." \
+              --notes "Latest automated Android build (arm64-v8a + x86_64) of Falcon Launcher + bundled Falcon C++20 Minecraft: Java Edition (26.4) client with customizable touch controls." \
               --prerelease
           fi
