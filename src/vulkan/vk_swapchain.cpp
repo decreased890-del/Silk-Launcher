@@ -62,6 +62,7 @@ VkImageView makeView(VkImage image, VkFormat format, VkImageAspectFlags aspect) 
 void releaseBackbufferImages(Backbuffer& bb) {
     // The GPU may still be reading them: they go when the frame in progress is done.
     if (bb.color.image == VK_NULL_HANDLE && bb.depth.image == VK_NULL_HANDLE) return;
+    invalidateFramebuffers();
     Backbuffer old = bb;
     defer([old]() mutable {
         Core& c = core();
@@ -189,37 +190,65 @@ bool ensureSwapchain() {
 Backbuffer& backbuffer() { return g_backbuffer; }
 
 void transitionImage(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect, VkImageLayout from, VkImageLayout to, std::uint32_t levels, std::uint32_t layers) {
-    VkImageMemoryBarrier2 b{};
-    b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-    b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    b.srcAccessMask = from == VK_IMAGE_LAYOUT_UNDEFINED ? 0 : VK_ACCESS_2_MEMORY_WRITE_BIT;
-    b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    b.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
-    b.oldLayout = from;
-    b.newLayout = to;
-    b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    b.image = image;
-    b.subresourceRange = {aspect, 0, levels, 0, layers};
-    VkDependencyInfo dep{};
-    dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-    dep.imageMemoryBarrierCount = 1;
-    dep.pImageMemoryBarriers = &b;
-    api::vkCmdPipelineBarrier2(cmd, &dep);
+    if (core().hasSync2 && api::vkCmdPipelineBarrier2 != nullptr) {
+        VkImageMemoryBarrier2 b{};
+        b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+        b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        b.srcAccessMask = from == VK_IMAGE_LAYOUT_UNDEFINED ? 0 : VK_ACCESS_2_MEMORY_WRITE_BIT;
+        b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        b.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+        b.oldLayout = from;
+        b.newLayout = to;
+        b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = image;
+        b.subresourceRange = {aspect, 0, levels, 0, layers};
+        VkDependencyInfo dep{};
+        dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+        dep.imageMemoryBarrierCount = 1;
+        dep.pImageMemoryBarriers = &b;
+        api::vkCmdPipelineBarrier2(cmd, &dep);
+    } else {
+        auto compatLayout = [&](VkImageLayout l) {
+            if (l == VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL) {
+                return (aspect & VK_IMAGE_ASPECT_COLOR_BIT) != 0 ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+            }
+            return l;
+        };
+        VkImageMemoryBarrier b{};
+        b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        b.srcAccessMask = from == VK_IMAGE_LAYOUT_UNDEFINED ? 0 : VK_ACCESS_MEMORY_WRITE_BIT;
+        b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+        b.oldLayout = compatLayout(from);
+        b.newLayout = compatLayout(to);
+        b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = image;
+        b.subresourceRange = {aspect, 0, levels, 0, layers};
+        api::vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+    }
 }
 
 void fullBarrier(VkCommandBuffer cmd) {
-    VkMemoryBarrier2 m{};
-    m.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
-    m.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    m.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
-    m.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    m.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
-    VkDependencyInfo dep{};
-    dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-    dep.memoryBarrierCount = 1;
-    dep.pMemoryBarriers = &m;
-    api::vkCmdPipelineBarrier2(cmd, &dep);
+    if (core().hasSync2 && api::vkCmdPipelineBarrier2 != nullptr) {
+        VkMemoryBarrier2 m{};
+        m.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+        m.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        m.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+        m.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        m.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+        VkDependencyInfo dep{};
+        dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+        dep.memoryBarrierCount = 1;
+        dep.pMemoryBarriers = &m;
+        api::vkCmdPipelineBarrier2(cmd, &dep);
+    } else {
+        VkMemoryBarrier m{};
+        m.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        m.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+        m.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+        api::vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &m, 0, nullptr, 0, nullptr);
+    }
 }
 
 void ensureBackbuffer() {

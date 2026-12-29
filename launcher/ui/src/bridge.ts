@@ -1,4 +1,12 @@
-import type { AndroidSettings, ControlLayoutSummary, LauncherState, MojoLayoutPreview } from './types';
+import type {
+  AndroidSettings,
+  ControlLayoutSummary,
+  LauncherState,
+  MojoLayoutPreview,
+  RemoteWallpaper,
+  SkinsState,
+  WallpapersState,
+} from './types';
 
 interface WebViewHost {
   postMessage(message: string): void;
@@ -18,6 +26,23 @@ export interface FalconAndroidBridge {
   openImportControlsPicker?(): void;
   importControlsJson?(rawJson: string, name: string): string;
   exportActiveControlLayout?(): void;
+  // Wallpapers
+  getWallpapersState?(): string;
+  fetchWallpaperCatalog?(source: string, page: number): void;
+  downloadWallpaper?(payloadJson: string): void;
+  selectWallpaper?(id: string): string;
+  deleteWallpaper?(id: string): string;
+  setAdaptiveTheme?(enabled: boolean): string;
+  importWallpaperFromStorage?(): void;
+  // Skins & Capes
+  getSkinsState?(): string;
+  equipSkin?(id: string): string;
+  setSkinSlim?(slim: boolean): string;
+  deleteSkin?(id: string): string;
+  importSkinPng?(): void;
+  equipCape?(id: string): string;
+  deleteCape?(id: string): string;
+  importCapePng?(): void;
 }
 
 declare global {
@@ -107,9 +132,58 @@ export function getActiveControlLayoutPreview(): MojoLayoutPreview {
   }
 }
 
+export const DEFAULT_WALLPAPERS_STATE: WallpapersState = {
+  activeId: 'default',
+  active: null,
+  adaptiveThemeEnabled: true,
+  theme: {
+    accent: '#7DD3FC',
+    accentRgb: '125, 211, 252',
+    accentSecondary: '#C4B5FD',
+    accentSecondaryRgb: '196, 181, 253',
+    surfaceTintRgb: '12, 18, 28',
+    glowRgb: '125, 211, 252',
+  },
+  items: [],
+};
+
+export const DEFAULT_SKINS_STATE: SkinsState = {
+  activeSkinId: '',
+  activeSkinSlim: false,
+  activeCapeId: '',
+  skins: [],
+  capes: [],
+};
+
+export function getWallpapersState(): WallpapersState {
+  try {
+    const raw = window.falconAndroid?.getWallpapersState?.();
+    if (!raw) return DEFAULT_WALLPAPERS_STATE;
+    return { ...DEFAULT_WALLPAPERS_STATE, ...(JSON.parse(raw) as Partial<WallpapersState>) };
+  } catch {
+    return DEFAULT_WALLPAPERS_STATE;
+  }
+}
+
+export function getSkinsState(): SkinsState {
+  try {
+    const raw = window.falconAndroid?.getSkinsState?.();
+    if (!raw) return DEFAULT_SKINS_STATE;
+    return { ...DEFAULT_SKINS_STATE, ...(JSON.parse(raw) as Partial<SkinsState>) };
+  } catch {
+    return DEFAULT_SKINS_STATE;
+  }
+}
+
 type Listener = () => void;
+type DataListener<T> = (data: T) => void;
 const listeners = new Set<Listener>();
 const controlListeners = new Set<Listener>();
+const wallpaperListeners = new Set<DataListener<WallpapersState>>();
+const wallpaperCatalogListeners = new Set<DataListener<{ source: string; page: number; items: RemoteWallpaper[] }>>();
+const wallpaperProgressListeners = new Set<DataListener<{ id: string; percent: number }>>();
+const wallpaperErrorListeners = new Set<DataListener<{ error: string }>>();
+const skinsListeners = new Set<DataListener<SkinsState>>();
 let current: LauncherState | null = null;
 const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
 let nextId = 1;
@@ -125,8 +199,33 @@ export function subscribeControlsChanged(listener: Listener): () => void {
   return () => controlListeners.delete(listener);
 }
 
+export function subscribeWallpapersChanged(listener: DataListener<WallpapersState>): () => void {
+  wallpaperListeners.add(listener);
+  return () => wallpaperListeners.delete(listener);
+}
+
+export function subscribeWallpaperCatalog(listener: DataListener<{ source: string; page: number; items: RemoteWallpaper[] }>): () => void {
+  wallpaperCatalogListeners.add(listener);
+  return () => wallpaperCatalogListeners.delete(listener);
+}
+
+export function subscribeWallpaperProgress(listener: DataListener<{ id: string; percent: number }>): () => void {
+  wallpaperProgressListeners.add(listener);
+  return () => wallpaperProgressListeners.delete(listener);
+}
+
+export function subscribeWallpaperError(listener: DataListener<{ error: string }>): () => void {
+  wallpaperErrorListeners.add(listener);
+  return () => wallpaperErrorListeners.delete(listener);
+}
+
+export function subscribeSkinsChanged(listener: DataListener<SkinsState>): () => void {
+  skinsListeners.add(listener);
+  return () => skinsListeners.delete(listener);
+}
+
 function receive(raw: unknown): void {
-  let message: { event?: string; state?: LauncherState; id?: number; ok?: boolean; result?: unknown; error?: { message?: string } };
+  let message: { event?: string; state?: LauncherState; data?: unknown; id?: number; ok?: boolean; result?: unknown; error?: { message?: string } };
   try {
     message = typeof raw === 'string' ? JSON.parse(raw) : (raw as typeof message);
   } catch {
@@ -136,6 +235,16 @@ function receive(raw: unknown): void {
     setState(message.state);
   } else if (message.event === 'controlsChanged') {
     controlListeners.forEach((fn) => fn());
+  } else if (message.event === 'wallpapersChanged' && message.data) {
+    wallpaperListeners.forEach((fn) => fn(message.data as WallpapersState));
+  } else if (message.event === 'wallpaperCatalog' && message.data) {
+    wallpaperCatalogListeners.forEach((fn) => fn(message.data as { source: string; page: number; items: RemoteWallpaper[] }));
+  } else if (message.event === 'wallpaperProgress' && message.data) {
+    wallpaperProgressListeners.forEach((fn) => fn(message.data as { id: string; percent: number }));
+  } else if (message.event === 'wallpaperError' && message.data) {
+    wallpaperErrorListeners.forEach((fn) => fn(message.data as { error: string }));
+  } else if (message.event === 'skinsChanged' && message.data) {
+    skinsListeners.forEach((fn) => fn(message.data as SkinsState));
   } else if (typeof message.id === 'number') {
     const waiting = pending.get(message.id);
     if (!waiting) return;

@@ -128,7 +128,11 @@ void BeginQuery(GLenum target, GLuint id) {
         return;
     }
     q.started = true;
-    api::vkCmdWriteTimestamp2(cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, f.queryPool, f.queriesUsed);
+    if (core().hasSync2 && api::vkCmdWriteTimestamp2 != nullptr) {
+        api::vkCmdWriteTimestamp2(cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, f.queryPool, f.queriesUsed);
+    } else {
+        api::vkCmdWriteTimestamp(cmd(), VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, f.queryPool, f.queriesUsed);
+    }
     s.openQuery = id;
     q.firstQuery = f.queriesUsed;
     f.queriesUsed += 2;
@@ -146,7 +150,11 @@ void EndQuery(GLenum target) {
     s.openQuery = 0;
     if (f.queryPool == VK_NULL_HANDLE) return;
     const std::uint32_t first = s.queries[id].firstQuery;
-    api::vkCmdWriteTimestamp2(cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, f.queryPool, first + 1);
+    if (core().hasSync2 && api::vkCmdWriteTimestamp2 != nullptr) {
+        api::vkCmdWriteTimestamp2(cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, f.queryPool, first + 1);
+    } else {
+        api::vkCmdWriteTimestamp(cmd(), VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, f.queryPool, first + 1);
+    }
     const VkQueryPool pool = f.queryPool;
     f.onRetire.push_back([id, pool, first] {
         std::uint64_t data[2] = {0, 0};

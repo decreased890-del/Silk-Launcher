@@ -105,6 +105,12 @@ struct Core {
     bool multiDrawIndirect = false;
     bool drawIndirectFirstInstance = false;
     bool timestampsSupported = false;
+    bool hasDynamicRendering = false;
+    bool hasSync2 = false;
+    bool supportsShortScaled = false;
+    bool supportsUShortScaled = false;
+    bool supportsByteScaled = false;
+    bool supportsUByteScaled = false;
     VkFormat depthFormat = VK_FORMAT_D32_SFLOAT;
     VkImageAspectFlags depthAspect = VK_IMAGE_ASPECT_DEPTH_BIT;
     std::string deviceName;
@@ -172,5 +178,10 @@ void defer(std::function<void()> destroyer);
 
 // A sampler for these settings (cached for the life of the device).
 [[nodiscard]] VkSampler samplerFor(VkFilter minFilter, VkFilter magFilter, VkSamplerMipmapMode mipmap, VkSamplerAddressMode u, VkSamplerAddressMode v, VkSamplerAddressMode w, float maxLod);
+
+// Classic Vulkan 1.0/1.1 render-pass and framebuffer cache (used when VK_KHR_dynamic_rendering is unavailable on mobile GPUs).
+[[nodiscard]] VkRenderPass renderPassFor(VkFormat colorFmt, VkFormat depthFmt, bool clearColor, bool clearDepth);
+[[nodiscard]] VkFramebuffer framebufferFor(VkRenderPass rp, VkImageView colorView, VkImageView depthView, std::uint32_t width, std::uint32_t height);
+void invalidateFramebuffers();
 
 }  // namespace falcon::vulkan

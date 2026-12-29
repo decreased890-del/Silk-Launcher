@@ -1,5 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import horizonBg from './assets/silk-horizon.jpg';
+import {
+  getSkinsState,
+  getWallpapersState,
+  subscribeSkinsChanged,
+  subscribeWallpapersChanged,
+} from './bridge';
 import { ControlsPage } from './components/ControlsPage';
 import { InstancePage } from './components/InstancePage';
 import { LogsPage } from './components/LogsPage';
@@ -8,20 +14,56 @@ import { SettingsPage } from './components/SettingsPage';
 import { Setup } from './components/Setup';
 import { SignIn } from './components/SignIn';
 import { SilkWordmark } from './components/SilkBrand';
+import { SkinsPage } from './components/SkinsPage';
 import { TopNav } from './components/TopNav';
 import type { Page } from './components/TopNav';
+import { WallpapersPage } from './components/WallpapersPage';
 import { useLauncher } from './hooks';
+import type { SkinsState, WallpapersState } from './types';
 
 const pageFromHash = (): Page => {
   const hash = window.location.hash.replace('#', '');
-  if (hash === 'settings' || hash === 'logs' || hash === 'mods' || hash === 'controls') return hash;
+  if (
+    hash === 'settings' ||
+    hash === 'logs' ||
+    hash === 'mods' ||
+    hash === 'controls' ||
+    hash === 'wallpapers' ||
+    hash === 'skins'
+  ) {
+    return hash;
+  }
   return 'home';
 };
 
-function HorizonBackdrop({ dimmed }: { dimmed: boolean }) {
+function HorizonBackdrop({ dimmed, wallpapers }: { dimmed: boolean; wallpapers: WallpapersState }) {
+  const active = wallpapers.active;
+  const isCustomVideo = Boolean(active && active.kind === 'video' && active.mediaUrl);
+  const isCustomImage = Boolean(active && active.kind === 'image' && active.mediaUrl);
+
   return (
     <div className={`silk-backdrop ${dimmed ? 'dimmed' : ''}`} aria-hidden="true">
-      <img className="silk-bg-img" src={horizonBg} alt="" decoding="async" draggable={false} />
+      {isCustomVideo && active ? (
+        <video
+          key={active.mediaUrl}
+          className="silk-bg-img silk-bg-video"
+          src={active.mediaUrl}
+          poster={active.thumbUrl || horizonBg}
+          autoPlay
+          loop
+          muted
+          playsInline
+          preload="auto"
+        />
+      ) : (
+        <img
+          className="silk-bg-img"
+          src={isCustomImage && active ? active.mediaUrl : horizonBg}
+          alt=""
+          decoding="async"
+          draggable={false}
+        />
+      )}
       <div className="silk-bg-vignette" />
       <div className="silk-fireflies">
         <span className="ff ff-1" />
@@ -38,8 +80,19 @@ function HorizonBackdrop({ dimmed }: { dimmed: boolean }) {
 export default function App() {
   const state = useLauncher();
   const [page, setPage] = useState<Page>(pageFromHash);
+  const [wallpapers, setWallpapers] = useState<WallpapersState>(() => getWallpapersState());
+  const [skins, setSkins] = useState<SkinsState>(() => getSkinsState());
   const content = useRef<HTMLDivElement>(null);
   const phase = state?.phase ?? 'boot';
+
+  useEffect(() => {
+    const offWp = subscribeWallpapersChanged(setWallpapers);
+    const offSk = subscribeSkinsChanged(setSkins);
+    return () => {
+      offWp();
+      offSk();
+    };
+  }, []);
 
   useEffect(() => {
     if (phase === 'signin' || phase === 'setup') setPage('home');
@@ -49,10 +102,24 @@ export default function App() {
     if (content.current) content.current.scrollTop = 0;
   }, [page]);
 
+  const theme = wallpapers.theme;
+  const adaptiveVars = (
+    wallpapers.adaptiveThemeEnabled && theme
+      ? {
+          '--silk-accent': theme.accent,
+          '--silk-accent-rgb': theme.accentRgb,
+          '--silk-accent-2': theme.accentSecondary,
+          '--silk-accent-2-rgb': theme.accentSecondaryRgb,
+          '--silk-glow-rgb': theme.glowRgb,
+          '--silk-surface-tint-rgb': theme.surfaceTintRgb,
+        }
+      : {}
+  ) as CSSProperties;
+
   if (!state || phase === 'boot') {
     return (
-      <div className="silk-app">
-        <HorizonBackdrop dimmed={false} />
+      <div className="silk-app" style={adaptiveVars}>
+        <HorizonBackdrop dimmed={false} wallpapers={wallpapers} />
         <div className="boot-screen">
           <div className="boot-glow">
             <SilkWordmark size="lg" />
@@ -68,8 +135,8 @@ export default function App() {
 
   if (phase === 'home') {
     return (
-      <div className="silk-app">
-        <HorizonBackdrop dimmed={page !== 'home'} />
+      <div className="silk-app" style={adaptiveVars}>
+        <HorizonBackdrop dimmed={page !== 'home'} wallpapers={wallpapers} />
         <TopNav
           page={page}
           onPage={setPage}
@@ -82,6 +149,8 @@ export default function App() {
           <div className="page-spring" key={page}>
             {page === 'home' && <InstancePage state={state} onNavigate={setPage} />}
             {page === 'mods' && <ModsPage state={state} />}
+            {page === 'skins' && <SkinsPage state={state} skins={skins} onUpdate={setSkins} />}
+            {page === 'wallpapers' && <WallpapersPage wallpapers={wallpapers} onUpdate={setWallpapers} />}
             {page === 'controls' && <ControlsPage state={state} />}
             {page === 'logs' && <LogsPage />}
             {page === 'settings' && <SettingsPage state={state} />}
@@ -92,8 +161,8 @@ export default function App() {
   }
 
   return (
-    <div className="silk-app">
-      <HorizonBackdrop dimmed={false} />
+    <div className="silk-app" style={adaptiveVars}>
+      <HorizonBackdrop dimmed={false} wallpapers={wallpapers} />
       {phase === 'setup' && (
         <header className="silk-topbar minimal-bar">
           <div className="silk-brand-static">

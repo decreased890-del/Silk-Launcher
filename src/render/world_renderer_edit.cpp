@@ -28,6 +28,12 @@ bool lightReaches(const ChunkPos& chunk, int x, int z) {
 
 }  // namespace
 
+void WorldRenderer::remeshSectionAt(int x, int y, int z) {
+    const int sec = sectionOf(y);
+    if (sec < 0 || sec >= kSectionCount) return;
+    meshNow({chunkOf(x), sec, chunkOf(z)});
+}
+
 void WorldRenderer::meshNow(const SectionKey& key) {
     const ChunkPos pos{key.x, key.z};
     if (key.y < 0 || key.y >= kSectionCount || level_.chunk(pos) == nullptr || !neighborsLit(pos)) return;

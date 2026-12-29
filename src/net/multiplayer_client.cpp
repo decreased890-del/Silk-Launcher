@@ -1,4 +1,5 @@
 #include "falcon/net/multiplayer_client.hpp"
+#include "falcon/net/server_pinger.hpp"
 #include "falcon/world/boat.hpp"
 #include "falcon/util/log.hpp"
 
@@ -221,7 +222,7 @@ bool MultiplayerClient::start(const std::string& host, int port, const std::stri
         for (std::size_t i = 0; i < selfId_.size(); ++i) selfId_[i] = static_cast<std::uint8_t>(0x46 + i * 7 + (i < username.size() ? username[i] : 0));
     }
     Writer hello;
-    hello.varint(kProtocolVersion);
+    hello.varint(falcon::activeProtocolVersion());
     hello.string(host);
     hello.u8(port >> 8);
     hello.u8(port);

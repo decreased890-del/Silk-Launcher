@@ -124,6 +124,69 @@ export interface ControlLayoutSummary {
   active: boolean;
 }
 
+export interface AdaptiveTheme {
+  accent: string;
+  accentRgb: string;
+  accentSecondary: string;
+  accentSecondaryRgb: string;
+  surfaceTintRgb: string;
+  glowRgb: string;
+}
+
+export interface SavedWallpaper {
+  id: string;
+  title: string;
+  source: string;
+  kind: 'video' | 'image';
+  fileName: string;
+  mediaUrl: string;
+  thumbUrl?: string;
+  pageUrl?: string;
+  theme?: AdaptiveTheme;
+}
+
+export interface WallpapersState {
+  activeId: string;
+  active: SavedWallpaper | null;
+  adaptiveThemeEnabled: boolean;
+  theme: AdaptiveTheme;
+  items: SavedWallpaper[];
+}
+
+export interface RemoteWallpaper {
+  id: string;
+  title: string;
+  source: 'motionbgs' | 'moewalls';
+  pageUrl: string;
+  thumbUrl: string;
+  previewVideoUrl?: string;
+}
+
+export interface SkinEntry {
+  id: string;
+  name: string;
+  slim: boolean;
+  builtin: boolean;
+  fileName: string;
+  textureUrl: string;
+}
+
+export interface CapeEntry {
+  id: string;
+  name: string;
+  builtin: boolean;
+  fileName: string;
+  textureUrl: string;
+}
+
+export interface SkinsState {
+  activeSkinId: string;
+  activeSkinSlim: boolean;
+  activeCapeId: string;
+  skins: SkinEntry[];
+  capes: CapeEntry[];
+}
+
 export interface MojoButtonPreview {
   id?: string;
   name?: string;

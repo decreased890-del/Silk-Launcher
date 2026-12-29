@@ -108,6 +108,19 @@ public:
     void renderItemInHand(WorldRenderer& world, const Matrix4f& viewProj, const ItemStack& stack, const std::array<double, 16>& arm, bool left, int sky, int block,
                           const ItemModelProperties& properties = {});
 
+    struct AnimatedChest {
+        int x = 0, y = 0, z = 0;
+        std::string texture = "normal";
+        std::string modelName = "minecraft:chest#main";
+        int turnDeg = 0;
+        float openness = 0.0f;
+        float oOpenness = 0.0f;
+        bool open = false;
+    };
+
+    // Draws chests that are currently opening or closing with smooth cubic-eased vanilla Java lid & lock hinge animation.
+    void renderAnimatedChests(WorldRenderer& world, const Matrix4f& viewProj, const std::vector<AnimatedChest>& chests, const std::array<double, 3>& cam, double partialTick);
+
     // Draws the blocks that fall and the TNT that burns (FallingBlockRenderer, TntRenderer): a whole block, the TNT swelling and flashing white at the end.
     void renderBlockEntities(WorldRenderer& world, const Matrix4f& viewProj, const std::vector<FallingBlock>& falling, const std::vector<PrimedTnt>& tnt, const std::array<double, 3>& cam,
                              double partialTick);
@@ -147,8 +160,11 @@ private:
     bool slim_ = false;
     Texture2D skin_;
 public:
-    // The arm in a skin of the player's own (wide arms: the hand is drawn with the wide arm).
-    void setSkin(const Image& skin) { skin_ = Texture2D(skin, FilterMode::Nearest); }
+    // The arm in a skin of the player's own (supports both Classic 4px wide and Slim 3px Alex arms).
+    void setSkin(const Image& skin, bool slim = false) {
+        skin_ = Texture2D(skin, FilterMode::Nearest);
+        slim_ = slim;
+    }
 private:
     ShaderProgram armShader_;
     gl::GLint uProj_ = -1, uLight_ = -1, uSkin_ = -1;

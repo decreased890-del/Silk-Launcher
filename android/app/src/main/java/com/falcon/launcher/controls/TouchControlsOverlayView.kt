@@ -114,15 +114,19 @@ class TouchControlsOverlayView @JvmOverloads constructor(
     private val sentMouseButtons = mutableSetOf<Int>()
     private var visualDirty = false
 
-    // Virtual mouse state (when virtualMouseInMenus is on & !cursorCaptured)
+    // Virtual mouse & direct menu touch state
     private var vMouseX = 0f
     private var vMouseY = 0f
     private var vMousePointerId = MotionEvent.INVALID_POINTER_ID
     private var vMouseLastX = 0f
     private var vMouseLastY = 0f
+    private var vMouseDownX = 0f
+    private var vMouseDownY = 0f
     private var vMouseMoved = false
+    private var menuLongPressRightFired = false
+    private var directTouchLeftDown = false
 
-    // Hotbar strip
+    // Hotbar strip (aligned to Minecraft's exact 182x22 * guiScale hotbar)
     private val hotbarRects = Array(9) { RectF() }
     private var selectedHotbarSlot = 0
 
@@ -140,6 +144,21 @@ class TouchControlsOverlayView @JvmOverloads constructor(
         if (lookPointerId != MotionEvent.INVALID_POINTER_ID && !lookMoved && cursorCaptured) {
             lookLongPressFired = true
             NativeBridge.nativeInputMouseButton(GlfwKeys.MOUSE_BUTTON_LEFT, GlfwKeys.PRESS)
+            hapticTick()
+        }
+    }
+
+    // Direct-touch menu long-press = Right-Click (split stack / place single item) just like Java launchers
+    private val menuRightClickRunnable = Runnable {
+        if (vMousePointerId != MotionEvent.INVALID_POINTER_ID && !cursorCaptured && !vMouseMoved && !settings.virtualMouseInMenus) {
+            menuLongPressRightFired = true
+            if (directTouchLeftDown) {
+                NativeBridge.nativeInputMouseButton(GlfwKeys.MOUSE_BUTTON_LEFT, GlfwKeys.RELEASE)
+                directTouchLeftDown = false
+            }
+            NativeBridge.nativeInputCursorPos(vMouseDownX.toDouble(), vMouseDownY.toDouble())
+            NativeBridge.nativeInputMouseButton(GlfwKeys.MOUSE_BUTTON_RIGHT, GlfwKeys.PRESS)
+            NativeBridge.nativeInputMouseButton(GlfwKeys.MOUSE_BUTTON_RIGHT, GlfwKeys.RELEASE)
             hapticTick()
         }
     }
@@ -268,14 +287,16 @@ class TouchControlsOverlayView @JvmOverloads constructor(
             liveJoysticks.add(LiveJoystick(joy, RectF(r[0], r[1], r[2], r[3])))
         }
 
-        // Bottom Hotbar 1-9 touch strip (aligned to Minecraft's centered 9-slot hotbar)
-        val slotSize = (34f * dp * scale).coerceAtMost((w * 0.44f) / 9f)
-        val totalW = slotSize * 9f
+        // Bottom Hotbar 1-9 touch strip aligned pixel-for-pixel to Minecraft Java's exact 182x22 * guiScale hotbar
+        val mcGuiScale = max(1, min((w / 320f).toInt(), (h / 240f).toInt())).toFloat()
+        val totalW = 180f * mcGuiScale
+        val slotW = totalW / 9f
+        val barH = max(24f * mcGuiScale, 36f * dp)
         val left = (w - totalW) * 0.5f
-        val bottom = h - 4f * dp
-        val top = bottom - slotSize
+        val bottom = h
+        val top = (bottom - barH).coerceAtLeast(0f)
         for (i in 0 until 9) {
-            hotbarRects[i].set(left + i * slotSize, top, left + (i + 1) * slotSize, bottom)
+            hotbarRects[i].set(left + i * slotW, top, left + (i + 1) * slotW, bottom)
         }
     }
 
@@ -471,8 +492,9 @@ class TouchControlsOverlayView @JvmOverloads constructor(
                 if (hotbarRects[i].contains(x, y)) {
                     selectedHotbarSlot = i
                     val key = GlfwKeys.KEY_1 + i
-                    NativeBridge.nativeInputKey(key, GlfwKeys.PRESS, 0)
-                    NativeBridge.nativeInputKey(key, GlfwKeys.RELEASE, 0)
+                    val mods = currentKeyMods()
+                    NativeBridge.nativeInputKey(key, GlfwKeys.PRESS, mods)
+                    NativeBridge.nativeInputKey(key, GlfwKeys.RELEASE, mods)
                     hapticTick()
                     visualDirty = true
                     return
@@ -497,13 +519,22 @@ class TouchControlsOverlayView @JvmOverloads constructor(
                 if (vMousePointerId == MotionEvent.INVALID_POINTER_ID) {
                     vMousePointerId = pointerId
                     vMouseLastX = x; vMouseLastY = y
+                    vMouseDownX = x; vMouseDownY = y
                     vMouseMoved = false
                 }
             } else {
-                // Direct touch in Minecraft menus / inventory
+                // Direct Java-launcher touch in Minecraft menus / inventory:
+                // tap = Left-Click, drag = distribute/drag stack, long-press (360ms) = Right-Click (split stack)
+                vMousePointerId = pointerId
+                vMouseLastX = x; vMouseLastY = y
+                vMouseDownX = x; vMouseDownY = y
+                vMouseMoved = false
+                menuLongPressRightFired = false
+                directTouchLeftDown = true
                 NativeBridge.nativeInputCursorPos(x.toDouble(), y.toDouble())
                 NativeBridge.nativeInputMouseButton(GlfwKeys.MOUSE_BUTTON_LEFT, GlfwKeys.PRESS)
-                vMousePointerId = pointerId
+                removeCallbacks(menuRightClickRunnable)
+                postDelayed(menuRightClickRunnable, 360L)
             }
         }
     }
@@ -570,6 +601,10 @@ class TouchControlsOverlayView @JvmOverloads constructor(
                 NativeBridge.nativeInputCursorPos(vMouseX.toDouble(), vMouseY.toDouble())
                 visualDirty = true
             } else {
+                if (hypot((x - vMouseDownX).toDouble(), (y - vMouseDownY).toDouble()) > 10f * dp) {
+                    vMouseMoved = true
+                    removeCallbacks(menuRightClickRunnable)
+                }
                 NativeBridge.nativeInputCursorPos(x.toDouble(), y.toDouble())
             }
         }
@@ -615,6 +650,7 @@ class TouchControlsOverlayView @JvmOverloads constructor(
         }
 
         if (pointerId == vMousePointerId && !cursorCaptured) {
+            removeCallbacks(menuRightClickRunnable)
             if (settings.virtualMouseInMenus) {
                 if (!vMouseMoved) {
                     NativeBridge.nativeInputCursorPos(vMouseX.toDouble(), vMouseY.toDouble())
@@ -623,8 +659,12 @@ class TouchControlsOverlayView @JvmOverloads constructor(
                 }
             } else {
                 NativeBridge.nativeInputCursorPos(x.toDouble(), y.toDouble())
-                NativeBridge.nativeInputMouseButton(GlfwKeys.MOUSE_BUTTON_LEFT, GlfwKeys.RELEASE)
+                if (directTouchLeftDown) {
+                    NativeBridge.nativeInputMouseButton(GlfwKeys.MOUSE_BUTTON_LEFT, GlfwKeys.RELEASE)
+                    directTouchLeftDown = false
+                }
             }
+            menuLongPressRightFired = false
             vMousePointerId = MotionEvent.INVALID_POINTER_ID
         }
     }
@@ -706,6 +746,14 @@ class TouchControlsOverlayView @JvmOverloads constructor(
         }
     }
 
+    private fun currentKeyMods(keys: Set<Int> = sentKeys): Int {
+        var mods = 0
+        if (GlfwKeys.KEY_LEFT_SHIFT in keys || GlfwKeys.KEY_RIGHT_SHIFT in keys) mods = mods or 0x0001
+        if (GlfwKeys.KEY_LEFT_CONTROL in keys || GlfwKeys.KEY_RIGHT_CONTROL in keys) mods = mods or 0x0002
+        if (GlfwKeys.KEY_LEFT_ALT in keys || GlfwKeys.KEY_RIGHT_ALT in keys) mods = mods or 0x0004
+        return mods
+    }
+
     private fun syncHeldInputs() {
         val desiredKeys = mutableSetOf<Int>()
         val desiredMouse = mutableSetOf<Int>()
@@ -725,12 +773,21 @@ class TouchControlsOverlayView @JvmOverloads constructor(
         val keysToRelease = sentKeys.filter { it !in desiredKeys }
         for (k in keysToRelease) {
             sentKeys.remove(k)
-            NativeBridge.nativeInputKey(k, GlfwKeys.RELEASE, 0)
+            NativeBridge.nativeInputKey(k, GlfwKeys.RELEASE, currentKeyMods(sentKeys))
         }
         val keysToPress = desiredKeys.filter { it !in sentKeys }
-        for (k in keysToPress) {
+        // Press modifiers first so combos like Shift+Click or Ctrl+Q always carry exact Java modifier bits!
+        val sortedPress = keysToPress.sortedBy {
+            when (it) {
+                GlfwKeys.KEY_LEFT_SHIFT, GlfwKeys.KEY_RIGHT_SHIFT,
+                GlfwKeys.KEY_LEFT_CONTROL, GlfwKeys.KEY_RIGHT_CONTROL,
+                GlfwKeys.KEY_LEFT_ALT, GlfwKeys.KEY_RIGHT_ALT -> 0
+                else -> 1
+            }
+        }
+        for (k in sortedPress) {
             sentKeys.add(k)
-            NativeBridge.nativeInputKey(k, GlfwKeys.PRESS, 0)
+            NativeBridge.nativeInputKey(k, GlfwKeys.PRESS, currentKeyMods(sentKeys))
         }
 
         val mouseToRelease = sentMouseButtons.filter { it !in desiredMouse }
@@ -786,6 +843,7 @@ class TouchControlsOverlayView @JvmOverloads constructor(
 
     fun releaseAllInputs() {
         removeCallbacks(longPressRunnable)
+        removeCallbacks(menuRightClickRunnable)
         pointerToButton.clear()
         pressedButtonIds.clear()
         pointerPassThruLook.clear()
@@ -794,10 +852,12 @@ class TouchControlsOverlayView @JvmOverloads constructor(
         joyForwardLocked.clear()
         joyW = false; joyA = false; joyS = false; joyD = false; joySprint = false
         syncHeldInputs()
-        if (lookLongPressFired) {
+        if (lookLongPressFired || directTouchLeftDown) {
             NativeBridge.nativeInputMouseButton(GlfwKeys.MOUSE_BUTTON_LEFT, GlfwKeys.RELEASE)
             lookLongPressFired = false
+            directTouchLeftDown = false
         }
+        menuLongPressRightFired = false
         lookPointerId = MotionEvent.INVALID_POINTER_ID
         vMousePointerId = MotionEvent.INVALID_POINTER_ID
         visualDirty = true

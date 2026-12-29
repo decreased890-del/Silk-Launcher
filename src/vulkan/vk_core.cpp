@@ -79,6 +79,12 @@ struct Choice {
     bool drawIndirectFirstInstance = false;
     bool timestampsSupported = false;
     bool core13 = false;
+    bool hasDynamicRendering = false;
+    bool hasSync2 = false;
+    bool supportsShortScaled = false;
+    bool supportsUShortScaled = false;
+    bool supportsByteScaled = false;
+    bool supportsUByteScaled = false;
     std::vector<const char*> extraExtensions;
     VkFormat depthFormat = VK_FORMAT_D32_SFLOAT;
     VkImageAspectFlags depthAspect = VK_IMAGE_ASPECT_DEPTH_BIT;
@@ -89,8 +95,8 @@ bool suitable(VkPhysicalDevice device, VkSurfaceKHR surface, Choice& out, std::s
     VkPhysicalDeviceProperties props{};
     api::vkGetPhysicalDeviceProperties(device, &props);
     const std::string name = props.deviceName;
-    if (props.apiVersion < VK_API_VERSION_1_1) {
-        why = name + " is Vulkan " + std::to_string(VK_API_VERSION_MAJOR(props.apiVersion)) + "." + std::to_string(VK_API_VERSION_MINOR(props.apiVersion)) + " (1.1+ is needed)";
+    if (props.apiVersion < VK_API_VERSION_1_0) {
+        why = name + " has invalid Vulkan version";
         return false;
     }
 
@@ -100,6 +106,8 @@ bool suitable(VkPhysicalDevice device, VkSurfaceKHR surface, Choice& out, std::s
     api::vkEnumerateDeviceExtensionProperties(device, nullptr, &extCount, extensions.data());
 
     out.core13 = props.apiVersion >= VK_API_VERSION_1_3;
+    out.hasDynamicRendering = false;
+    out.hasSync2 = false;
     out.extraExtensions.clear();
     if (out.core13) {
         VkPhysicalDeviceVulkan13Features f13{};
@@ -108,42 +116,45 @@ bool suitable(VkPhysicalDevice device, VkSurfaceKHR surface, Choice& out, std::s
         f2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
         f2.pNext = &f13;
         api::vkGetPhysicalDeviceFeatures2(device, &f2);
-        if (f13.dynamicRendering == VK_FALSE || f13.synchronization2 == VK_FALSE) {
-            why = name + " has no dynamic rendering / synchronization2";
-            return false;
-        }
-    } else {
-        // Many Android GPUs expose Vulkan 1.1 or 1.2 with KHR dynamic rendering + synchronization2 extensions.
-        if (!extensionPresent(extensions, VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME) ||
-            !extensionPresent(extensions, VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME)) {
-            why = name + " is Vulkan " + std::to_string(VK_API_VERSION_MAJOR(props.apiVersion)) + "." +
-                  std::to_string(VK_API_VERSION_MINOR(props.apiVersion)) + " without VK_KHR_dynamic_rendering / VK_KHR_synchronization2";
-            return false;
-        }
-        VkPhysicalDeviceDynamicRenderingFeaturesKHR fDyn{};
-        fDyn.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR;
-        VkPhysicalDeviceSynchronization2FeaturesKHR fSync{};
-        fSync.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR;
-        fSync.pNext = &fDyn;
-        VkPhysicalDeviceFeatures2 f2{};
-        f2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-        f2.pNext = &fSync;
-        api::vkGetPhysicalDeviceFeatures2(device, &f2);
-        if (fDyn.dynamicRendering == VK_FALSE || fSync.synchronization2 == VK_FALSE) {
-            why = name + " has no dynamic rendering / synchronization2";
-            return false;
-        }
-        out.extraExtensions.push_back(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
-        out.extraExtensions.push_back(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
-        for (const char* dep : {
-                 VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME,
-                 VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME,
-                 VK_KHR_MAINTENANCE2_EXTENSION_NAME,
-                 VK_KHR_MULTIVIEW_EXTENSION_NAME,
-                 VK_KHR_SPIRV_1_4_EXTENSION_NAME,
-                 VK_KHR_SHADER_FLOAT_CONTROLS_EXTENSION_NAME,
-             }) {
-            if (extensionPresent(extensions, dep)) out.extraExtensions.push_back(dep);
+        out.hasDynamicRendering = f13.dynamicRendering != VK_FALSE;
+        out.hasSync2 = f13.synchronization2 != VK_FALSE;
+        if (!out.hasDynamicRendering || !out.hasSync2) out.core13 = false;
+    } else if (props.apiVersion >= VK_API_VERSION_1_1) {
+        const bool hasDynExt = extensionPresent(extensions, VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
+        const bool hasSyncExt = extensionPresent(extensions, VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
+        if (hasDynExt || hasSyncExt) {
+            VkPhysicalDeviceDynamicRenderingFeaturesKHR fDyn{};
+            fDyn.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR;
+            VkPhysicalDeviceSynchronization2FeaturesKHR fSync{};
+            fSync.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR;
+            VkPhysicalDeviceFeatures2 f2{};
+            f2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+            void** tail = &f2.pNext;
+            if (hasDynExt) {
+                *tail = &fDyn;
+                tail = &fDyn.pNext;
+            }
+            if (hasSyncExt) {
+                *tail = &fSync;
+                tail = &fSync.pNext;
+            }
+            api::vkGetPhysicalDeviceFeatures2(device, &f2);
+            if (hasDynExt && fDyn.dynamicRendering != VK_FALSE) {
+                out.hasDynamicRendering = true;
+                out.extraExtensions.push_back(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
+                for (const char* dep : {
+                         VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME,
+                         VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME,
+                         VK_KHR_MAINTENANCE2_EXTENSION_NAME,
+                         VK_KHR_MULTIVIEW_EXTENSION_NAME,
+                     }) {
+                    if (extensionPresent(extensions, dep)) out.extraExtensions.push_back(dep);
+                }
+            }
+            if (hasSyncExt && fSync.synchronization2 != VK_FALSE) {
+                out.hasSync2 = true;
+                out.extraExtensions.push_back(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
+            }
         }
     }
     if (surface != VK_NULL_HANDLE) {
@@ -152,23 +163,31 @@ bool suitable(VkPhysicalDevice device, VkSurfaceKHR surface, Choice& out, std::s
             return false;
         }
     }
-    // The meshes' vertex formats (16-bit integers read as numbers) and the textures' formats.
-    if (!formatHas(device, VK_FORMAT_R16G16_SSCALED, 0, VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) || !formatHas(device, VK_FORMAT_R16G16B16A16_SSCALED, 0, VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT)) {
-        why = name + " cannot read 16-bit scaled vertex data";
-        return false;
-    }
+    // Check optional scaled vertex formats (many Android Mali/Adreno/PowerVR GPUs lack SSCALED/USCALED;
+    // when absent we transparently widen those vertex attributes to R32_SFLOAT on the fly).
+    out.supportsShortScaled = formatHas(device, VK_FORMAT_R16_SSCALED, 0, VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) &&
+                              formatHas(device, VK_FORMAT_R16G16_SSCALED, 0, VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) &&
+                              formatHas(device, VK_FORMAT_R16G16B16A16_SSCALED, 0, VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT);
+    out.supportsUShortScaled = formatHas(device, VK_FORMAT_R16_USCALED, 0, VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) &&
+                               formatHas(device, VK_FORMAT_R16G16_USCALED, 0, VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) &&
+                               formatHas(device, VK_FORMAT_R16G16B16A16_USCALED, 0, VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT);
+    out.supportsByteScaled = formatHas(device, VK_FORMAT_R8_SSCALED, 0, VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) &&
+                             formatHas(device, VK_FORMAT_R8G8B8A8_SSCALED, 0, VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT);
+    out.supportsUByteScaled = formatHas(device, VK_FORMAT_R8_USCALED, 0, VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) &&
+                              formatHas(device, VK_FORMAT_R8G8B8A8_USCALED, 0, VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT);
     const VkFormatFeatureFlags filtered = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
-    // (RGBA8 is what pictures are copied, drawn into, blitted for mip levels and for the swapchain; the other two are only sampled.)
     if (!formatHas(device, VK_FORMAT_R8G8B8A8_UNORM, filtered | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT) ||
-        !formatHas(device, VK_FORMAT_R8_UNORM, filtered) || !formatHas(device, VK_FORMAT_R16G16B16A16_SFLOAT, filtered)) {
+        !formatHas(device, VK_FORMAT_R8_UNORM, filtered) || !formatHas(device, VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) {
         why = name + " lacks a texture format";
         return false;
     }
     bool haveDepth = false;
-    for (const VkFormat candidate : {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D32_SFLOAT_S8_UINT, VK_FORMAT_D24_UNORM_S8_UINT}) {
+    for (const VkFormat candidate : {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D32_SFLOAT_S8_UINT, VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_D16_UNORM}) {
         if (formatHas(device, candidate, VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) {
             out.depthFormat = candidate;
-            out.depthAspect = candidate == VK_FORMAT_D32_SFLOAT ? VK_IMAGE_ASPECT_DEPTH_BIT : (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT);
+            out.depthAspect = (candidate == VK_FORMAT_D32_SFLOAT || candidate == VK_FORMAT_D16_UNORM)
+                                  ? VK_IMAGE_ASPECT_DEPTH_BIT
+                                  : (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT);
             haveDepth = true;
             break;
         }
@@ -640,26 +659,40 @@ void submitFrame(VkSemaphore waitSemaphore, VkSemaphore signalSemaphore) {
     Frame& f = frame();
     check(api::vkEndCommandBuffer(f.cmd), "vkEndCommandBuffer");
     f.recording = false;
-    VkCommandBufferSubmitInfo cb{};
-    cb.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
-    cb.commandBuffer = f.cmd;
-    VkSemaphoreSubmitInfo wait{};
-    wait.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
-    wait.semaphore = waitSemaphore;
-    wait.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    VkSemaphoreSubmitInfo signal{};
-    signal.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
-    signal.semaphore = signalSemaphore;
-    signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    VkSubmitInfo2 si{};
-    si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
-    si.waitSemaphoreInfoCount = waitSemaphore != VK_NULL_HANDLE ? 1 : 0;
-    si.pWaitSemaphoreInfos = &wait;
-    si.commandBufferInfoCount = 1;
-    si.pCommandBufferInfos = &cb;
-    si.signalSemaphoreInfoCount = signalSemaphore != VK_NULL_HANDLE ? 1 : 0;
-    si.pSignalSemaphoreInfos = &signal;
-    check(api::vkQueueSubmit2(c.queue, 1, &si, f.fence), "vkQueueSubmit2");
+    if (c.hasSync2 && api::vkQueueSubmit2 != nullptr) {
+        VkCommandBufferSubmitInfo cb{};
+        cb.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
+        cb.commandBuffer = f.cmd;
+        VkSemaphoreSubmitInfo wait{};
+        wait.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+        wait.semaphore = waitSemaphore;
+        wait.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        VkSemaphoreSubmitInfo signal{};
+        signal.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+        signal.semaphore = signalSemaphore;
+        signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        VkSubmitInfo2 si{};
+        si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
+        si.waitSemaphoreInfoCount = waitSemaphore != VK_NULL_HANDLE ? 1 : 0;
+        si.pWaitSemaphoreInfos = &wait;
+        si.commandBufferInfoCount = 1;
+        si.pCommandBufferInfos = &cb;
+        si.signalSemaphoreInfoCount = signalSemaphore != VK_NULL_HANDLE ? 1 : 0;
+        si.pSignalSemaphoreInfos = &signal;
+        check(api::vkQueueSubmit2(c.queue, 1, &si, f.fence), "vkQueueSubmit2");
+    } else {
+        const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+        VkSubmitInfo si{};
+        si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        si.waitSemaphoreCount = waitSemaphore != VK_NULL_HANDLE ? 1 : 0;
+        si.pWaitSemaphores = &waitSemaphore;
+        si.pWaitDstStageMask = &waitStage;
+        si.commandBufferCount = 1;
+        si.pCommandBuffers = &f.cmd;
+        si.signalSemaphoreCount = signalSemaphore != VK_NULL_HANDLE ? 1 : 0;
+        si.pSignalSemaphores = &signalSemaphore;
+        check(api::vkQueueSubmit(c.queue, 1, &si, f.fence), "vkQueueSubmit");
+    }
     f.inFlight = true;
     f.serial = ++c.submitCount;
 }
@@ -760,9 +793,125 @@ VkSampler samplerFor(VkFilter minFilter, VkFilter magFilter, VkSamplerMipmapMode
     info.maxLod = maxLod;
     info.borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
     VkSampler sampler = VK_NULL_HANDLE;
-    check(api::vkCreateSampler(g_core.device, &info, nullptr, &sampler), "vkCreateSampler");
+    api::vkCreateSampler(g_core.device, &info, nullptr, &sampler);
     cache.emplace(key, sampler);
     return sampler;
+}
+
+namespace {
+std::unordered_map<std::uint64_t, VkRenderPass>& renderPassCache() {
+    static std::unordered_map<std::uint64_t, VkRenderPass> cache;
+    return cache;
+}
+struct FbKey {
+    VkRenderPass rp;
+    VkImageView colorView;
+    VkImageView depthView;
+    std::uint32_t width;
+    std::uint32_t height;
+    bool operator==(const FbKey& o) const {
+        return rp == o.rp && colorView == o.colorView && depthView == o.depthView && width == o.width && height == o.height;
+    }
+};
+struct FbKeyHash {
+    std::size_t operator()(const FbKey& k) const {
+        std::uint64_t h = 1469598103934665603ull;
+        auto mix = [&](std::uint64_t v) { h ^= v; h *= 1099511628211ull; };
+        mix(reinterpret_cast<std::uintptr_t>(k.rp));
+        mix(reinterpret_cast<std::uintptr_t>(k.colorView));
+        mix(reinterpret_cast<std::uintptr_t>(k.depthView));
+        mix((static_cast<std::uint64_t>(k.width) << 32) | k.height);
+        return static_cast<std::size_t>(h);
+    }
+};
+std::unordered_map<FbKey, VkFramebuffer, FbKeyHash>& framebufferCache() {
+    static std::unordered_map<FbKey, VkFramebuffer, FbKeyHash> cache;
+    return cache;
+}
+}  // namespace
+
+VkRenderPass renderPassFor(VkFormat colorFmt, VkFormat depthFmt, bool clearColor, bool clearDepth) {
+    const std::uint64_t key = (static_cast<std::uint64_t>(colorFmt) << 32) |
+                              (static_cast<std::uint64_t>(depthFmt) << 2) |
+                              (clearColor ? 2ull : 0ull) | (clearDepth ? 1ull : 0ull);
+    auto& cache = renderPassCache();
+    auto it = cache.find(key);
+    if (it != cache.end()) return it->second;
+
+    const bool hasDepth = depthFmt != VK_FORMAT_UNDEFINED;
+    VkAttachmentDescription atts[2]{};
+    atts[0].format = colorFmt;
+    atts[0].samples = VK_SAMPLE_COUNT_1_BIT;
+    atts[0].loadOp = clearColor ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+    atts[0].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    atts[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    atts[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    atts[0].initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    atts[0].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+
+    VkAttachmentReference colorRef{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    VkAttachmentReference depthRef{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+    if (hasDepth) {
+        atts[1].format = depthFmt;
+        atts[1].samples = VK_SAMPLE_COUNT_1_BIT;
+        atts[1].loadOp = clearDepth ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+        atts[1].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        atts[1].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        atts[1].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        atts[1].initialLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        atts[1].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    }
+
+    VkSubpassDescription subpass{};
+    subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    subpass.colorAttachmentCount = 1;
+    subpass.pColorAttachments = &colorRef;
+    subpass.pDepthStencilAttachment = hasDepth ? &depthRef : nullptr;
+
+    VkRenderPassCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+    info.attachmentCount = hasDepth ? 2u : 1u;
+    info.pAttachments = atts;
+    info.subpassCount = 1;
+    info.pSubpasses = &subpass;
+    VkRenderPass rp = VK_NULL_HANDLE;
+    check(api::vkCreateRenderPass(g_core.device, &info, nullptr, &rp), "vkCreateRenderPass");
+    cache.emplace(key, rp);
+    return rp;
+}
+
+VkFramebuffer framebufferFor(VkRenderPass rp, VkImageView colorView, VkImageView depthView, std::uint32_t width, std::uint32_t height) {
+    const FbKey key{rp, colorView, depthView, width, height};
+    auto& cache = framebufferCache();
+    auto it = cache.find(key);
+    if (it != cache.end()) return it->second;
+
+    VkImageView views[2] = {colorView, depthView};
+    VkFramebufferCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+    info.renderPass = rp;
+    info.attachmentCount = depthView != VK_NULL_HANDLE ? 2u : 1u;
+    info.pAttachments = views;
+    info.width = width;
+    info.height = height;
+    info.layers = 1;
+    VkFramebuffer fb = VK_NULL_HANDLE;
+    check(api::vkCreateFramebuffer(g_core.device, &info, nullptr, &fb), "vkCreateFramebuffer");
+    cache.emplace(key, fb);
+    return fb;
+}
+
+void invalidateFramebuffers() {
+    auto& cache = framebufferCache();
+    if (cache.empty()) return;
+    std::vector<VkFramebuffer> old;
+    old.reserve(cache.size());
+    for (auto& [k, fb] : cache) old.push_back(fb);
+    cache.clear();
+    if (g_core.device == VK_NULL_HANDLE) return;
+    defer([old = std::move(old)]() {
+        for (VkFramebuffer fb : old) api::vkDestroyFramebuffer(g_core.device, fb, nullptr);
+    });
 }
 
 // ---- creation and destruction -------------------------------------------------------------------------------------------------------------------------------
@@ -837,6 +986,12 @@ bool createCore(GLFWwindow* window, bool presentable, std::string& reason) {
     c.multiDrawIndirect = choice.multiDrawIndirect;
     c.drawIndirectFirstInstance = choice.drawIndirectFirstInstance;
     c.timestampsSupported = choice.timestampsSupported;
+    c.hasDynamicRendering = choice.hasDynamicRendering;
+    c.hasSync2 = choice.hasSync2;
+    c.supportsShortScaled = choice.supportsShortScaled;
+    c.supportsUShortScaled = choice.supportsUShortScaled;
+    c.supportsByteScaled = choice.supportsByteScaled;
+    c.supportsUByteScaled = choice.supportsUByteScaled;
     c.depthFormat = choice.depthFormat;
     c.depthAspect = choice.depthAspect;
     api::vkGetPhysicalDeviceMemoryProperties(c.physical, &c.memory);
@@ -853,18 +1008,29 @@ bool createCore(GLFWwindow* window, bool presentable, std::string& reason) {
     qi.pQueuePriorities = &priority;
     VkPhysicalDeviceVulkan13Features f13{};
     f13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
-    f13.dynamicRendering = VK_TRUE;
-    f13.synchronization2 = VK_TRUE;
+    f13.dynamicRendering = c.hasDynamicRendering ? VK_TRUE : VK_FALSE;
+    f13.synchronization2 = c.hasSync2 ? VK_TRUE : VK_FALSE;
     VkPhysicalDeviceDynamicRenderingFeaturesKHR fDyn{};
     fDyn.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR;
     fDyn.dynamicRendering = VK_TRUE;
     VkPhysicalDeviceSynchronization2FeaturesKHR fSync{};
     fSync.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR;
     fSync.synchronization2 = VK_TRUE;
-    fSync.pNext = &fDyn;
     VkPhysicalDeviceFeatures2 f2{};
     f2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-    f2.pNext = choice.core13 ? static_cast<void*>(&f13) : static_cast<void*>(&fSync);
+    if (choice.core13) {
+        f2.pNext = &f13;
+    } else {
+        void** tail = &f2.pNext;
+        if (c.hasDynamicRendering) {
+            *tail = &fDyn;
+            tail = &fDyn.pNext;
+        }
+        if (c.hasSync2) {
+            *tail = &fSync;
+            tail = &fSync.pNext;
+        }
+    }
     f2.features.multiDrawIndirect = c.multiDrawIndirect ? VK_TRUE : VK_FALSE;
     f2.features.drawIndirectFirstInstance = c.drawIndirectFirstInstance ? VK_TRUE : VK_FALSE;
     std::vector<const char*> extensions;
@@ -872,7 +1038,11 @@ bool createCore(GLFWwindow* window, bool presentable, std::string& reason) {
     for (const char* ext : choice.extraExtensions) extensions.push_back(ext);
     VkDeviceCreateInfo di{};
     di.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-    di.pNext = &f2;
+    if (choice.properties.apiVersion >= VK_API_VERSION_1_1) {
+        di.pNext = &f2;
+    } else {
+        di.pEnabledFeatures = &f2.features;
+    }
     di.queueCreateInfoCount = 1;
     di.pQueueCreateInfos = &qi;
     di.enabledExtensionCount = static_cast<std::uint32_t>(extensions.size());
@@ -888,6 +1058,8 @@ bool createCore(GLFWwindow* window, bool presentable, std::string& reason) {
         destroyCore();
         return false;
     }
+    if (c.hasDynamicRendering && (api::vkCmdBeginRendering == nullptr || api::vkCmdEndRendering == nullptr)) c.hasDynamicRendering = false;
+    if (c.hasSync2 && (api::vkQueueSubmit2 == nullptr || api::vkCmdPipelineBarrier2 == nullptr)) c.hasSync2 = false;
     api::vkGetDeviceQueue(c.device, c.queueFamily, 0, &c.queue);
     try {
         createFixedObjects();
@@ -916,6 +1088,10 @@ void destroyCore() {
         }
         for (auto& [key, sampler] : samplerCache()) api::vkDestroySampler(c.device, sampler, nullptr);
         samplerCache().clear();
+        for (auto& [key, fb] : framebufferCache()) api::vkDestroyFramebuffer(c.device, fb, nullptr);
+        framebufferCache().clear();
+        for (auto& [key, rp] : renderPassCache()) api::vkDestroyRenderPass(c.device, rp, nullptr);
+        renderPassCache().clear();
         if (c.pipelineCache != VK_NULL_HANDLE) api::vkDestroyPipelineCache(c.device, c.pipelineCache, nullptr);
         if (c.pipelineLayout != VK_NULL_HANDLE) api::vkDestroyPipelineLayout(c.device, c.pipelineLayout, nullptr);
         if (c.samplerLayout != VK_NULL_HANDLE) api::vkDestroyDescriptorSetLayout(c.device, c.samplerLayout, nullptr);

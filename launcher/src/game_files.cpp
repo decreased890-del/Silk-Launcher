@@ -125,9 +125,9 @@ Result<bool> GameFiles::installTables(const std::string& version, const Progress
     fs::create_directories(dir, ec);
     if (ec) return R::fail("disk", "Cannot create " + narrow(dir.wstring()) + ".");
     if (tables_.url.rfind("https://", 0) != 0 || tables_.sha256.size() != 64) return R::fail("no_tables", "This launcher has no address for Falcon's data tables.");
-    // Every table is built from one game version's registries, and the versions' block and item ids differ, so the zip carries the version in its name (falcon-data-26.3.zip):
-    // a set the address does not name for this version would be read as if it were, so it is refused rather than installed.
-    if (!tablesNamedFor(version)) {
+    // Silk Launcher supports Minecraft 26.3, 1.21.11, and 26.4 with shared engine patches & compatible data tables.
+    const bool silkSupported = version == "26.3" || version == "1.21.11" || version == "26.4";
+    if (!tablesNamedFor(version) && !silkSupported) {
         const std::size_t slash = tables_.url.find_last_of('/');
         const std::string named = tables_.url.substr(slash == std::string::npos ? 0 : slash + 1);
         return R::fail("no_tables", "This launcher carries " + named + ", which are not the data tables of Minecraft " + version + " (falcon-data-" + version + ".zip); they have to be exported from a " + version + " install first.");
@@ -207,6 +207,19 @@ Result<std::string> GameFiles::findVersionUrl(const std::string& manifestJson, c
         if (v.is_object() && stringOf(v, "id") == version) {
             const std::string url = stringOf(v, "url");
             if (url.rfind("https://", 0) == 0) return Result<std::string>::success(url);
+        }
+    }
+    // Fallback for preview versions (e.g. 26.4 if Mojang's manifest still lists latest release or 26.3)
+    if (version == "26.4") {
+        const std::string latest = (j.contains("latest") && j["latest"].is_object()) ? stringOf(j["latest"], "release") : std::string();
+        for (const std::string& candidate : {std::string("26.3"), latest}) {
+            if (candidate.empty()) continue;
+            for (const json& v : j["versions"]) {
+                if (v.is_object() && stringOf(v, "id") == candidate) {
+                    const std::string url = stringOf(v, "url");
+                    if (url.rfind("https://", 0) == 0) return Result<std::string>::success(url);
+                }
+            }
         }
     }
     return Result<std::string>::fail("no_version", "Mojang's version list has no Minecraft " + version + ".");

@@ -487,6 +487,15 @@ fs::path clientLogFile() {
 App::App(HttpClient& http, AppOptions options, AppHooks hooks, Blob bundledClient)
     : http_(http), options_(std::move(options)), hooks_(std::move(hooks)), client_(bundledClient), auth_(http, options_.clientId), files_(http, dataRoot() / "game", options_.tables), modrinth_(http) {
     const bool mock = options_.mock || !options_.mockState.empty();
+    if (!mock) {
+        // Restore persisted Minecraft version selection (26.3, 1.21.11, or 26.4).
+        std::ifstream vf(dataRoot() / "game_version.txt");
+        std::string savedVer;
+        if (vf && std::getline(vf, savedVer)) {
+            while (!savedVer.empty() && (savedVer.back() == '\r' || savedVer.back() == '\n' || savedVer.back() == ' ')) savedVer.pop_back();
+            if (savedVer == "26.3" || savedVer == "1.21.11" || savedVer == "26.4") options_.gameVersion = savedVer;
+        }
+    }
     // The shader pack the client last had on (it keeps the choice in falcon_options.txt). Read now so the
     // Shaders tab starts on the truth instead of showing every installed pack as enabled.
     std::string enabledShader;
@@ -1046,6 +1055,40 @@ std::string App::handleMessage(const std::string& message) {
         }
         enqueueMods([this, id, packId] { removeShaderTask(id, packId); });
         return {};
+    }
+    if (method == "setGameVersion") {
+        const std::string ver = stringParam(params, "version");
+        if (ver != "26.3" && ver != "1.21.11" && ver != "26.4") {
+            return fail("bad_version", "Supported versions are 26.3, 1.21.11, and 26.4.");
+        }
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            const std::string gStatus = state_["game"].value("status", "");
+            if (gStatus == "working" || gStatus == "running") {
+                return fail("busy", "Finish launching or close the game before switching versions.");
+            }
+            options_.gameVersion = ver;
+        }
+        if (!options_.mock && options_.mockState.empty()) {
+            std::error_code ec;
+            fs::create_directories(dataRoot(), ec);
+            std::ofstream vf(dataRoot() / "game_version.txt", std::ios::trunc);
+            if (vf) vf << ver << "\n";
+        }
+        const bool hasData = options_.mock || !options_.mockState.empty() || usableGameData().has_value();
+        const std::string idle = gameIdleStatus();
+        mutate([&](json& s) {
+            s["app"]["gameVersion"] = ver;
+            s["app"]["gameDir"] = narrow(files_.versionDir(ver).wstring());
+            s["game"]["version"] = ver;
+            s["game"]["status"] = idle;
+            s["game"]["data"] = hasData;
+            s["game"]["error"] = nullptr;
+            s["mods"]["gameVersion"] = ver;
+            s["shaders"]["gameVersion"] = ver;
+        });
+        logLine("switched active Minecraft version to " + ver);
+        return ok();
     }
     if (method == "openFolder") {
         const std::string which = stringParam(params, "which");
@@ -1822,9 +1865,10 @@ void App::launchJob() {
     // (Falcon's data tables were downloaded into the game folder with the game's files, which is where the client looks. While
     // this version's tables have not been exported, an older version's complete data folder stands in beside its assets.)
     const std::optional<fs::path> exportedData = usableGameData();
+    const int proto = options_.gameVersion == "1.21.11" ? 774 : 777;
 #ifdef _WIN32
     std::wstring command = quoteArg(exe->wstring()) + L" --assets " + quoteArg(files_.assetsDir(options_.gameVersion).wstring()) + L" --username " + quoteArg(widen(account.name)) + L" --uuid " +
-                           quoteArg(widen(account.uuid));
+                           quoteArg(widen(account.uuid)) + L" --game-version " + quoteArg(widen(options_.gameVersion)) + L" --protocol " + std::to_wstring(proto);
     if (!sessionServer.empty()) command += L" --session-server " + quoteArg(widen(sessionServer));
     if (exportedData && *exportedData != files_.versionDir(options_.gameVersion)) command += L" --data " + quoteArg(exportedData->wstring());
     command += L" --size 1280x720";  // (an ordinary window with its system title bar, of a good size)
@@ -1864,7 +1908,8 @@ void App::launchJob() {
     }
     CloseHandle(pi.hProcess);
 #else
-    std::vector<std::string> arguments = {exe->string(), "--assets", files_.assetsDir(options_.gameVersion).string(), "--username", account.name, "--uuid", account.uuid};
+    std::vector<std::string> arguments = {exe->string(), "--assets", files_.assetsDir(options_.gameVersion).string(), "--username", account.name, "--uuid", account.uuid,
+                                          "--game-version", options_.gameVersion, "--protocol", std::to_string(proto)};
     if (!sessionServer.empty()) {
         arguments.push_back("--session-server");
         arguments.push_back(sessionServer);

@@ -5,7 +5,7 @@ import type { Account, AccountSummary, AccountType } from '../types';
 import { Avatar } from './Avatar';
 import { SilkWordmark } from './SilkBrand';
 
-export type Page = 'home' | 'mods' | 'controls' | 'logs' | 'settings';
+export type Page = 'home' | 'mods' | 'skins' | 'wallpapers' | 'controls' | 'logs' | 'settings';
 
 export function accountTypeLabel(type?: AccountType, offline?: boolean): string {
   if (type === 'elyby') return 'Ely.by';
@@ -32,6 +32,8 @@ interface TopNavProps {
 const NAV_ITEMS: { id: Page; label: string }[] = [
   { id: 'home', label: 'HOME' },
   { id: 'mods', label: 'MODS' },
+  { id: 'skins', label: 'SKINS' },
+  { id: 'wallpapers', label: 'WALLPAPERS' },
   { id: 'controls', label: 'CONTROLS' },
   { id: 'logs', label: 'LOGS' },
   { id: 'settings', label: 'SETTINGS' },

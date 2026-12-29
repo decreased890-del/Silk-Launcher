@@ -38,6 +38,9 @@ import com.falcon.launcher.controls.TouchLayoutConfig
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.InputStream
+import java.io.RandomAccessFile
 import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -50,6 +53,7 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
     private var signInDialog: Dialog? = null
     private var activeSignInId: Long = -1L
     private val rpcExecutor = Executors.newSingleThreadExecutor()
+    private val mediaExecutor = Executors.newFixedThreadPool(2)
 
     private val gameLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (::webView.isInitialized) webView.onResume()
@@ -63,6 +67,65 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
 
     private val importControlsPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) importControlsFromUri(uri)
+    }
+
+    private val importWallpaperPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        val name = queryDisplayName(uri)
+        mediaExecutor.execute {
+            runCatching {
+                val stateJson = WallpaperManager.importFromUri(this, uri, name)
+                emitMediaEvent("wallpapersChanged", JSONObject(stateJson))
+                runOnUiThread { Toast.makeText(this, "Applied custom wallpaper & adaptive theme", Toast.LENGTH_SHORT).show() }
+            }.onFailure { err ->
+                runOnUiThread { Toast.makeText(this, "Wallpaper import failed: ${err.message}", Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
+
+    private val importSkinPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        val name = queryDisplayName(uri)
+        mediaExecutor.execute {
+            runCatching {
+                val stateJson = SkinManager.importSkinPng(this, uri, name)
+                emitMediaEvent("skinsChanged", JSONObject(stateJson))
+                runOnUiThread { Toast.makeText(this, "Equipped custom skin", Toast.LENGTH_SHORT).show() }
+            }.onFailure { err ->
+                runOnUiThread { Toast.makeText(this, "Skin import failed: ${err.message}", Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
+
+    private val importCapePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        val name = queryDisplayName(uri)
+        mediaExecutor.execute {
+            runCatching {
+                val stateJson = SkinManager.importCapePng(this, uri, name)
+                emitMediaEvent("skinsChanged", JSONObject(stateJson))
+                runOnUiThread { Toast.makeText(this, "Equipped custom cape", Toast.LENGTH_SHORT).show() }
+            }.onFailure { err ->
+                runOnUiThread { Toast.makeText(this, "Cape import failed: ${err.message}", Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        return runCatching {
+            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull() ?: uri.lastPathSegment
+    }
+
+    private fun emitMediaEvent(eventName: String, data: JSONObject) {
+        val evt = JSONObject()
+            .put("type", "event")
+            .put("event", eventName)
+            .put("data", data)
+            .toString()
+        emitToWebView(evt)
     }
 
     private val exportControlsPicker = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
@@ -174,6 +237,9 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
                     val url = request.url.toString()
                     if (url == LAUNCHER_ORIGIN_URL || url.startsWith("$LAUNCHER_ORIGIN_URL#") || url.startsWith("$LAUNCHER_ORIGIN_URL?")) {
                         return buildInjectedLauncherHtml()
+                    }
+                    if (url.startsWith("https://appassets.androidplatform.net/silkmedia/")) {
+                        return serveSilkMedia(request)
                     }
                     return assetLoader.shouldInterceptRequest(request.url)
                 }
@@ -370,6 +436,186 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
                 Toast.makeText(this@LauncherActivity, "Touch controls restored to defaults", Toast.LENGTH_SHORT).show()
             }
         }
+
+        // ---- Wallpapers & Adaptive Theme Bridge ----
+
+        @JavascriptInterface
+        fun getWallpapersState(): String = WallpaperManager.getStateJson(this@LauncherActivity)
+
+        @JavascriptInterface
+        fun fetchWallpaperCatalog(source: String, page: Int) {
+            mediaExecutor.execute {
+                val res = WallpaperManager.fetchCatalogJson(source, page)
+                emitMediaEvent("wallpaperCatalog", JSONObject(res))
+            }
+        }
+
+        @JavascriptInterface
+        fun downloadWallpaper(payloadJson: String) {
+            mediaExecutor.execute {
+                runCatching {
+                    val p = JSONObject(payloadJson)
+                    val id = p.optString("id", "")
+                    val title = p.optString("title", "Minecraft Live Wallpaper")
+                    val source = p.optString("source", "motionbgs")
+                    val pageUrl = p.optString("pageUrl", "")
+                    val thumbUrl = p.optString("thumbUrl", "")
+                    val previewVideoUrl = p.optString("previewVideoUrl", "")
+                    val stateJson = WallpaperManager.downloadAndApply(
+                        this@LauncherActivity, id, title, source, pageUrl, thumbUrl, previewVideoUrl
+                    ) { pct ->
+                        emitMediaEvent("wallpaperProgress", JSONObject().put("id", id).put("percent", pct))
+                    }
+                    emitMediaEvent("wallpapersChanged", JSONObject(stateJson))
+                }.onFailure { err ->
+                    emitMediaEvent(
+                        "wallpaperError",
+                        JSONObject().put("error", err.message ?: "Failed to download wallpaper")
+                    )
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun selectWallpaper(id: String): String {
+            val state = WallpaperManager.selectWallpaper(this@LauncherActivity, id)
+            emitMediaEvent("wallpapersChanged", JSONObject(state))
+            return state
+        }
+
+        @JavascriptInterface
+        fun deleteWallpaper(id: String): String {
+            val state = WallpaperManager.deleteWallpaper(this@LauncherActivity, id)
+            emitMediaEvent("wallpapersChanged", JSONObject(state))
+            return state
+        }
+
+        @JavascriptInterface
+        fun setAdaptiveTheme(enabled: Boolean): String {
+            val state = WallpaperManager.setAdaptiveTheme(this@LauncherActivity, enabled)
+            emitMediaEvent("wallpapersChanged", JSONObject(state))
+            return state
+        }
+
+        @JavascriptInterface
+        fun importWallpaperFromStorage() {
+            runOnUiThread {
+                importWallpaperPicker.launch(arrayOf("video/*", "image/*"))
+            }
+        }
+
+        // ---- Skins & Capes Bridge (Offline, Ely.by, Microsoft) ----
+
+        @JavascriptInterface
+        fun getSkinsState(): String = SkinManager.getStateJson(this@LauncherActivity)
+
+        @JavascriptInterface
+        fun equipSkin(id: String): String {
+            val state = SkinManager.equipSkin(this@LauncherActivity, id)
+            emitMediaEvent("skinsChanged", JSONObject(state))
+            return state
+        }
+
+        @JavascriptInterface
+        fun setSkinSlim(slim: Boolean): String {
+            val state = SkinManager.setSkinSlim(this@LauncherActivity, slim)
+            emitMediaEvent("skinsChanged", JSONObject(state))
+            return state
+        }
+
+        @JavascriptInterface
+        fun deleteSkin(id: String): String {
+            val state = SkinManager.deleteSkin(this@LauncherActivity, id)
+            emitMediaEvent("skinsChanged", JSONObject(state))
+            return state
+        }
+
+        @JavascriptInterface
+        fun importSkinPng() {
+            runOnUiThread { importSkinPicker.launch(arrayOf("image/png", "image/*")) }
+        }
+
+        @JavascriptInterface
+        fun equipCape(id: String): String {
+            val state = SkinManager.equipCape(this@LauncherActivity, id)
+            emitMediaEvent("skinsChanged", JSONObject(state))
+            return state
+        }
+
+        @JavascriptInterface
+        fun deleteCape(id: String): String {
+            val state = SkinManager.deleteCape(this@LauncherActivity, id)
+            emitMediaEvent("skinsChanged", JSONObject(state))
+            return state
+        }
+
+        @JavascriptInterface
+        fun importCapePng() {
+            runOnUiThread { importCapePicker.launch(arrayOf("image/png", "image/*")) }
+        }
+    }
+
+    private fun serveSilkMedia(request: WebResourceRequest): WebResourceResponse? {
+        val path = request.url.path ?: return null
+        val file = when {
+            path.startsWith("/silkmedia/wallpapers/") ->
+                WallpaperManager.resolveMediaFile(this, path.removePrefix("/silkmedia/wallpapers/"))
+            path.startsWith("/silkmedia/skins/") ->
+                SkinManager.resolveMediaFile(this, path.removePrefix("/silkmedia/skins/"))
+            else -> null
+        } ?: return WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+
+        val ext = file.extension.lowercase(Locale.US)
+        val mime = when (ext) {
+            "mp4" -> "video/mp4"
+            "webm" -> "video/webm"
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            else -> "image/jpeg"
+        }
+        val fileLen = file.length()
+        val rangeHeader = request.requestHeaders["Range"] ?: request.requestHeaders["range"]
+        if (rangeHeader != null && rangeHeader.startsWith("bytes=")) {
+            val spec = rangeHeader.removePrefix("bytes=").substringBefore(',')
+            val parts = spec.split('-')
+            val start = parts.getOrNull(0)?.toLongOrNull() ?: 0L
+            val end = parts.getOrNull(1)?.toLongOrNull()?.coerceAtMost(fileLen - 1) ?: (fileLen - 1)
+            if (start in 0..end && end < fileLen) {
+                val len = end - start + 1
+                val raf = RandomAccessFile(file, "r")
+                raf.seek(start)
+                val boundedStream = object : InputStream() {
+                    private var remaining = len
+                    override fun read(): Int {
+                        if (remaining <= 0) return -1
+                        val b = raf.read()
+                        if (b >= 0) remaining--
+                        return b
+                    }
+                    override fun read(b: ByteArray, off: Int, l: Int): Int {
+                        if (remaining <= 0) return -1
+                        val toRead = minOf(l.toLong(), remaining).toInt()
+                        val n = raf.read(b, off, toRead)
+                        if (n > 0) remaining -= n
+                        return n
+                    }
+                    override fun close() { raf.close() }
+                }
+                val headers = mapOf(
+                    "Accept-Ranges" to "bytes",
+                    "Content-Range" to "bytes $start-$end/$fileLen",
+                    "Content-Length" to len.toString(),
+                    "Cache-Control" to "no-store",
+                )
+                return WebResourceResponse(mime, null, 206, "Partial Content", headers, boundedStream)
+            }
+        }
+        val headers = mapOf(
+            "Accept-Ranges" to "bytes",
+            "Content-Length" to fileLen.toString(),
+            "Cache-Control" to "no-store",
+        )
+        return WebResourceResponse(mime, null, 200, "OK", headers, FileInputStream(file))
     }
 
     // ---- NativeBridge.LauncherHostCallbacks -------------------------------------------------------------------------------------------------------------
@@ -496,6 +742,7 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
                 finalArgs.add("--graphics-api")
                 finalArgs.add(androidCfg.renderer)
             }
+            SkinManager.appendLaunchArgs(this, finalArgs)
             val intent = Intent(this, GameActivity::class.java).apply {
                 putExtra(GameActivity.EXTRA_ARGS, finalArgs.toTypedArray())
                 putExtra(GameActivity.EXTRA_ACCESS_TOKEN, accessToken)

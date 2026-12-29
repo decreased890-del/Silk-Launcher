@@ -37,6 +37,16 @@
 #endif
 
 namespace falcon {
+
+namespace {
+std::atomic<int> g_activeProtocolVersion{kProtocolVersion};
+}  // namespace
+
+int activeProtocolVersion() { return g_activeProtocolVersion.load(std::memory_order_relaxed); }
+
+void setActiveProtocolVersion(int version) {
+    if (version > 0) g_activeProtocolVersion.store(version, std::memory_order_relaxed);
+}
 namespace {
 
 #ifdef _WIN32
@@ -582,7 +592,7 @@ struct PingRun {
     bool converse(SocketHandle s, const std::string& host, int port) {
         std::vector<unsigned char> handshake;
         writeVarInt(handshake, 0x00);                         // handshake: "intention"
-        writeVarInt(handshake, static_cast<std::uint32_t>(kProtocolVersion));
+        writeVarInt(handshake, static_cast<std::uint32_t>(activeProtocolVersion()));
         writeString(handshake, host);                         // the address as typed, not the SRV target
         handshake.push_back(static_cast<unsigned char>((port >> 8) & 0xFF));
         handshake.push_back(static_cast<unsigned char>(port & 0xFF));

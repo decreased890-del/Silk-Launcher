@@ -1403,8 +1403,34 @@ struct MobBrain final : MobActs {
     }
 
     void wander() override {
+        // FleeSunGoal: burning undead actively seek nearby shade or water when not chasing the player.
+        if ((sp().traits & kMobBurnsInDaylight) != 0 && m.burn > 0 && m.pathIndex >= m.path.size() && mobs.host_.light && mobs.pathBudget_ > 0) {
+            for (int tries = 0; tries < 8; ++tries) {
+                const int tx = fl(m.x) + mobs.randomInt(15) - 7;
+                const int tz = fl(m.z) + mobs.randomInt(15) - 7;
+                const int ty = fl(m.y);
+                if (!level.isLoaded(tx, tz)) continue;
+                int sky = 15, blk = 0;
+                mobs.host_.light(tx, ty + 1, tz, sky, blk);
+                const bool wet = blockRegistry().state(level.block(tx, ty, tz)).has(kStateWater);
+                if (sky < 14 || wet) {
+                    --mobs.pathBudget_;
+                    const std::array<int, 3> goal{tx, ty, tz};
+                    takePath(findMobPath(level, {fl(m.x), fl(m.y + 0.05), fl(m.z)}, goal, m.width, m.height, mobPathBudget(sp()), false), goal);
+                    break;
+                }
+            }
+        }
+        // EatBlockGoal: sheep occasionally graze on grass blocks, dipping their head and regrowing sheared wool.
+        if (std::string_view(sp().id) == "sheep" && m.onGround && m.pathIndex >= m.path.size() && mobs.randomInt(m.baby() ? 50 : 250) == 0) {
+            const int gx = fl(m.x), gy = fl(m.y - 0.5), gz = fl(m.z);
+            if (level.isLoaded(gx, gz) && blockRegistry().type(level.block(gx, gy, gz)).name == "grass_block") {
+                m.headPitch = 40.0f;
+                if (m.sheared) m.sheared = false;
+            }
+        }
         if (m.pathIndex < m.path.size()) {
-            follow(0.8f);
+            follow(m.burn > 0 ? 1.15f : 0.8f);
             if (++m.stuckTimer > 100) stop();
         } else {
             m.stuckTimer = 0;
@@ -1433,6 +1459,20 @@ struct MobBrain final : MobActs {
     }
 
     void creeper(double dist) {
+        // AvoidEntityGoal: creepers flee cats & ocelots within 6 blocks and immediately abort swelling!
+        for (const Mob& other : mobs.mobs_) {
+            if (other.dead() || other.species == nullptr) continue;
+            const std::string_view oid = other.species->id;
+            if (oid != "cat" && oid != "ocelot") continue;
+            const double cdx = m.x - other.x, cdz = m.z - other.z;
+            const double cd2 = cdx * cdx + cdz * cdz;
+            if (cd2 < 36.0 && cd2 > 1.0e-4) {
+                m.fuseDir = -1;
+                m.moveSpeed = 1.2f;
+                turnBody(yawTo(cdx, cdz), 30.0f);
+                return;
+            }
+        }
         // Swell.Goal: within three blocks (or already swelling and within seven, in sight) it swells, otherwise it calms.
         const bool swell = dist < 3.0 || (m.fuse > 0 && dist < 7.0 && canSeePlayer());
         const int before = m.fuseDir;
@@ -2731,6 +2771,36 @@ void Mobs::tick(const MobTick& in) {
         if (m.leashed) tickLead(m, in);
     }
     seatRiders();
+    // Vanilla Entity.push (LivingEntity.pushEntities): softly separate overlapping living mobs so herds & clusters never collapse to one point.
+    for (std::size_t i = 0; i < mobs_.size(); ++i) {
+        Mob& a = mobs_[i];
+        if (a.dead() || a.vehicle != 0 || (a.species->traits & (kMobDragon | kMobRooted | kMobNoClip)) != 0) continue;
+        for (std::size_t j = i + 1; j < mobs_.size(); ++j) {
+            Mob& b = mobs_[j];
+            if (b.dead() || b.vehicle != 0 || (b.species->traits & (kMobDragon | kMobRooted | kMobNoClip)) != 0) continue;
+            if (std::abs(a.y - b.y) > std::max(a.height, b.height)) continue;
+            const double minSep = static_cast<double>(a.width + b.width) * 0.5;
+            const double dx = b.x - a.x;
+            const double dz = b.z - a.z;
+            const double d2 = dx * dx + dz * dz;
+            if (d2 >= minSep * minSep) continue;
+            double nx = 0.0, nz = 0.0;
+            if (d2 > 1.0e-4) {
+                const double d = std::sqrt(d2);
+                nx = dx / d;
+                nz = dz / d;
+            } else {
+                const double ang = static_cast<double>((a.id * 37 + b.id * 17) & 255) * (6.28318530718 / 256.0);
+                nx = std::cos(ang);
+                nz = std::sin(ang);
+            }
+            const double push = std::min(0.05, (minSep - std::sqrt(std::max(0.0, d2))) * 0.12);
+            a.vx -= nx * push;
+            a.vz -= nz * push;
+            b.vx += nx * push;
+            b.vz += nz * push;
+        }
+    }
     // LivingEntity.pushEntities and the maxEntityCramming rule: a mob squeezed in with 24 others takes six points now and then.
     if (tickCount_ % 10 == 0 && mobs_.size() > 24) {
         std::vector<int> crammed;

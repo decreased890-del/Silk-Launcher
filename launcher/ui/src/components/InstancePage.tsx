@@ -114,7 +114,23 @@ export function InstancePage({ state, onNavigate }: { state: LauncherState; onNa
       {/* Bottom 16:9 Horizon Action Bar — matches approved mockup */}
       <footer className="home-footer">
         <div className="home-meta">
-          <h1 className="home-version-title">MINECRAFT {game.version}</h1>
+          <div className="home-version-row">
+            <h1 className="home-version-title">MINECRAFT {game.version}</h1>
+            <div className="version-switcher" role="group" aria-label="Switch Minecraft version">
+              {(['26.3', '1.21.11', '26.4'] as const).map((ver) => (
+                <button
+                  key={ver}
+                  type="button"
+                  disabled={working || running}
+                  className={`ver-chip ${game.version === ver ? 'active' : ''}`}
+                  onClick={() => void call('setGameVersion', { version: ver })}
+                  title={`Switch Minecraft version to ${ver}`}
+                >
+                  {ver}
+                </button>
+              ))}
+            </div>
+          </div>
           <p className="home-spec-line">
             NATIVE C++ &nbsp;·&nbsp; {isAndroid ? 'ARM64' : state.app.platform.toUpperCase()} &nbsp;·&nbsp;{' '}
             <span className={`spec-status ${running ? 'running' : missing || working ? 'warn' : 'ready'}`}>
@@ -145,9 +161,14 @@ export function InstancePage({ state, onNavigate }: { state: LauncherState; onNa
               <span>TOUCH HUD</span>
             </button>
 
-            <button type="button" className="pill-btn" onClick={() => onNavigate('mods')}>
+            <button type="button" className="pill-btn" onClick={() => onNavigate('skins')}>
               <Box size={14} />
-              <span>MODS</span>
+              <span>SKINS</span>
+            </button>
+
+            <button type="button" className="pill-btn" onClick={() => onNavigate('wallpapers')}>
+              <Download size={14} />
+              <span>WALLPAPERS</span>
             </button>
           </div>
         </div>

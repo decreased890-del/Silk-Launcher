@@ -343,13 +343,28 @@ export function SettingsPage({ state }: { state: LauncherState }) {
         {tab === 'about' && (
           <>
             <h2 className="panel-heading">ABOUT SILK LAUNCHER</h2>
+            <SettingRow title="GAME VERSION" description="Switch between Minecraft 26.3, 1.21.11 (proto 774), and 26.4">
+              <div className="seg-group">
+                {(['26.3', '1.21.11', '26.4'] as const).map((ver) => (
+                  <button
+                    key={ver}
+                    type="button"
+                    className={`seg-btn ${state.game.version === ver ? 'active' : ''}`}
+                    disabled={state.game.status === 'running' || state.game.status === 'working'}
+                    onClick={() => void call('setGameVersion', { version: ver })}
+                  >
+                    {ver}
+                  </button>
+                ))}
+              </div>
+            </SettingRow>
             <SettingRow title="VERSION" description="Silk Launcher · Native C++20 Minecraft: Java Edition">
-              <span className="pill-tag">v1.6.4</span>
+              <span className="pill-tag">v1.7.0</span>
             </SettingRow>
             <SettingRow title="PLATFORM" description="Hardware-accelerated Liquid Glass UI + MJLauncher v8 Controls">
               <span className="pill-tag">{state.app.platform.toUpperCase()}</span>
             </SettingRow>
-            <SettingRow title="ENGINE" description="Direct C++20 renderer (OpenGL ES 3 / Vulkan), AAudio, & WASM mods.">
+            <SettingRow title="ENGINE" description="Direct C++20 renderer (OpenGL ES 3 / Universal Vulkan), AAudio, & WASM mods.">
               <span className="pill-tag good">MINECRAFT {state.game.version}</span>
             </SettingRow>
           </>

@@ -36,6 +36,18 @@ std::uint32_t typeSize(GLenum type) {
     }
 }
 
+bool attribNeedsWiden(GLenum type, bool normalized) {
+    if (normalized) return false;
+    const Core& c = core();
+    switch (type) {
+        case gl::SHORT: return !c.supportsShortScaled;
+        case gl::UNSIGNED_SHORT: return !c.supportsUShortScaled;
+        case kByte: return !c.supportsByteScaled;
+        case gl::UNSIGNED_BYTE: return !c.supportsUByteScaled;
+        default: return false;
+    }
+}
+
 // What a vertex attribute reads as: the numbers of the game's meshes are bytes (as colours, 0..1), 16-bit integers (as plain numbers) and floats.
 VkFormat attribFormat(GLenum type, int size, bool normalized) {
     const int i = std::clamp(size, 1, 4) - 1;
@@ -48,6 +60,7 @@ VkFormat attribFormat(GLenum type, int size, bool normalized) {
     static const VkFormat shortScaled[4] = {VK_FORMAT_R16_SSCALED, VK_FORMAT_R16G16_SSCALED, VK_FORMAT_R16G16B16_SSCALED, VK_FORMAT_R16G16B16A16_SSCALED};
     static const VkFormat ushortNorm[4] = {VK_FORMAT_R16_UNORM, VK_FORMAT_R16G16_UNORM, VK_FORMAT_R16G16B16_UNORM, VK_FORMAT_R16G16B16A16_UNORM};
     static const VkFormat ushortScaled[4] = {VK_FORMAT_R16_USCALED, VK_FORMAT_R16G16_USCALED, VK_FORMAT_R16G16B16_USCALED, VK_FORMAT_R16G16B16A16_USCALED};
+    if (attribNeedsWiden(type, normalized)) return floats[i];
     switch (type) {
         case gl::UNSIGNED_BYTE: return normalized ? ubyteNorm[i] : ubyteScaled[i];
         case kByte: return normalized ? byteNorm[i] : byteScaled[i];
@@ -84,49 +97,194 @@ struct VertexLayout {
 // share a buffer, a stride and a divisor in one binding.
 bool buildVertexLayout(const GlProgram& program, const GlVao& vao, VertexLayout& out) {
     GlState& s = gls();
-    struct BindingKey {
-        GLuint buffer;
-        GLsizei stride;
-        GLuint divisor;
+    struct BindingAttr {
+        std::uint32_t location = 0;
+        const VertexAttrib* attrib = nullptr;
+        VkFormat format = VK_FORMAT_R32G32B32A32_SFLOAT;
+        std::uint32_t srcOffset = 0;
+        std::uint32_t dstOffset = 0;
+        bool widen = false;
     };
-    std::vector<BindingKey> keys;
+    struct BindingGroup {
+        GLuint buffer = 0;
+        GLsizei srcStride = 0;
+        GLuint divisor = 0;
+        bool needsWiden = false;
+        std::uint32_t dstStride = 0;
+        std::vector<BindingAttr> attrs;
+    };
+    std::vector<BindingGroup> groups;
     for (const SpirvInfo::Input& in : program.inputs) {
         const VertexAttrib* a = in.location < kMaxAttribs ? &vao.attribs[in.location] : nullptr;
         const bool usable = a != nullptr && a->enabled && bufferPtr(a->buffer) != nullptr;
-        BindingKey key{};
+        GLuint bufId = 0;
+        GLsizei stride = 0;
+        GLuint divisor = 0;
         VkFormat format = VK_FORMAT_R32G32B32A32_SFLOAT;
         std::uint32_t offset = 0;
+        bool widen = false;
         if (usable) {
-            key = {a->buffer, a->stride != 0 ? a->stride : static_cast<GLsizei>(static_cast<std::uint32_t>(a->size) * typeSize(a->type)), a->divisor};
+            bufId = a->buffer;
+            stride = a->stride != 0 ? a->stride : static_cast<GLsizei>(static_cast<std::uint32_t>(a->size) * typeSize(a->type));
+            divisor = a->divisor;
             format = attribFormat(a->type, a->size, a->normalized);
             offset = static_cast<std::uint32_t>(a->offset);
-        } else {
-            key = {0, 0, 0};  // (nothing is read from the array: the constant attribute, the same for every vertex)
+            widen = attribNeedsWiden(a->type, a->normalized);
         }
         std::uint32_t binding = 0;
-        for (; binding < keys.size(); ++binding) {
-            if (keys[binding].buffer == key.buffer && keys[binding].stride == key.stride && keys[binding].divisor == key.divisor) break;
+        for (; binding < groups.size(); ++binding) {
+            if (groups[binding].buffer == bufId && groups[binding].srcStride == stride && groups[binding].divisor == divisor) break;
         }
-        if (binding == keys.size()) {
-            keys.push_back(key);
+        if (binding == groups.size()) {
+            if (binding + 1 >= static_cast<std::uint32_t>(kMaxAttribs)) return false;
+            groups.push_back(BindingGroup{bufId, stride, divisor, false, static_cast<std::uint32_t>(stride), {}});
+        }
+        BindingGroup& g = groups[binding];
+        g.needsWiden = g.needsWiden || widen;
+        g.attrs.push_back(BindingAttr{in.location, usable ? a : nullptr, format, offset, offset, widen});
+    }
+
+    for (std::uint32_t binding = 0; binding < groups.size(); ++binding) {
+        BindingGroup& g = groups[binding];
+        if (!g.needsWiden || g.buffer == 0) {
             VkVertexInputBindingDescription b{};
             b.binding = binding;
-            b.stride = static_cast<std::uint32_t>(key.stride);
-            b.inputRate = key.divisor > 0 ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX;
+            b.stride = static_cast<std::uint32_t>(g.srcStride);
+            b.inputRate = g.divisor > 0 ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX;
             out.bindings.push_back(b);
-            if (key.buffer != 0) {
-                const BufferBacking backing = backingOf(key.buffer);
+            if (g.buffer != 0) {
+                const BufferBacking backing = backingOf(g.buffer);
                 out.buffers.buffers[binding] = backing.buffer;
                 out.buffers.offsets[binding] = backing.offset;
             } else {
                 out.buffers.buffers[binding] = s.zeroBuffer.buffer;
                 out.buffers.offsets[binding] = 0;
             }
-            if (binding + 1 >= static_cast<std::uint32_t>(kMaxAttribs)) return false;
+            for (const BindingAttr& ba : g.attrs) {
+                out.attribs.push_back({ba.location, binding, ba.format, ba.srcOffset});
+            }
+            continue;
         }
-        out.attribs.push_back({in.location, binding, format, offset});
+
+        // Pack all attributes of this binding into a float32-widened interleaved stride so mobile GPUs without SSCALED work seamlessly.
+        std::uint32_t cursor = 0;
+        std::uint64_t layoutHash = 1469598103934665603ull;
+        auto mixHash = [&](std::uint64_t v) { layoutHash ^= v; layoutHash *= 1099511628211ull; };
+        mixHash(static_cast<std::uint64_t>(g.srcStride));
+        for (BindingAttr& ba : g.attrs) {
+            const std::uint32_t elemBytes = ba.widen ? 4u : typeSize(ba.attrib->type);
+            const std::uint32_t align = std::max(elemBytes, 4u);
+            cursor = (cursor + align - 1u) & ~(align - 1u);
+            ba.dstOffset = cursor;
+            const std::uint32_t byteSize = static_cast<std::uint32_t>(std::clamp(ba.attrib->size, 1, 4)) * elemBytes;
+            cursor += (byteSize + 3u) & ~3u;
+            mixHash(ba.location);
+            mixHash(ba.srcOffset);
+            mixHash(ba.dstOffset);
+            mixHash(static_cast<std::uint64_t>(ba.attrib->type));
+            mixHash(static_cast<std::uint64_t>(ba.attrib->size));
+            mixHash(ba.widen ? 1ull : 0ull);
+        }
+        g.dstStride = std::max(cursor, 4u);
+
+        GlBuffer* buf = bufferPtr(g.buffer);
+        const std::size_t srcStrideSz = static_cast<std::size_t>(std::max(g.srcStride, 1));
+        const std::size_t vertCount = (buf != nullptr && !buf->shadow.empty()) ? (buf->shadow.size() / srcStrideSz) : 0;
+        VkBuffer boundVkBuf = s.zeroBuffer.buffer;
+        VkDeviceSize boundVkOff = 0;
+        if (buf != nullptr && vertCount > 0) {
+            WidenedVertexBuffer* entry = nullptr;
+            for (WidenedVertexBuffer& w : buf->widened) {
+                if (w.layoutHash == layoutHash) {
+                    entry = &w;
+                    break;
+                }
+            }
+            if (entry == nullptr) {
+                buf->widened.push_back(WidenedVertexBuffer{layoutHash, 0, {}});
+                entry = &buf->widened.back();
+            }
+            if (entry->version != buf->version || entry->device.buffer == VK_NULL_HANDLE) {
+                const std::size_t totalBytes = vertCount * g.dstStride;
+                std::vector<unsigned char> widened(totalBytes, 0);
+                const unsigned char* srcData = buf->shadow.data();
+                const std::size_t srcBytes = buf->shadow.size();
+                for (std::size_t v = 0; v < vertCount; ++v) {
+                    const unsigned char* vSrc = srcData + v * srcStrideSz;
+                    unsigned char* vDst = widened.data() + v * g.dstStride;
+                    for (const BindingAttr& ba : g.attrs) {
+                        const int count = std::clamp(ba.attrib->size, 1, 4);
+                        const std::size_t srcOff = v * srcStrideSz + ba.srcOffset;
+                        if (ba.widen) {
+                            float outF[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+                            for (int k = 0; k < count; ++k) {
+                                if (ba.attrib->type == gl::SHORT && srcOff + (k + 1) * 2 <= srcBytes) {
+                                    std::int16_t val = 0;
+                                    std::memcpy(&val, vSrc + ba.srcOffset + k * 2, 2);
+                                    outF[k] = static_cast<float>(val);
+                                } else if (ba.attrib->type == gl::UNSIGNED_SHORT && srcOff + (k + 1) * 2 <= srcBytes) {
+                                    std::uint16_t val = 0;
+                                    std::memcpy(&val, vSrc + ba.srcOffset + k * 2, 2);
+                                    outF[k] = static_cast<float>(val);
+                                } else if (ba.attrib->type == kByte && srcOff + k + 1 <= srcBytes) {
+                                    std::int8_t val = 0;
+                                    std::memcpy(&val, vSrc + ba.srcOffset + k, 1);
+                                    outF[k] = static_cast<float>(val);
+                                } else if (ba.attrib->type == gl::UNSIGNED_BYTE && srcOff + k + 1 <= srcBytes) {
+                                    outF[k] = static_cast<float>(vSrc[ba.srcOffset + k]);
+                                }
+                            }
+                            std::memcpy(vDst + ba.dstOffset, outF, static_cast<std::size_t>(count) * sizeof(float));
+                        } else {
+                            const std::size_t copyLen = static_cast<std::size_t>(count) * typeSize(ba.attrib->type);
+                            if (srcOff + copyLen <= srcBytes) {
+                                std::memcpy(vDst + ba.dstOffset, vSrc + ba.srcOffset, copyLen);
+                            }
+                        }
+                    }
+                }
+                if (!buf->onDevice) {
+                    const HostSlice slice = frame().arena.allocate(totalBytes, 16);
+                    std::memcpy(slice.ptr, widened.data(), totalBytes);
+                    boundVkBuf = slice.buffer;
+                    boundVkOff = slice.offset;
+                } else {
+                    if (entry->device.buffer != VK_NULL_HANDLE) {
+                        DeviceBuffer old = entry->device;
+                        defer([old]() mutable { destroyBuffer(old); });
+                        entry->device = DeviceBuffer{};
+                    }
+                    if (createBuffer(totalBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false, entry->device)) {
+                        beforeTransfer();
+                        const HostSlice staging = frame().arena.allocate(totalBytes, 16);
+                        std::memcpy(staging.ptr, widened.data(), totalBytes);
+                        VkBufferCopy region{staging.offset, 0, totalBytes};
+                        api::vkCmdCopyBuffer(cmd(), staging.buffer, entry->device.buffer, 1, &region);
+                        gls().bufferBarrierPending = true;
+                        entry->version = buf->version;
+                        boundVkBuf = entry->device.buffer;
+                        boundVkOff = 0;
+                    }
+                }
+            } else {
+                boundVkBuf = entry->device.buffer;
+                boundVkOff = 0;
+            }
+        }
+
+        VkVertexInputBindingDescription b{};
+        b.binding = binding;
+        b.stride = g.dstStride;
+        b.inputRate = g.divisor > 0 ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX;
+        out.bindings.push_back(b);
+        out.buffers.buffers[binding] = boundVkBuf;
+        out.buffers.offsets[binding] = boundVkOff;
+        for (const BindingAttr& ba : g.attrs) {
+            out.attribs.push_back({ba.location, binding, ba.format, ba.dstOffset});
+        }
     }
-    out.buffers.count = static_cast<std::uint32_t>(keys.size());
+
+    out.buffers.count = static_cast<std::uint32_t>(groups.size());
     for (const auto& b : out.bindings) {
         put(out.signature, b.binding);
         put(out.signature, b.stride);
@@ -231,7 +389,12 @@ VkPipeline createPipeline(const PipelineRequest& r, const VertexLayout& layout) 
 
     VkGraphicsPipelineCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-    info.pNext = &rendering;
+    if (c.hasDynamicRendering) {
+        info.pNext = &rendering;
+    } else {
+        info.renderPass = renderPassFor(target.colorFormat, hasDepth ? target.depthFormat : VK_FORMAT_UNDEFINED, false, false);
+        info.subpass = 0;
+    }
     info.stageCount = 2;
     info.pStages = stages;
     info.pVertexInputState = &vertexInput;

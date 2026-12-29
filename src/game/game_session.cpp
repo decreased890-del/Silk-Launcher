@@ -12,6 +12,7 @@
 #include "falcon/platform/sampling_profiler.hpp"
 #include "falcon/util/text_util.hpp"
 #include "falcon/world/light.hpp"
+#include "falcon/world/mesher.hpp"
 #include "falcon/world/projectile_rules.hpp"
 #include "falcon/world/collision_shapes.hpp"
 #include "falcon/world/recipes.hpp"
@@ -326,6 +327,34 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
     if (!services.playerUuid.empty()) {  // the account's own skin (what anyone sees of an account is public)
         localSkins_ = std::make_unique<net::SkinFetcher>();
         localSkins_->requestProfile(services.playerUuid);
+    }
+    // Silk Launcher custom Skin & Cape override (works for Offline, Ely.by, and Microsoft accounts alike!)
+    if (!services.customSkinPath.empty()) {
+        std::ifstream in(services.customSkinPath, std::ios::binary);
+        if (in) {
+            const std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            if (auto img = decodePng(bytes); img && !img->empty()) {
+                const std::string key = "__silk_custom_skin__";
+                skinTextures_[key] = std::make_unique<Texture2D>(*img, FilterMode::Nearest);
+                skinSlim_[key] = services.customSkinSlim;
+                skinImages_[key] = *img;
+                localSkinHash_ = key;
+                hand_.setSkin(*img, services.customSkinSlim);
+                falcon::log::info("skin", "loaded custom skin %s (%dx%d, %s)", services.customSkinPath.string().c_str(), img->width, img->height, services.customSkinSlim ? "slim" : "classic");
+            }
+        }
+    }
+    if (!services.customCapePath.empty()) {
+        std::ifstream in(services.customCapePath, std::ios::binary);
+        if (in) {
+            const std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            if (auto img = decodePng(bytes); img && !img->empty()) {
+                const std::string key = "__silk_custom_cape__";
+                skinTextures_[key] = std::make_unique<Texture2D>(*img, FilterMode::Nearest);
+                localCapeHash_ = key;
+                falcon::log::info("skin", "loaded custom cape %s (%dx%d)", services.customCapePath.string().c_str(), img->width, img->height);
+            }
+        }
     }
     models_.setBiomes(overworld_ ? &overworld_->biomes() : nullptr);  // grass, leaves and water follow the biomes
     // The attributes the effects work their modifiers out from: what the player has before any effect is on them.
@@ -721,6 +750,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
 }
 
 GameSession::~GameSession() {
+    clearHiddenBlockMeshes();
     if (deferred_) deferred_->join();
     entityCullWorker_.stop();  // (the worker reads this session's entity lists: nothing may outlive it)
     renderer_.shutdownWorkers();  // (the chunk workers read the generators, structures and this session: they stop before any of it is destroyed)
@@ -1784,7 +1814,7 @@ void GameSession::pickBlockOrEntity(bool includeData) {
     // The entity pick uses the reach of what is in the hand (Player.isWithinEntityInteractionRange: four blocks for a spear).
     const std::string& heldName = inventory_.selectedItem().type().name;
     const bool spear = heldName.size() > 6 && heldName.compare(heldName.size() - 6, 6, "_spear") == 0;
-    const double reach = spear ? 4.0 : 3.0;
+    const double reach = spear ? 4.5 : 3.0;
     const double distance = target_ ? std::min(reach, target_->distance) : reach;
     if (remote_) {  // (the server brings the item to the hand, and answers with the slot: nothing is changed here)
         if (const int entity = entityUnderCrosshair(eye, look, distance); entity >= 0) {

@@ -867,36 +867,54 @@ void HandRenderer::drawHand(WorldRenderer& world, const HandFrame& frame, bool o
     const M4 arm = translate(s * 0.56, -0.52 + static_cast<double>(equip) * -0.6, -0.72);
     M4 pose = sway * arm;
     const std::string& name = stack.type().name;
-    if (!properties.usingItem || (name == "crossbow" && stack.charged)) {
-        pose = pose * translate(s * a, b, c) * rotY(s * (45.0 + f1 * -20.0)) * rotZ(s * g1 * -20.0) * rotX(g1 * -80.0) * rotY(s * -45.0);
-        if (name == "crossbow" && stack.charged && !other && swing < 0.001f) pose = pose * translate(s * -0.641864, 0.0, 0.0) * rotY(s * 10.0);
-    } else if (stack.type().consumable) {
-        const double remaining = frame.useRemaining;
-        const double fraction = remaining / static_cast<double>(frame.useDuration);
-        const double bob = fraction < 0.8 ? std::abs(std::cos(remaining / 4.0 * kPi) * 0.1) : 0.0;
-        const double power = 1.0 - std::pow(fraction, 27.0);
-        pose = sway * translate(power * 0.6 * s, bob - power * 0.5, 0.0) * rotY(s * power * 90.0) * rotX(power * 10.0) * rotZ(s * power * 30.0) * arm;
-    } else if (name == "shield") {
-        // The BLOCK use animation: the shield comes up in front of the player, face-on towards them.
-        pose = sway * translate(0.0, -0.28 + static_cast<double>(equip) * -0.6, -0.6) * scaleBy(0.9, 0.9, 0.9);
-    } else if (name == "bow" || name == "crossbow" || name == "trident") {
-        const double elapsed = properties.useDuration;
-        double pull = elapsed / 20.0;
-        if (name == "crossbow") {
-            pose = pose * translate(s * -0.4785682, -0.094387, 0.05731531) * rotX(-11.935) * rotY(s * 65.3);
-            pull = properties.crossbowPull;
-        } else if (name == "trident") {
-            pose = pose * translate(s * -0.5, 0.7, 0.1) * rotX(-55.0) * rotY(s * 35.3);
-            pull = std::min(1.0, elapsed / 10.0);
+    const bool isShield = name == "shield";
+    const bool isSpear = name.size() > 6 && name.compare(name.size() - 6, 6, "_spear") == 0;
+    if (isShield) {
+        // Exact vanilla Java first-person Shield pose:
+        // - Idle: tucked cleanly at the lower side edge of the screen, upright with wooden board + iron rim facing slightly inward.
+        // - Blocking: raised diagonally across the lower quadrant while keeping the center crosshair clear.
+        if (properties.usingItem) {
+            pose = sway * translate(s * 0.24, -0.34 + static_cast<double>(equip) * -0.6, -0.72) *
+                   rotY(s * -22.0) * rotZ(s * 12.0) * rotX(-8.0) * scaleBy(0.68, 0.68, 0.68) * translate(-0.5, -0.5, -0.5);
         } else {
-            pose = pose * translate(s * -0.2785682, 0.18344387, 0.15731531) * rotX(-13.935) * rotY(s * 35.3);
-            pull = std::min(1.0, (pull * pull + 2.0 * pull) / 3.0);
+            pose = sway * translate(s * 0.56, -0.60 + static_cast<double>(equip) * -0.6, -0.84) *
+                   translate(s * a * 0.35, b * 0.35, c * 0.35) *
+                   rotY(s * -14.0) * rotX(-5.0) * scaleBy(0.64, 0.64, 0.64) * translate(-0.5, -0.5, -0.5);
         }
-        const double wobble = std::sin((elapsed - 0.1) * 1.3) * std::max(0.0, pull - 0.1) * 0.004;
-        pose = pose * rotZ(s * -9.785) * translate(0.0, wobble, pull * (name == "trident" ? 0.2 : 0.04)) * scaleBy(1.0, 1.0, 1.0 + pull * 0.2) * rotY(s * -45.0);
+    } else {
+        if (!properties.usingItem || (name == "crossbow" && stack.charged)) {
+            if (isSpear && swing > 0.001f) {
+                // Vanilla Java spear jab: crisp forward thrust along the view ray instead of a sideways sword slash.
+                const double thrust = std::sin(static_cast<double>(swing) * kPi);
+                pose = pose * translate(s * -0.05 * thrust, 0.04 * thrust, -0.45 * thrust) * rotX(-12.0 * thrust);
+            } else {
+                pose = pose * translate(s * a, b, c) * rotY(s * (45.0 + f1 * -20.0)) * rotZ(s * g1 * -20.0) * rotX(g1 * -80.0) * rotY(s * -45.0);
+            }
+            if (name == "crossbow" && stack.charged && !other && swing < 0.001f) pose = pose * translate(s * -0.641864, 0.0, 0.0) * rotY(s * 10.0);
+        } else if (stack.type().consumable) {
+            const double remaining = frame.useRemaining;
+            const double fraction = remaining / static_cast<double>(frame.useDuration);
+            const double bob = fraction < 0.8 ? std::abs(std::cos(remaining / 4.0 * kPi) * 0.1) : 0.0;
+            const double power = 1.0 - std::pow(fraction, 27.0);
+            pose = sway * translate(power * 0.6 * s, bob - power * 0.5, 0.0) * rotY(s * power * 90.0) * rotX(power * 10.0) * rotZ(s * power * 30.0) * arm;
+        } else if (name == "bow" || name == "crossbow" || name == "trident" || isSpear) {
+            const double elapsed = properties.useDuration;
+            double pull = elapsed / 20.0;
+            if (name == "crossbow") {
+                pose = pose * translate(s * -0.4785682, -0.094387, 0.05731531) * rotX(-11.935) * rotY(s * 65.3);
+                pull = properties.crossbowPull;
+            } else if (name == "trident" || isSpear) {
+                pose = pose * translate(s * -0.35, 0.35, 0.15) * rotX(-45.0) * rotY(s * 28.0);
+                pull = std::min(1.0, elapsed / 10.0);
+            } else {
+                pose = pose * translate(s * -0.2785682, 0.18344387, 0.15731531) * rotX(-13.935) * rotY(s * 35.3);
+                pull = std::min(1.0, (pull * pull + 2.0 * pull) / 3.0);
+            }
+            const double wobble = std::sin((elapsed - 0.1) * 1.3) * std::max(0.0, pull - 0.1) * 0.004;
+            pose = pose * rotZ(s * -9.785) * translate(0.0, wobble, pull * ((name == "trident" || isSpear) ? 0.22 : 0.04)) * scaleBy(1.0, 1.0, 1.0 + pull * 0.2) * rotY(s * -45.0);
+        }
+        pose = pose * applyTransform(model.transform, leftHand) * translate(-0.5, -0.5, -0.5);
     }
-    const M4 modelTurn = name == "shield" ? rotY(180.0) : translate(0.0, 0.0, 0.0);
-    pose = pose * applyTransform(model.transform, leftHand) * modelTurn * translate(-0.5, -0.5, -0.5);
 
     const float aspect = static_cast<float>(frame.width) / static_cast<float>(std::max(1, frame.height));
     // ItemInHandRenderer.renderArmWithItem takes a stack that carries a map_id (a filled map) out of the item's own model and draws
@@ -992,20 +1010,36 @@ void HandRenderer::renderItemInHand(WorldRenderer& world, const Matrix4f& viewPr
     const DisplayModel& model = modelFor(stack, left ? "thirdperson_lefthand" : "thirdperson_righthand", properties);
     if (model.empty) return;
     gl::Enable(gl::DEPTH_TEST);
-    // The item is a plate a pixel thick: a face for each side, wound opposite ways. It is drawn with the model's own
-    // winding (the same as the first-person path, front-face CCW), so back-face culling keeps the far face out and
-    // the item is seen once, not twice; a block is a closed box and shows its outside.
-    gl::Enable(gl::CULL_FACE);
-    gl::CullFace(gl::BACK);
-    gl::FrontFace(gl::CCW);
+    const bool isShield = stack.type().name == "shield";
+    if (isShield) {
+        gl::Disable(gl::CULL_FACE);
+    } else {
+        gl::Enable(gl::CULL_FACE);
+        gl::CullFace(gl::BACK);
+        gl::FrontFace(gl::CCW);
+    }
     gl::Disable(gl::BLEND);
     M4 armPlace;
     armPlace.m = arm;
-    // ItemInHandLayer: to the hand, X -90, Y 180, a sixteenth sideways, an eighth down, ten sixteenths forward; then
-    // the item's own display transform and its 0..1 model centred (ItemTransform.apply already ends with -0.5). The
-    // display transform's rotations are authored for the y-down space the hand matrix carries, so no extra mirror.
-    const M4 pose = armPlace * rotX(-90.0) * rotY(180.0) * translate(left ? -1.0 / 16.0 : 1.0 / 16.0, 0.125, -0.625) * applyTransform(model.transform, left) *
+    // ItemInHandLayer: mount shield straight upright along the outer forearm (and pivoted across chest when blocking)
+    // so it matches vanilla Java 3rd-person orientation without diagonal tilt.
+    M4 pose;
+    if (isShield) {
+        if (properties.usingItem) {
+            pose = armPlace * rotX(-90.0) * rotY(180.0) *
+                   translate(left ? -0.06 : 0.06, 0.04, -0.62) *
+                   rotY(left ? 135.0 : -135.0) * rotX(15.0) * scaleBy(0.85, 0.85, 0.85) *
                    translate(-0.5, -0.5, -0.5);
+        } else {
+            pose = armPlace * rotX(-90.0) * rotY(180.0) *
+                   translate(left ? -0.15 : 0.15, 0.06, -0.58) *
+                   rotY(left ? 90.0 : -90.0) * scaleBy(0.85, 0.85, 0.85) *
+                   translate(-0.5, -0.5, -0.5);
+        }
+    } else {
+        pose = armPlace * rotX(-90.0) * rotY(180.0) * translate(left ? -1.0 / 16.0 : 1.0 / 16.0, 0.125, -0.625) * applyTransform(model.transform, left) *
+               translate(-0.5, -0.5, -0.5);
+    }
     std::vector<MeshVertex> vertices = model.vertices;
     for (MeshVertex& v : vertices) {
         v.sky = static_cast<std::uint8_t>(sky * 17);
@@ -1013,6 +1047,89 @@ void HandRenderer::renderItemInHand(WorldRenderer& world, const Matrix4f& viewPr
     }
     world.drawHeld(viewProj * pose.toFloat(), pose.toFloat(), IrisObject::Entities, vertices, fogColor_, fogRange_, envFog_, model.texture);
     gl::FrontFace(gl::CCW);
+}
+
+void HandRenderer::renderAnimatedChests(WorldRenderer& world, const Matrix4f& viewProj, const std::vector<AnimatedChest>& chests, const std::array<double, 3>& cam,
+                                        double partialTick) {
+    if (chests.empty()) return;
+    gl::Enable(gl::DEPTH_TEST);
+    gl::Disable(gl::CULL_FACE);
+    gl::Disable(gl::BLEND);
+    for (const AnimatedChest& ch : chests) {
+        if (ch.openness <= 0.0f && ch.oOpenness <= 0.0f) continue;
+        const int cx = chunkOf(ch.x);
+        const int cz = chunkOf(ch.z);
+        if (!world.isChunkVisible(cx, cz)) continue;
+
+        auto modelIt = entityModels_.find(ch.modelName);
+        if (modelIt == entityModels_.end()) {
+            std::string error;
+            auto root = loadEntityModel(models_.resources().dataRoot(), ch.modelName, error);
+            if (!root) continue;
+            modelIt = entityModels_.emplace(ch.modelName, std::move(*root)).first;
+        }
+        const std::string texKey = "entity/chest/" + ch.texture;
+        auto texIt = entityTextures_.find(texKey);
+        if (texIt == entityTextures_.end()) {
+            const auto bytes = models_.resources().readBytes(ResourceLocation("minecraft", "textures/" + texKey + ".png"));
+            if (const auto image = bytes ? decodePng(*bytes) : std::nullopt; image && !image->empty() && image->width == image->height) {
+                texIt = entityTextures_.try_emplace(texKey, image->width, 1).first;
+                texIt->second.setLayer(0, *image);
+                texIt->second.finish();
+            }
+        }
+        if (texIt == entityTextures_.end()) continue;
+
+        int sky = 15, block = 0;
+        world.lightAtWithCarried(ch.x, ch.y, ch.z, sky, block);
+        const float t = std::clamp(ch.oOpenness + (ch.openness - ch.oOpenness) * static_cast<float>(partialTick), 0.0f, 1.0f);
+        // Exact vanilla Java ChestLidController cubic ease-out: f = 1 - (1 - t)^3, opening smoothly 0° -> 90°!
+        const float inv = 1.0f - t;
+        const float lidAngleDeg = (1.0f - inv * inv * inv) * 90.0f;
+
+        std::vector<MeshVertex> bottomVerts;
+        std::vector<MeshVertex> lidVerts;
+        const auto appendPart = [&](const auto& self, const EntityPart& part, float ox, float oy, float oz, bool isLid) -> void {
+            const bool lidHere = isLid || part.name == "lid" || part.name == "lock";
+            const float px = ox + part.offset[0], py = oy + part.offset[1], pz = oz + part.offset[2];
+            std::vector<MeshVertex>& dst = lidHere ? lidVerts : bottomVerts;
+            for (const EntityPolygon& poly : part.polygons) {
+                for (std::size_t i = 0; i < 4; ++i) {
+                    const auto& v = poly.vertex[i];
+                    MeshVertex mv{};
+                    mv.x = static_cast<std::int16_t>(std::lround((v[0] + px) / 16.0f * kMeshScale));
+                    mv.y = static_cast<std::int16_t>(std::lround((v[1] + py) / 16.0f * kMeshScale));
+                    mv.z = static_cast<std::int16_t>(std::lround((v[2] + pz) / 16.0f * kMeshScale));
+                    mv.layer = 0;
+                    mv.u = static_cast<std::int16_t>(std::lround(v[3] * kMeshScale));
+                    mv.v = static_cast<std::int16_t>(std::lround(v[4] * kMeshScale));
+                    mv.r = mv.g = mv.b = 255;
+                    const float shade = std::abs(poly.normal[1]) > 0.5f ? (poly.normal[1] > 0.0f ? 1.0f : 0.55f)
+                                                                       : (std::abs(poly.normal[2]) > 0.5f ? 0.8f : 0.65f);
+                    mv.shade = static_cast<std::uint8_t>(std::lround(shade * 255.0f));
+                    mv.sky = static_cast<std::uint8_t>(sky * 17);
+                    mv.block = static_cast<std::uint8_t>(block * 17);
+                    dst.push_back(mv);
+                }
+            }
+            for (const EntityPart& child : part.children) self(self, child, px, py, pz, lidHere);
+        };
+        appendPart(appendPart, modelIt->second, 0.0f, 0.0f, 0.0f, false);
+
+        const M4 basePose = translate(static_cast<double>(ch.x) + 0.5 - cam[0], static_cast<double>(ch.y) - cam[1], static_cast<double>(ch.z) + 0.5 - cam[2]) *
+                            rotY(static_cast<double>(-ch.turnDeg)) * translate(-0.5, 0.0, -0.5);
+        if (!bottomVerts.empty()) {
+            world.drawHeld(viewProj * basePose.toFloat(), basePose.toFloat(), IrisObject::Block, bottomVerts, fogColor_, fogRange_, envFog_, &texIt->second);
+        }
+        if (!lidVerts.empty()) {
+            // Chest hinge runs along the back top rim at y = 9/16, z = 1/16 in the model's south-facing block space.
+            constexpr double kHingeY = 9.0 / 16.0;
+            constexpr double kHingeZ = 1.0 / 16.0;
+            const M4 lidPose = basePose * translate(0.0, kHingeY, kHingeZ) * rotX(static_cast<double>(-lidAngleDeg)) * translate(0.0, -kHingeY, -kHingeZ);
+            world.drawHeld(viewProj * lidPose.toFloat(), lidPose.toFloat(), IrisObject::Block, lidVerts, fogColor_, fogRange_, envFog_, &texIt->second);
+        }
+    }
+    gl::Enable(gl::CULL_FACE);
 }
 
 void HandRenderer::renderBlockEntities(WorldRenderer& world, const Matrix4f& viewProj, const std::vector<FallingBlock>& falling, const std::vector<PrimedTnt>& tnt,

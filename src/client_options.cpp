@@ -264,6 +264,16 @@ ClientOptions parseOptions(int argc, const char* const* argv) {
             o.sessionServer = nextValue(i, argc, argv);
         } else if (arg == "--game-dir") {
             o.gameDir = std::filesystem::path(nextValue(i, argc, argv));
+        } else if (arg == "--game-version") {
+            o.gameVersion = nextValue(i, argc, argv);
+        } else if (arg == "--protocol") {
+            o.protocolVersion = std::stoi(nextValue(i, argc, argv));
+        } else if (arg == "--skin") {
+            o.skinPath = std::filesystem::path(nextValue(i, argc, argv));
+        } else if (arg == "--skin-slim") {
+            o.skinSlim = true;
+        } else if (arg == "--cape") {
+            o.capePath = std::filesystem::path(nextValue(i, argc, argv));
         } else if (arg == "--mods-dir") {
             o.modsDir = std::filesystem::path(nextValue(i, argc, argv));
         } else if (arg == "--packs") {

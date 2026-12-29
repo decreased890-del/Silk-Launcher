@@ -80,4 +80,8 @@ struct SectionNeighborhood {
 // How many quads a mesh with this many vertices has.
 [[nodiscard]] constexpr std::size_t quadCount(std::size_t vertexCount) { return vertexCount / 4; }
 
+// Temporarily hides a block from chunk meshing (e.g. while an animated chest lid is swinging open/closed).
+void setHiddenBlockMesh(int x, int y, int z, bool hidden);
+void clearHiddenBlockMeshes();
+
 }  // namespace falcon

@@ -1167,6 +1167,11 @@ private:
     // A picture that loses its wall, or a block that is put into what it covers, falls down (HangingEntity.tick: !survives()).
     void tickLocalHangings();
     void renderLocalHangings(const std::array<double, 3>& camPos);
+
+    // Smooth chest lid open/close animations (10-tick vanilla Java ChestLidController cubic ease)
+    std::vector<HandRenderer::AnimatedChest> animatedChests_;
+    void setChestOpenState(int x, int y, int z, bool open);
+    void tickAnimatedChests();
     void renderCampfireFood(const std::array<double, 3>& camPos);  // (game_session_hanging.cpp, with the other pictures of items)
     [[nodiscard]] std::vector<SavedHanging> savedHangings() const;
     void loadHangings(const std::vector<SavedHanging>& hangings);

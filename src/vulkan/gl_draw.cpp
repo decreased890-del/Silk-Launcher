@@ -103,52 +103,66 @@ bool beginRendering() {
     flushTransfers();
     VkCommandBuffer cb = cmd();
     const bool hasDepth = t.depthImage != VK_NULL_HANDLE;
-    if (*t.colorLayout != VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL) {
-        transitionImage(cb, t.colorImage, VK_IMAGE_ASPECT_COLOR_BIT, *t.colorValid ? *t.colorLayout : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL);
-        *t.colorLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
+    const VkImageLayout colorAttLayout = core().hasDynamicRendering ? VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    const VkImageLayout depthAttLayout = core().hasDynamicRendering ? VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    if (*t.colorLayout != colorAttLayout) {
+        transitionImage(cb, t.colorImage, VK_IMAGE_ASPECT_COLOR_BIT, *t.colorValid ? *t.colorLayout : VK_IMAGE_LAYOUT_UNDEFINED, colorAttLayout);
+        *t.colorLayout = colorAttLayout;
     }
-    if (hasDepth && *t.depthLayout != VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL) {
-        transitionImage(cb, t.depthImage, core().depthAspect, *t.depthValid ? *t.depthLayout : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL);
-        *t.depthLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
+    if (hasDepth && *t.depthLayout != depthAttLayout) {
+        transitionImage(cb, t.depthImage, core().depthAspect, *t.depthValid ? *t.depthLayout : VK_IMAGE_LAYOUT_UNDEFINED, depthAttLayout);
+        *t.depthLayout = depthAttLayout;
     }
 
-    VkRenderingAttachmentInfo color{};
-    color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    color.imageView = t.colorView;
-    color.imageLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
-    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    if (t.clear->color || !*t.colorValid) {
-        color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        std::memcpy(color.clearValue.color.float32, t.clear->rgba, sizeof(float) * 4);
-    } else {
-        color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-    }
-    VkRenderingAttachmentInfo depth{};
-    depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    if (hasDepth) {
-        depth.imageView = t.depthView;
-        depth.imageLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
-        depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        if (t.clear->depth || !*t.depthValid) {
-            depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-            depth.clearValue.depthStencil = {1.0f, 0};
-        } else {
-            depth.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-        }
-    }
+    const bool clearColor = t.clear->color || !*t.colorValid;
+    const bool clearDepth = hasDepth && (t.clear->depth || !*t.depthValid);
+    float clearRgba[4];
+    std::memcpy(clearRgba, t.clear->rgba, sizeof(clearRgba));
     t.clear->color = false;
     t.clear->depth = false;
     *t.colorValid = true;
     if (hasDepth) *t.depthValid = true;
 
-    VkRenderingInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-    info.renderArea = {{0, 0}, {t.width, t.height}};
-    info.layerCount = 1;
-    info.colorAttachmentCount = 1;
-    info.pColorAttachments = &color;
-    info.pDepthAttachment = hasDepth ? &depth : nullptr;
-    api::vkCmdBeginRendering(cb, &info);
+    if (core().hasDynamicRendering && api::vkCmdBeginRendering != nullptr) {
+        VkRenderingAttachmentInfo color{};
+        color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        color.imageView = t.colorView;
+        color.imageLayout = colorAttLayout;
+        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        color.loadOp = clearColor ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+        std::memcpy(color.clearValue.color.float32, clearRgba, sizeof(clearRgba));
+        VkRenderingAttachmentInfo depth{};
+        depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        if (hasDepth) {
+            depth.imageView = t.depthView;
+            depth.imageLayout = depthAttLayout;
+            depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            depth.loadOp = clearDepth ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+            depth.clearValue.depthStencil = {1.0f, 0};
+        }
+        VkRenderingInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+        info.renderArea = {{0, 0}, {t.width, t.height}};
+        info.layerCount = 1;
+        info.colorAttachmentCount = 1;
+        info.pColorAttachments = &color;
+        info.pDepthAttachment = hasDepth ? &depth : nullptr;
+        api::vkCmdBeginRendering(cb, &info);
+    } else {
+        VkRenderPass rp = renderPassFor(t.colorFormat, hasDepth ? t.depthFormat : VK_FORMAT_UNDEFINED, clearColor, clearDepth);
+        VkFramebuffer fb = framebufferFor(rp, t.colorView, hasDepth ? t.depthView : VK_NULL_HANDLE, t.width, t.height);
+        VkClearValue clears[2]{};
+        std::memcpy(clears[0].color.float32, clearRgba, sizeof(clearRgba));
+        clears[1].depthStencil = {1.0f, 0};
+        VkRenderPassBeginInfo rpInfo{};
+        rpInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+        rpInfo.renderPass = rp;
+        rpInfo.framebuffer = fb;
+        rpInfo.renderArea = {{0, 0}, {t.width, t.height}};
+        rpInfo.clearValueCount = hasDepth ? 2u : 1u;
+        rpInfo.pClearValues = clears;
+        api::vkCmdBeginRenderPass(cb, &rpInfo, VK_SUBPASS_CONTENTS_INLINE);
+    }
     s.rendering = true;
     s.renderTarget = t;
     forgetBoundState(s);
@@ -158,11 +172,16 @@ bool beginRendering() {
 void endRendering() {
     GlState& s = gls();
     if (!s.rendering) return;
-    api::vkCmdEndRendering(cmd());
+    if (core().hasDynamicRendering && api::vkCmdEndRendering != nullptr) {
+        api::vkCmdEndRendering(cmd());
+    } else {
+        api::vkCmdEndRenderPass(cmd());
+    }
     s.rendering = false;
     const Target& t = s.renderTarget;
     if (!t.isBackbuffer && t.colorLayout != nullptr) {  // (a texture that was drawn on is read next)
-        transitionImage(cmd(), t.colorImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        const VkImageLayout srcLayout = core().hasDynamicRendering ? VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        transitionImage(cmd(), t.colorImage, VK_IMAGE_ASPECT_COLOR_BIT, srcLayout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         *t.colorLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     }
     s.renderTarget = Target{};
@@ -185,17 +204,20 @@ bool prepareDraw(VkPrimitiveTopology topology, bool indexed, GLenum indexType, s
         samplerBinding(p->samplerUnit[smp.binding], smp.kind, views[smp.binding], samplers[smp.binding]);
         if (views[smp.binding] != VK_NULL_HANDLE) usedMask |= 1u << smp.binding;
     }
-    if (!beginRendering()) return false;
-    const Target& t = s.renderTarget;
+    Target targetPreview;
+    if (!currentTarget(targetPreview)) return false;
 
     PipelineRequest request;
     request.program = p;
     request.vao = v;
     request.topology = topology;
-    request.target = &t;
+    request.target = &targetPreview;
     VertexBindings vertexBuffers;
     const VkPipeline pipeline = pipelineFor(request, vertexBuffers);
     if (pipeline == VK_NULL_HANDLE) return false;
+
+    if (!beginRendering()) return false;
+    const Target& t = s.renderTarget;
 
     VkCommandBuffer cb = cmd();
     if (pipeline != s.boundPipeline) {

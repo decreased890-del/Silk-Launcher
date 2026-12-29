@@ -1,6 +1,7 @@
 #include "falcon/platform/system_info.hpp"
 #include "falcon/game/options_video_screens.hpp"
 #include "falcon/client.hpp"
+#include "falcon/net/server_pinger.hpp"
 #include "falcon/util/log.hpp"
 #include "client_internal.hpp"
 
@@ -859,6 +860,17 @@ int Client::run() {
     if (options_.uuid) services.playerUuid = *options_.uuid;
     services.accessToken = options_.accessToken;
     if (options_.sessionServer) services.sessionServer = *options_.sessionServer;
+    if (options_.gameVersion && !options_.gameVersion->empty()) services.gameVersion = *options_.gameVersion;
+    if (options_.protocolVersion && *options_.protocolVersion > 0) {
+        setActiveProtocolVersion(*options_.protocolVersion);
+    } else if (services.gameVersion == "1.21.11") {
+        setActiveProtocolVersion(774);
+    } else {
+        setActiveProtocolVersion(777);
+    }
+    if (options_.skinPath && !options_.skinPath->empty()) services.customSkinPath = *options_.skinPath;
+    services.customSkinSlim = options_.skinSlim;
+    if (options_.capePath && !options_.capePath->empty()) services.customCapePath = *options_.capePath;
     services.assetText = [&resources](const std::string& id) {
         const ResourceLocation loc = ResourceLocation::parse(id);
         return resources.readText(loc).value_or(std::string());

@@ -369,6 +369,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
         // (a pack can turn the beams off in shaders.properties: "beacon=off")
         if (renderer_.iris() == nullptr || renderer_.iris()->packSwitch("beacon")) renderBeaconBeams(camPos);  // the columns of light of the beacons of this world, under the terrain drawn after them
         if (physics_) hand_.renderBlockEntities(renderer_, renderer_.viewProjection(), physics_->fallingBlocks(), physics_->primedTnt(), camPos, partialTick_);
+        if (!animatedChests_.empty()) hand_.renderAnimatedChests(renderer_, renderer_.viewProjection(), animatedChests_, camPos, partialTick_);
         if (perspective_ != 0 && body_ && info_.gameType != 3) {  // F5: the player seen from outside
             const float t = static_cast<float>(partialTick_);
             const auto wrap = [](float degrees) {

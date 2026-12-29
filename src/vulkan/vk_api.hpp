@@ -44,7 +44,7 @@ namespace falcon::vulkan::api {
     X(vkDestroyDevice)                            \
     X(vkGetDeviceQueue)                           \
     X(vkDeviceWaitIdle)                           \
-    X(vkQueueSubmit2)                             \
+    X(vkQueueSubmit)                              \
     X(vkCreateCommandPool)                        \
     X(vkDestroyCommandPool)                       \
     X(vkResetCommandPool)                         \
@@ -74,6 +74,10 @@ namespace falcon::vulkan::api {
     X(vkDestroyImageView)                         \
     X(vkCreateSampler)                            \
     X(vkDestroySampler)                           \
+    X(vkCreateRenderPass)                         \
+    X(vkDestroyRenderPass)                        \
+    X(vkCreateFramebuffer)                        \
+    X(vkDestroyFramebuffer)                       \
     X(vkCreateShaderModule)                       \
     X(vkDestroyShaderModule)                      \
     X(vkCreateDescriptorSetLayout)                \
@@ -92,8 +96,8 @@ namespace falcon::vulkan::api {
     X(vkCreateQueryPool)                          \
     X(vkDestroyQueryPool)                         \
     X(vkGetQueryPoolResults)                      \
-    X(vkCmdBeginRendering)                        \
-    X(vkCmdEndRendering)                          \
+    X(vkCmdBeginRenderPass)                       \
+    X(vkCmdEndRenderPass)                         \
     X(vkCmdBindPipeline)                          \
     X(vkCmdSetViewport)                           \
     X(vkCmdSetScissor)                            \
@@ -107,9 +111,17 @@ namespace falcon::vulkan::api {
     X(vkCmdCopyBufferToImage)                     \
     X(vkCmdCopyImageToBuffer)                     \
     X(vkCmdBlitImage)                             \
-    X(vkCmdPipelineBarrier2)                      \
+    X(vkCmdPipelineBarrier)                       \
     X(vkCmdClearAttachments)                      \
     X(vkCmdResetQueryPool)                        \
+    X(vkCmdWriteTimestamp)
+
+// Optional Vulkan 1.3 / KHR extension functions (classic Vulkan 1.0/1.1 fallbacks are used when absent).
+#define FALCON_VK_OPTIONAL_DEVICE_FUNCTIONS(X)    \
+    X(vkQueueSubmit2)                             \
+    X(vkCmdBeginRendering)                        \
+    X(vkCmdEndRendering)                          \
+    X(vkCmdPipelineBarrier2)                      \
     X(vkCmdWriteTimestamp2)
 
 // Only with a swapchain.
@@ -128,6 +140,7 @@ FALCON_VK_INSTANCE_FUNCTIONS(FALCON_VK_DECLARE)
 FALCON_VK_SURFACE_FUNCTIONS(FALCON_VK_DECLARE)
 FALCON_VK_DEBUG_FUNCTIONS(FALCON_VK_DECLARE)
 FALCON_VK_DEVICE_FUNCTIONS(FALCON_VK_DECLARE)
+FALCON_VK_OPTIONAL_DEVICE_FUNCTIONS(FALCON_VK_DECLARE)
 FALCON_VK_SWAPCHAIN_FUNCTIONS(FALCON_VK_DECLARE)
 #undef FALCON_VK_DECLARE
 

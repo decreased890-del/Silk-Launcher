@@ -1061,11 +1061,11 @@ void GameSession::pumpSkins() {
         skinImages_[d.hash] = d.image;  // (the inventory's player is drawn on the CPU)
         if (localSkins_) {
             if (const auto own = localSkins_->profileSkin(services_.playerUuid)) {
-                if (d.cape && own->capeHash == d.hash) {
+                if (d.cape && own->capeHash == d.hash && localCapeHash_ != "__silk_custom_cape__") {
                     localCapeHash_ = d.hash;
-                } else if (!d.cape && own->hash == d.hash) {
+                } else if (!d.cape && own->hash == d.hash && localSkinHash_ != "__silk_custom_skin__") {
                     localSkinHash_ = d.hash;
-                    if (!d.slim) hand_.setSkin(d.image);
+                    hand_.setSkin(d.image, d.slim);
                 }
             }
         }

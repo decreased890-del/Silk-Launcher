@@ -17,6 +17,7 @@ FALCON_VK_INSTANCE_FUNCTIONS(FALCON_VK_DEFINE)
 FALCON_VK_SURFACE_FUNCTIONS(FALCON_VK_DEFINE)
 FALCON_VK_DEBUG_FUNCTIONS(FALCON_VK_DEFINE)
 FALCON_VK_DEVICE_FUNCTIONS(FALCON_VK_DEFINE)
+FALCON_VK_OPTIONAL_DEVICE_FUNCTIONS(FALCON_VK_DEFINE)
 FALCON_VK_SWAPCHAIN_FUNCTIONS(FALCON_VK_DEFINE)
 #undef FALCON_VK_DEFINE
 
@@ -97,6 +98,13 @@ bool loadDevice(VkDevice device, bool swapchain, std::string& reason) {
         FALCON_VK_SWAPCHAIN_FUNCTIONS(FALCON_VK_LOAD)
     }
 #undef FALCON_VK_LOAD
+#define FALCON_VK_LOAD_OPT(name)                                                                \
+    name = reinterpret_cast<PFN_##name>(vkGetDeviceProcAddr(device, #name));                    \
+    if (name == nullptr) {                                                                      \
+        name = reinterpret_cast<PFN_##name>(vkGetDeviceProcAddr(device, #name "KHR"));          \
+    }
+    FALCON_VK_OPTIONAL_DEVICE_FUNCTIONS(FALCON_VK_LOAD_OPT)
+#undef FALCON_VK_LOAD_OPT
     if (!missing.empty()) {
         reason = "the Vulkan device is missing:" + missing;
         return false;
@@ -111,6 +119,7 @@ void unload() {
     FALCON_VK_SURFACE_FUNCTIONS(FALCON_VK_CLEAR)
     FALCON_VK_DEBUG_FUNCTIONS(FALCON_VK_CLEAR)
     FALCON_VK_DEVICE_FUNCTIONS(FALCON_VK_CLEAR)
+    FALCON_VK_OPTIONAL_DEVICE_FUNCTIONS(FALCON_VK_CLEAR)
     FALCON_VK_SWAPCHAIN_FUNCTIONS(FALCON_VK_CLEAR)
 #undef FALCON_VK_CLEAR
 }

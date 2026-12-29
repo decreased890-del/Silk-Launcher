@@ -12,8 +12,10 @@
 
 namespace falcon {
 
-// The protocol number of the game version this client reports to servers (26.3).
+// The protocol number of the game version this client reports to servers (777 for 26.3/26.4, 774 for 1.21.11).
 inline constexpr int kProtocolVersion = 777;
+int activeProtocolVersion();
+void setActiveProtocolVersion(int version);
 
 enum class PingState { Pinging, Unreachable, Incompatible, Successful };
 
