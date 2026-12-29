@@ -421,16 +421,32 @@ void ChatScreen::render(GuiGraphics& g, int mouseX, int mouseY, const FrameTime&
 
     // Above the box: the list of suggestions, or what could come next, or the mistake.
     const int listX = std::max(0, 4 + g.textWidth(encodeUtf8(input_.substr(0, typedFrom))));
+    suggestionBoxCount_ = 0;
     if (listShown) {
         const int count = std::min(static_cast<int>(suggestions_.list.size()), kSuggestionLines);
         int widest = 0;
         for (const std::string& s : suggestions_.list) widest = std::max(widest, g.textWidth(s));
         const int x = std::clamp(listX, 0, std::max(0, width_ - widest - 1));
         const int bottom = height_ - 15, top = bottom - count * kRowHeight;
-        g.fill(x - 1, top, x + widest + 1, bottom, kListBackground);
+        suggestionBoxLeft_ = x - 1;
+        suggestionBoxTop_ = top;
+        suggestionBoxRight_ = x + widest + 1;
+        suggestionBoxBottom_ = bottom;
+        suggestionBoxCount_ = count;
+        const bool mouseMoved = mouseX != lastMouseX_ || mouseY != lastMouseY_;
+        lastMouseX_ = mouseX;
+        lastMouseY_ = mouseY;
+        if (mouseMoved && mouseX >= suggestionBoxLeft_ && mouseX < suggestionBoxRight_ && mouseY >= suggestionBoxTop_ && mouseY < suggestionBoxBottom_) {
+            const int hovered = firstShown_ + (mouseY - suggestionBoxTop_) / kRowHeight;
+            if (hovered >= 0 && hovered < static_cast<int>(suggestions_.list.size())) selected_ = hovered;
+        }
+        g.fill(suggestionBoxLeft_, top, suggestionBoxRight_, bottom, kListBackground);
         for (int i = 0; i < count; ++i) {
             const int index = firstShown_ + i;
             if (index >= static_cast<int>(suggestions_.list.size())) break;
+            if (index == selected_) {
+                g.fill(suggestionBoxLeft_, top + i * kRowHeight, suggestionBoxRight_, top + (i + 1) * kRowHeight, 0x35FFFFFFu);
+            }
             const std::uint32_t fallback = index == selected_ ? kSelectedColor : kListColor;
             float sx = static_cast<float>(x);
             const std::size_t row = static_cast<std::size_t>(index);
@@ -454,9 +470,22 @@ void ChatScreen::render(GuiGraphics& g, int mouseX, int mouseY, const FrameTime&
     g.renderTooltip();  // a hovered piece of the log asked for one (the screens that draw their own widgets do it in Screen::render)
 }
 
-// A click in the log: the piece of text under the mouse says what to do with it (ContainerEventHandler / Style.clickEvent).
+// A click in the suggestion popup or the chat log: clicking a suggestion completes it (CommandSuggestions.SuggestionsList.mouseClicked);
+// otherwise a piece of text under the mouse runs its clickEvent.
 bool ChatScreen::mouseClicked(double x, double y, int button) {
-    if (button != 0 || services_.session == nullptr) return Screen::mouseClicked(x, y, button);
+    if (button != 0) return Screen::mouseClicked(x, y, button);
+    if (!suggestions_.list.empty() && !hidden_ && suggestionBoxCount_ > 0) {
+        const int mx = static_cast<int>(x), my = static_cast<int>(y);
+        if (mx >= suggestionBoxLeft_ && mx < suggestionBoxRight_ && my >= suggestionBoxTop_ && my < suggestionBoxBottom_) {
+            const int index = firstShown_ + (my - suggestionBoxTop_) / kRowHeight;
+            if (index >= 0 && index < static_cast<int>(suggestions_.list.size())) {
+                selected_ = index;
+                applySuggestion();
+                return true;
+            }
+        }
+    }
+    if (services_.session == nullptr) return Screen::mouseClicked(x, y, button);
     const Font& guiFont = font_ != nullptr ? *font_ : font();
     const TextMeasure measure = [&guiFont](std::string_view text, bool bold) { return guiFont.width(text, bold); };
     const ChatClick click = services_.session->chat().clickAt(static_cast<int>(x), static_cast<int>(y), height_, services_.options, measure);

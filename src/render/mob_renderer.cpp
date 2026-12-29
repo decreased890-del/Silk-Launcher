@@ -368,6 +368,68 @@ const Texture2D* MobRenderer::entityPicture(const std::string& path, bool baby) 
     return it->second.get();
 }
 
+const Texture2D* MobRenderer::villagerTexture(const std::string& type, bool baby, const std::string& biome, const std::string& profession, int level) {
+    const std::string b = biome.empty() ? std::string("plains") : biome;
+    const std::string key = "villager_comp/" + type + (baby ? "_baby" : "") + "/" + b + "/" + profession + "/" + std::to_string(level);
+    auto it = armorTextures_.find(key);
+    if (it != armorTextures_.end()) return it->second.get();
+    std::unique_ptr<Texture2D> texture;
+    if (resources_ != nullptr) {
+        const auto loadLayer = [&](const std::string& rel) -> std::optional<Image> {
+            if (baby) {
+                if (const auto bytes = resources_->readBytes(ResourceLocation("minecraft", "textures/entity/" + type + "/" + rel + "_baby.png"))) {
+                    if (auto img = decodePng(*bytes); img && !img->empty()) return img;
+                }
+            }
+            if (const auto bytes = resources_->readBytes(ResourceLocation("minecraft", "textures/entity/" + type + "/" + rel + ".png"))) {
+                if (auto img = decodePng(*bytes); img && !img->empty()) return img;
+            }
+            return std::nullopt;
+        };
+        auto base = loadLayer(type);
+        if (base && !base->empty()) {
+            const auto compositeOver = [](Image& dst, const Image& src) {
+                if (src.width != dst.width || src.height != dst.height) return;
+                const std::size_t pixels = static_cast<std::size_t>(dst.width) * static_cast<std::size_t>(dst.height);
+                for (std::size_t i = 0; i < pixels; ++i) {
+                    const std::size_t o = i * 4;
+                    const std::uint32_t sa = src.rgba[o + 3];
+                    if (sa == 0) continue;
+                    if (sa == 255) {
+                        dst.rgba[o + 0] = src.rgba[o + 0];
+                        dst.rgba[o + 1] = src.rgba[o + 1];
+                        dst.rgba[o + 2] = src.rgba[o + 2];
+                        dst.rgba[o + 3] = 255;
+                    } else {
+                        const std::uint32_t inv = 255 - sa;
+                        dst.rgba[o + 0] = static_cast<std::uint8_t>((src.rgba[o + 0] * sa + dst.rgba[o + 0] * inv) / 255);
+                        dst.rgba[o + 1] = static_cast<std::uint8_t>((src.rgba[o + 1] * sa + dst.rgba[o + 1] * inv) / 255);
+                        dst.rgba[o + 2] = static_cast<std::uint8_t>((src.rgba[o + 2] * sa + dst.rgba[o + 2] * inv) / 255);
+                        dst.rgba[o + 3] = static_cast<std::uint8_t>(std::min<std::uint32_t>(255, sa + (dst.rgba[o + 3] * inv) / 255));
+                    }
+                }
+            };
+            // 1. Modern 1.14+ Biome outfit layer (plains, desert, jungle, savanna, snow, swamp, taiga)
+            auto biomeLayer = loadLayer("type/" + b);
+            if (!biomeLayer && b != "plains") biomeLayer = loadLayer("type/plains");
+            if (biomeLayer) compositeOver(*base, *biomeLayer);
+            // 2. Profession clothing layer (farmer, librarian, armorer, weaponsmith, etc.)
+            if (!profession.empty() && profession != "none") {
+                if (auto profLayer = loadLayer("profession/" + profession)) compositeOver(*base, *profLayer);
+            }
+            // 3. Profession level belt badge (stone / iron / gold / emerald / diamond)
+            if (level >= 1 && !profession.empty() && profession != "none" && profession != "nitwit") {
+                static constexpr const char* kLevels[5] = {"stone", "iron", "gold", "emerald", "diamond"};
+                const char* lvlName = kLevels[std::clamp(level - 1, 0, 4)];
+                if (auto lvlLayer = loadLayer(std::string("profession_level/") + lvlName)) compositeOver(*base, *lvlLayer);
+            }
+            texture = std::make_unique<Texture2D>(*base, FilterMode::Nearest);
+        }
+    }
+    it = armorTextures_.emplace(key, std::move(texture)).first;
+    return it->second.get();
+}
+
 // The model and the picture of a type, read the first time one is wanted (a type whose files are missing is remembered as not drawable). A baby has a
 // model and a picture of its own (the game's entity-model "<model>_baby" and textures "<name>_baby.png", a wolf pup's head too big for its body), and
 // is drawn at half the size.
@@ -537,20 +599,51 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
                 leftArm->rotation[2] = -(std::cos(age * 0.09f) * 0.05f + 0.05f);
             }
         } else {
-            if (rightArm != nullptr) rightArm->rotation[0] = std::cos(p + kPi) * 2.0f * s * 0.5f;
-            if (leftArm != nullptr) leftArm->rotation[0] = std::cos(p) * 2.0f * s * 0.5f;
+            // HumanoidModel.setupAnim + AnimationUtils.bobArms: natural walk swing plus gentle idle breathing sway.
+            if (rightArm != nullptr) {
+                rightArm->rotation[0] = std::cos(p + kPi) * 2.0f * s * 0.5f + std::sin(age * 0.067f) * 0.05f;
+                rightArm->rotation[2] += std::cos(age * 0.09f) * 0.05f + 0.05f;
+            }
+            if (leftArm != nullptr) {
+                leftArm->rotation[0] = std::cos(p) * 2.0f * s * 0.5f - std::sin(age * 0.067f) * 0.05f;
+                leftArm->rotation[2] -= std::cos(age * 0.09f) * 0.05f + 0.05f;
+            }
         }
         if (type == "skeleton" || type == "stray" || type == "bogged" || type == "wither_skeleton") {  // AbstractSkeletonModel.holdWeaponHigh / poseRightArm: a bow is held out in front
             if (pose.mainHand == "bow") {
-                if (rightArm != nullptr) { rightArm->rotation[0] = -kPi / 2.0f; rightArm->rotation[1] = 0.0f; rightArm->rotation[2] = 0.0f; }
-                if (leftArm != nullptr) { leftArm->rotation[0] = -kPi / 2.0f; leftArm->rotation[1] = 0.3f; leftArm->rotation[2] = 0.0f; }
+                if (rightArm != nullptr) { rightArm->rotation[0] = -kPi / 2.0f + pose.headPitch * kDegrees; rightArm->rotation[1] = -0.1f + pose.headYaw * kDegrees; rightArm->rotation[2] = 0.0f; }
+                if (leftArm != nullptr) { leftArm->rotation[0] = -kPi / 2.0f + pose.headPitch * kDegrees; leftArm->rotation[1] = 0.4f + pose.headYaw * kDegrees; leftArm->rotation[2] = 0.0f; }
             }
         }
-        if (type == "spider" || type == "cave_spider") {  // SpiderModel.setupAnim: the legs step as the spider walks
-            const char* legs[8] = {"leg1", "leg2", "leg3", "leg4", "leg5", "leg6", "leg7", "leg8"};
-            for (int i = 0; i < 8; ++i) {
-                if (EntityPart* leg = model.find(legs[i])) leg->rotation[0] = (i % 2 == 0 ? swingA : swingB);
+    }
+    // SpiderModel.setupAnim (outside kind=='a'/'b' because spiders use kind=='s'): vanilla 8-leg alternating Y-stride & Z-lift.
+    if (type == "spider" || type == "cave_spider") {
+        const float y0 = -(std::cos(p * 2.0f + 0.0f) * 0.4f) * s;
+        const float y1 = -(std::cos(p * 2.0f + kPi) * 0.4f) * s;
+        const float y2 = -(std::cos(p * 2.0f + kPi * 0.5f) * 0.4f) * s;
+        const float y3 = -(std::cos(p * 2.0f + kPi * 1.5f) * 0.4f) * s;
+        const float z0 = std::abs(std::sin(p + 0.0f) * 0.4f) * s;
+        const float z1 = std::abs(std::sin(p + kPi) * 0.4f) * s;
+        const float z2 = std::abs(std::sin(p + kPi * 0.5f) * 0.4f) * s;
+        const float z3 = std::abs(std::sin(p + kPi * 1.5f) * 0.4f) * s;
+        const auto setLeg = [&](const char* name, float baseY, float baseZ, float dy, float dz) {
+            if (EntityPart* leg = model.find(name)) {
+                leg->rotation[1] = baseY + dy;
+                leg->rotation[2] = baseZ + dz;
             }
+        };
+        setLeg("right_hind_leg",         kPi * 0.25f,  -kPi * 0.25f,  y0,  z0);
+        setLeg("left_hind_leg",         -kPi * 0.25f,   kPi * 0.25f, -y0, -z0);
+        setLeg("right_middle_hind_leg",  kPi * 0.125f, -0.58119464f,  y1,  z1);
+        setLeg("left_middle_hind_leg",  -kPi * 0.125f,  0.58119464f, -y1, -z1);
+        setLeg("right_middle_front_leg",-kPi * 0.125f, -0.58119464f,  y2,  z2);
+        setLeg("left_middle_front_leg",  kPi * 0.125f,  0.58119464f, -y2, -z2);
+        setLeg("right_front_leg",       -kPi * 0.25f,  -kPi * 0.25f,  y3,  z3);
+        setLeg("left_front_leg",         kPi * 0.25f,   kPi * 0.25f, -y3, -z3);
+        // Fallback for older leg1..leg8 naming if present.
+        const char* legacyLegs[8] = {"leg1", "leg2", "leg3", "leg4", "leg5", "leg6", "leg7", "leg8"};
+        for (int i = 0; i < 8; ++i) {
+            if (EntityPart* leg = model.find(legacyLegs[i])) leg->rotation[1] += (i % 2 == 0 ? y0 : -y0);
         }
     }
     animateMobModel(type, model, pose);
@@ -640,8 +733,15 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         gl::DrawArrays(gl::TRIANGLES, 0, static_cast<gl::GLsizei>(list.size()));
     };
     // A tamed wolf wears the tame picture of its variant rather than the wild one.
+    // A villager / zombie_villager wears its modern 1.14+ layered biome + profession + level badge skin.
+    const Texture2D* villagerSkin = (type == "villager" || type == "zombie_villager")
+                                        ? villagerTexture(type, pose.baby, pose.villagerBiome, pose.villagerProfession, pose.villagerLevel)
+                                        : nullptr;
     const Texture2D* coat = pose.coat.empty() ? nullptr : entityPicture(pose.coat, pose.baby);
-    const Texture2D& skin = coat != nullptr ? *coat : pose.tamed && loaded.tameTexture ? *loaded.tameTexture : *loaded.texture;
+    const Texture2D& skin = villagerSkin != nullptr ? *villagerSkin
+                          : coat != nullptr         ? *coat
+                          : pose.tamed && loaded.tameTexture ? *loaded.tameTexture
+                                                             : *loaded.texture;
     draw(vertices, skin, 1.0f, 1.0f, 1.0f);
     if (!pose.markings.empty()) {  // HorseMarkingLayer
         if (const Texture2D* markings = entityPicture(pose.markings, pose.baby)) draw(vertices, *markings, 1.0f, 1.0f, 1.0f);

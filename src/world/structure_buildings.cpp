@@ -88,8 +88,9 @@ void Structures::village(Placer& at, const std::string& variant) const {
 }
 
 bool Structures::villageFromTemplates(Placer& at, const std::string& variant) const {
-    const std::optional<worldgen::JigsawSpec> spec = worldgen::readJigsawSpec(root_.string(), "minecraft:" + variant);
+    std::optional<worldgen::JigsawSpec> spec = worldgen::readJigsawSpec(root_.string(), "minecraft:" + variant);
     if (!spec) return false;
+    spec->firstFreeHeight = [&at](int x, int z) { return at.groundAt(x - at.ox, z - at.oz); };
     const int ground = at.groundAt(0, 0);
     // The game's project_start_to_heightmap puts the start piece's corner on the first air above the ground.
     const worldgen::JigsawResult placed = worldgen::assembleJigsaw(*spec, root_.string(), registry_, static_cast<std::uint64_t>(seed_) ^ std::uint64_t{0x5EED},
@@ -97,7 +98,10 @@ bool Structures::villageFromTemplates(Placer& at, const std::string& variant) co
     if (!placed.started || placed.blocks.empty()) return false;
     falcon::log::line("structure: %s from the game's templates: %d pieces, %zu blocks, %d connectors unfilled\n", variant.c_str(), placed.pieces,
                       placed.blocks.size(), placed.connectorsLeft);
-    for (const worldgen::PlacedStructureBlock& block : placed.blocks) at.put(block.x - at.ox, block.y, block.z - at.oz, block.state);
+    for (const worldgen::PlacedStructureBlock& block : placed.blocks) {
+        if (block.state == Block::Air) at.clear(block.x - at.ox, block.y, block.z - at.oz);
+        else at.put(block.x - at.ox, block.y, block.z - at.oz, block.state);
+    }
     return true;
 }
 

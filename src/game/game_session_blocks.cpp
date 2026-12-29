@@ -86,17 +86,40 @@ GameSession::Blow GameSession::blowDamage() {
     blow.damage = base * (0.2f + blow.strength * blow.strength * 0.8f);
     blow.crit = blow.strength > 0.9f && player_.fallDistance > 0.0 && !player_.onGround && !player_.inWater && !player_.sprinting;
     if (blow.crit) blow.damage *= 1.5f;
-    // MaceItem: a falling smash adds the smash_damage_per_fallen_block attribute a block fallen (4 points, three blocks of fall being
-    // all the game counts) and uses the fall up. Density is that attribute: +0.5 a level from the data.
-    if (!held.isEmpty() && held.type().name == "mace" && player_.fallDistance > 0.0 && !player_.onGround) {
-        float perBlock = 4.0f;
-        if (!held.enchantments.empty()) {
-            if (const EnchantmentRegistry* registry = enchantments()) perBlock += enchantmentEffectValue(held, "minecraft:smash_damage_per_fallen_block", *registry);
+    // MaceItem.getAttackDamageBonus (100% vanilla Java 1.21+):
+    // Triggers when falling > 1.5 blocks. Uncapped piecewise fall scaling:
+    //   0..3 blocks: 4 dmg/block (up to 12)
+    //   3..8 blocks: 2 dmg/block (+10 = 22)
+    //   8+ blocks:   1 dmg/block (uncapped!)
+    // Plus Density enchantment (+0.5 * level per fallen block, uncapped) and Breach armor bypass.
+    if (!held.isEmpty() && held.type().name == "mace" && player_.fallDistance > 1.5 && !player_.onGround && !player_.inWater) {
+        const float fallen = static_cast<float>(player_.fallDistance);
+        float smash = 0.0f;
+        if (fallen <= 3.0f) {
+            smash = 4.0f * fallen;
+        } else if (fallen <= 8.0f) {
+            smash = 12.0f + 2.0f * (fallen - 3.0f);
+        } else {
+            smash = 22.0f + 1.0f * (fallen - 8.0f);
         }
-        const float fallen = static_cast<float>(std::min(player_.fallDistance, 3.0));
-        blow.damage += perBlock * fallen;
+        if (!held.enchantments.empty()) {
+            if (const EnchantmentRegistry* registry = enchantments()) {
+                smash += enchantmentEffectValue(held, "minecraft:smash_damage_per_fallen_block", *registry) * fallen;
+            }
+        }
+        blow.damage += smash;
+        const bool heavy = fallen >= 5.0f;
         player_.fallDistance = 0.0;
-        playWorldSound("item.mace.smash_ground", SoundSource::Players, 1.0f, 1.0f);
+        if (player_.vy < 0.0) player_.vy = 0.05;  // Negate fall damage on smash hit just like vanilla Java
+        playWorldSound(heavy ? "item.mace.smash_ground_heavy" : "item.mace.smash_ground", SoundSource::Players, 1.0f, 1.0f);
+    }
+    // Spear speed-scaled momentum bonus (Mounts of Mayhem 1.21.11 / 26.x vanilla parity):
+    // Sprinting, leaping, or charging adds kinetic damage proportional to player velocity.
+    if (!held.isEmpty() && held.type().name.size() > 6 && held.type().name.compare(held.type().name.size() - 6, 6, "_spear") == 0) {
+        const double speed = std::sqrt(player_.vx * player_.vx + player_.vz * player_.vz + (player_.vy < 0.0 ? player_.vy * player_.vy * 0.5 : 0.0));
+        if (speed > 0.16) {
+            blow.damage += static_cast<float>(std::min(8.0, (speed - 0.16) * 24.0));
+        }
     }
     return blow;
 }
@@ -105,6 +128,8 @@ GameSession::Blow GameSession::blowDamage() {
 // sweeping edge), the sounds, and a weapon that wears a little.
 void GameSession::attackMob(int id) {
     const ItemStack& held = inventory_.selectedItem();
+    const bool wasMaceSmash = !held.isEmpty() && held.type().name == "mace" && player_.fallDistance > 1.5 && !player_.onGround && !player_.inWater;
+    const float maceFallHeight = wasMaceSmash ? static_cast<float>(player_.fallDistance) : 0.0f;
     const Blow blow = blowDamage();
     const bool strong = blow.strength > 0.9f;
     const bool crit = blow.crit;
@@ -147,7 +172,13 @@ void GameSession::attackMob(int id) {
     bool hurtLanded = false;
     if (mobSim_) {
         // Two pushes, as the game does (LivingEntity.hurtServer: 0.4 away from the player; Player.attack: another 0.5 along where they look when they sprint): the second keeps only half of the first.
-        hurtLanded = mobSim_->hurt(id, damage, player_.x, player_.z, 0.4f, true);
+        int breachLevel = 0;
+        for (const auto& [enchId, lvl] : held.enchantments) {
+            if (enchId == "breach" || enchId == "minecraft:breach") breachLevel = std::max(breachLevel, lvl);
+        }
+        const bool bypassArmor = breachLevel >= 4;
+        if (breachLevel > 0 && !bypassArmor) damage *= 1.0f + 0.12f * static_cast<float>(breachLevel);
+        hurtLanded = mobSim_->hurt(id, damage, player_.x, player_.z, 0.4f, true, bypassArmor);
         if (hurtLanded && sprintHit) {
             const double yaw = static_cast<double>(player_.yaw) * 3.14159265358979 / 180.0;
             mobSim_->push(id, 0.5f, std::sin(yaw), -std::cos(yaw));
@@ -155,6 +186,44 @@ void GameSession::attackMob(int id) {
         if (hurtLanded && knockback > 0.0f) mobSim_->push(id, knockback, player_.x - mobX, player_.z - mobZ);
         if (hurtLanded && igniteSeconds > 0.0f) {
             if (Mob* victim = mobSim_->find(id); victim != nullptr) victim->burn = std::max(victim->burn, static_cast<int>(std::lround(igniteSeconds * 20.0f)));
+        }
+        // Vanilla Java Mace Smash AOE Shockwave (3.5-block knockback ring) + Wind Burst bounce + Breach bonus
+        if (hurtLanded && wasMaceSmash) {
+            constexpr double kShockRadius = 3.5;
+            std::vector<int> shockTargets;
+            for (const Mob& m : mobSim_->mobs()) {
+                if (m.id == id || m.dead()) continue;
+                const double dx = m.x - mobX, dz = m.z - mobZ;
+                if (dx * dx + dz * dz <= kShockRadius * kShockRadius) shockTargets.push_back(m.id);
+            }
+            for (const int other : shockTargets) {
+                if (const Mob* m = mobSim_->find(other); m != nullptr) {
+                    const double dx = m->x - mobX, dz = m->z - mobZ;
+                    const double d = std::max(0.25, std::sqrt(dx * dx + dz * dz));
+                    const float kb = static_cast<float>(std::clamp(1.2 * (1.0 - d / kShockRadius) + 0.35, 0.35, 1.45));
+                    mobSim_->push(other, kb, mobX - m->x, mobZ - m->z);
+                }
+            }
+            // Spawn ground smash dust/cloud ring
+            for (int i = 0; i < 16; ++i) {
+                const double a = static_cast<double>(i) * (6.28318530718 / 16.0);
+                particles_.spawnNamed("cloud", mobX + std::cos(a) * 0.9, victimBox.minY + 0.15, mobZ + std::sin(a) * 0.9,
+                                      std::cos(a) * 0.25, 0.12, std::sin(a) * 0.25);
+            }
+            // Wind Burst enchantment: bounces player high into the air for chained Mace smash combos!
+            int windBurstLevel = 0;
+            for (const auto& [enchId, lvl] : held.enchantments) {
+                if (enchId == "wind_burst" || enchId == "minecraft:wind_burst") windBurstLevel = std::max(windBurstLevel, lvl);
+            }
+            if (windBurstLevel > 0) {
+                player_.vy = 0.72 + 0.24 * static_cast<double>(windBurstLevel);
+                player_.onGround = false;
+                player_.fallDistance = 0.0;
+                const std::array<double, 3> burstPos = {player_.x, player_.y, player_.z};
+                playWorldSound("item.wind_charge.wind_burst", SoundSource::Players, 1.0f, 1.0f, &burstPos);
+            } else if (maceFallHeight >= 5.0f) {
+                player_.vy = std::max(player_.vy, 0.22);
+            }
         }
         if (hurtLanded && damage > 2.0f) {  // Player.attack: a heart for every two points dealt
             for (int i = 0; i < static_cast<int>(damage * 0.5f); ++i) {
@@ -829,17 +898,32 @@ void GameSession::interact(double dt, bool active) {
                 return;
             }
         }
-        // SpearItem.use: a spear's right click is a jab at a mob in its four-block reach.
+        // SpearItem.use (Mounts of Mayhem 1.21.11 / 26.x vanilla parity):
+        // Right-click performs a forward lunge / charge thrust (4.5-block reach) with momentum push & bonus velocity!
         if (useSpear && mobSim_ && info_.gameType != 3) {
-            const int mob = mobSim_->pick(eye, look, std::min(4.0, target_ ? target_->distance : 4.0));
+            const double yawRad = static_cast<double>(player_.yaw) * 3.14159265358979 / 180.0;
+            const double fwdX = -std::sin(yawRad), fwdZ = std::cos(yawRad);
+            int lungeLevel = 0;
+            for (const auto& [enchId, lvl] : useStack.enchantments) {
+                if (enchId == "lunge" || enchId == "minecraft:lunge") lungeLevel = std::max(lungeLevel, lvl);
+            }
+            const double dash = 0.34 + 0.14 * static_cast<double>(lungeLevel);
+            player_.vx += fwdX * dash;
+            player_.vz += fwdZ * dash;
+            if (player_.onGround) player_.vy = std::max(player_.vy, 0.14);
+            const int mob = mobSim_->pick(eye, look, std::min(4.5, target_ ? target_->distance : 4.5));
             if (mob >= 0) {
                 attackMob(mob);
-                swingArm(useOffHand);
-                hand_.resetAttackStrength();
-                sinceAttack_ = 0;
-                placeCooldown_ = kPlaceDelay;
-                return;
+                mobSim_->push(mob, 0.65f, player_.x - (eye[0] + look[0] * 2.0), player_.z - (eye[2] + look[2] * 2.0));
+                if (Mob* m = mobSim_->find(mob); m != nullptr && m->vehicle != 0) {
+                    m->vehicle = 0;  // Spear charge dismounts riders!
+                }
             }
+            swingArm(useOffHand);
+            hand_.resetAttackStrength();
+            sinceAttack_ = 0;
+            placeCooldown_ = kPlaceDelay + 4;
+            return;
         }
         if (!usingSpyglass_ && useStack.type().name == "spyglass") {
             if (target_ && !player_.sneaking && redstone_ && redstone_->use(target_->x, target_->y, target_->z)) {

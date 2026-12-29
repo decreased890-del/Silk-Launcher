@@ -340,7 +340,7 @@ StyledText plainStyledText(const std::string& text) {
 // Gui.tick runs in the client tick, which goes on while the pause menu is up (only the world stops).
 void GameSession::tickOverlays(double seconds) {
     static const bool testTitle = std::getenv("FALCON_TEST_TITLE") != nullptr;  // (a made-up title, for a look at the layout with no server and no mod)
-    if (testTitle && !overlays_.title().visible()) overlays_.showTitle({TextSpan{"Falcon"}}, {TextSpan{"C++ EDITION", 0xFFAA00, true}}, 1, 1200, 20);
+    if (testTitle && !overlays_.title().visible()) overlays_.showTitle({TextSpan{"Silk"}}, {TextSpan{"C++ EDITION", 0xFFAA00, true}}, 1, 1200, 20);
     overlayTickAccumulator_ += std::max(seconds, 0.0);
     const int due = static_cast<int>(overlayTickAccumulator_ / kTickSeconds);
     overlayTickAccumulator_ -= due * kTickSeconds;

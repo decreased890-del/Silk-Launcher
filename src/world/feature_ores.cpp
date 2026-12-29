@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <vector>
 
 namespace falcon {
 namespace features {
@@ -23,8 +24,8 @@ namespace {
 // Mth.sin / Mth.cos: the game's 65536-entry sine table (SIN[i] = (float)Math.sin(i / 10430.378350470453)), not libm.
 // OreFeature.doPlace reads it for each blob's radius, so a libm sine would place a slightly different vein.
 const float* sinTable() {
-    static const std::array<float, 65536> table = [] {
-        std::array<float, 65536> values{};
+    static const std::vector<float> table = [] {
+        std::vector<float> values(65536);
         for (std::size_t i = 0; i < values.size(); ++i) values[i] = static_cast<float>(std::sin(static_cast<double>(i) / 10430.378350470453));
         return values;
     }();

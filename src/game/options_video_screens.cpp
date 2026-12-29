@@ -136,15 +136,15 @@ constexpr std::uint32_t kGrey = pack(0.6f, 0.6f, 0.6f, 1.0f);
 constexpr int kMargin = 10, kPageWidth = 100, kWidgetHeight = 20, kWidgetMargin = 5;
 constexpr int kListTop = 32, kListBottom = 60, kItemMargin = 3, kIconHeight = 28;
 
-// How far out the LODs reach, for a place on the slider: 64 chunks to the whole world on a scale where every doubling is the same distance, in steps that grow with the
+// How far out the LODs reach, for a place on the slider: 16 chunks to the whole world on a scale where every doubling is the same distance, in steps that grow with the
 // number. The very top of the slider is the world's edge (29 999 984 blocks across, so 1 874 999 chunks from the middle).
 int lodChunksFromSlider(double t) {
     if (t >= 1.0) return kLodMaxChunks;
-    const double raw = 64.0 * std::pow(128.0, std::clamp(t, 0.0, 1.0));
-    const int step = raw < 128 ? 8 : raw < 256 ? 16 : raw < 512 ? 32 : raw < 1024 ? 64 : raw < 2048 ? 128 : raw < 4096 ? 256 : 512;
+    const double raw = 16.0 * std::pow(512.0, std::clamp(t, 0.0, 1.0));
+    const int step = raw < 64 ? 4 : raw < 128 ? 8 : raw < 256 ? 16 : raw < 512 ? 32 : raw < 1024 ? 64 : raw < 2048 ? 128 : raw < 4096 ? 256 : 512;
     return std::clamp(static_cast<int>(std::lround(raw / step)) * step, kLodMinChunks, kLodMaxChunks);
 }
-double sliderFromLodChunks(int chunks) { return std::clamp(std::log(std::max(chunks, 1) / 64.0) / std::log(128.0), 0.0, 1.0); }
+double sliderFromLodChunks(int chunks) { return std::clamp(std::log(std::max(chunks, kLodMinChunks) / 16.0) / std::log(512.0), 0.0, 1.0); }
 
 std::string lower(std::string s) {
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -854,7 +854,11 @@ void VideoSettingsScreen::applyShaderPack(const std::string& id) {
     // A pack can compile and still not draw (the Vulkan renderer has no packs; a pack with no usable
     // passes is cleared): say that instead of claiming it shapes the world.
     if (services_.shaderActive != nullptr && !services_.shaderActive()) {
-        shaderNote_ = name + " is not drawing the world (this renderer cannot run it).";
+        if (services_.graphicsApi == GraphicsApi::Vulkan) {
+            shaderNote_ = name + " requires OpenGL ES renderer (switch Renderer from Vulkan to OpenGL ES / Auto in Silk Settings).";
+        } else {
+            shaderNote_ = name + " did not activate on this device (check shader log or try a lighter shader pack).";
+        }
         return;
     }
     shaderNote_ = name + " is now shaping the world.";
@@ -874,7 +878,7 @@ void VideoSettingsScreen::installShaderPack(const std::filesystem::path& file) {
     // Installing does not turn it on: the player presses Enable (Iris and Falcon packs alike).
     shaderNote_ = "Installed " + name + ". Press Enable to use it.";
     if (pack != nullptr && !pack->native && !pack->iris) {
-        shaderNote_ = "Installed " + name + ", but it is not a Falcon or Iris shader pack.";
+        shaderNote_ = "Installed " + name + ", but it is not a Silk or Iris shader pack.";
     }
 }
 
@@ -913,7 +917,7 @@ void VideoSettingsScreen::drawShaders(GuiGraphics& g, int mouseX, int mouseY) {
         int y = l.listY + l.listHeight / 2 - 20;
         g.text(title, static_cast<float>(l.listX + (l.listWidth - g.textWidth(title, true)) / 2), static_cast<float>(y), kWhite, true, false, true);
         y += 18;
-        for (const char* line : {"Vulkan only runs Falcon's own compiled shaders.",
+        for (const char* line : {"Vulkan only runs Silk's own compiled shaders.",
                                  "Switch Graphics API to OpenGL (Video Settings > Video),",
                                  "then come back here to choose or install a pack."}) {
             g.text(line, static_cast<float>(l.listX + std::max(0, (l.listWidth - g.textWidth(line)) / 2)), static_cast<float>(y), 0xFFC0C0C0u);
@@ -942,7 +946,7 @@ void VideoSettingsScreen::drawShaders(GuiGraphics& g, int mouseX, int mouseY) {
                 const std::string name = pack != nullptr ? pack->name : installedId;
                 shaderNote_ = "Installed " + name + ". Press Enable to use it.";
                 if (pack != nullptr && !pack->native && !pack->iris) {
-                    shaderNote_ = "Installed " + name + ", but it is not a Falcon or Iris shader pack.";
+                    shaderNote_ = "Installed " + name + ", but it is not a Silk or Iris shader pack.";
                 }
             }
         }
@@ -1189,21 +1193,15 @@ void VideoSettingsScreen::render(GuiGraphics& g, int mouseX, int mouseY, const F
 
     // ---- the pages ----
     g.fill(kMargin, 4, kMargin + kPageWidth, 4 + kIconHeight, withAlpha(kBlack, 0.6f));
-    // The Falcon mark beside the name, from the picture packed into the program (falcon/game/falcon_mark.hpp), on no background of its own: the room to its right
-    // is what the word takes (the header is 28 px tall, so the mark is drawn about 20 px tall and keeps the picture's proportions).
-    int nameX = kMargin + 8;
-    if (!mark_.has_value()) {
-        std::vector<unsigned char> bytes(kFalconMarkPng, kFalconMarkPng + kFalconMarkPngSize);
-        if (auto image = decodePng(bytes); image.has_value() && !image->empty()) mark_.emplace(*image, FilterMode::Linear);
-    }
-    if (mark_.has_value() && mark_->height() > 0) {
-        const int markHeight = 16;  // (twice the height of the game's letters, as a logo beside a word is)
-        const int markWidth = std::max(1, markHeight * mark_->width() / mark_->height());
-        // The whole picture (the source region is the texture's own size, not the box it is drawn in).
-        g.blit(*mark_, kMargin + 4, 4 + (kIconHeight - markHeight) / 2, 0.0f, 0.0f, markWidth, markHeight, mark_->width(), mark_->height(), mark_->width(), mark_->height());
-        nameX = kMargin + 4 + markWidth + 3;
-    }
-    g.text("Falcon", static_cast<float>(nameX), static_cast<float>(4 + (kIconHeight - 8) / 2), kWhite, true, false, true);
+    // Silk badge beside the header title ("S" emblem in Silk emerald accent).
+    const int badgeSize = 16;
+    const int badgeX = kMargin + 6;
+    const int badgeY = 4 + (kIconHeight - badgeSize) / 2;
+    g.fill(badgeX, badgeY, badgeX + badgeSize, badgeY + badgeSize, 0xFF0E7460u);
+    g.fill(badgeX + 1, badgeY + 1, badgeX + badgeSize - 1, badgeY + badgeSize - 1, 0xFF10B981u);
+    g.text("S", static_cast<float>(badgeX + 5), static_cast<float>(badgeY + 4), kWhite, true, false, true);
+    const int nameX = badgeX + badgeSize + 6;
+    g.text("Silk", static_cast<float>(nameX), static_cast<float>(4 + (kIconHeight - 8) / 2), kWhite, true, false, true);
     for (int i = 0; i < static_cast<int>(m.pages.size()); ++i) {
         const int y = 4 + kIconHeight + i * kWidgetHeight;
         const bool over = mouseX >= kMargin && mouseX < kMargin + kPageWidth && mouseY >= y && mouseY < y + kWidgetHeight;

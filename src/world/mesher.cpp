@@ -5,9 +5,11 @@
 #include "falcon/world/block_position.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 
 namespace falcon {
 namespace {
@@ -931,6 +933,39 @@ bool isGroundPlant(std::string_view name) {
 }
 
 
+namespace {
+std::mutex g_hiddenBlocksMutex;
+std::vector<std::array<int, 3>> g_hiddenBlocks;
+std::atomic<bool> g_hasHiddenBlocks{false};
+
+bool isHiddenBlockMesh(int wx, int wy, int wz) {
+    if (!g_hasHiddenBlocks.load(std::memory_order_relaxed)) return false;
+    std::lock_guard<std::mutex> lock(g_hiddenBlocksMutex);
+    for (const auto& p : g_hiddenBlocks) {
+        if (p[0] == wx && p[1] == wy && p[2] == wz) return true;
+    }
+    return false;
+}
+}  // namespace
+
+void setHiddenBlockMesh(int x, int y, int z, bool hidden) {
+    std::lock_guard<std::mutex> lock(g_hiddenBlocksMutex);
+    const std::array<int, 3> pos{x, y, z};
+    auto it = std::find(g_hiddenBlocks.begin(), g_hiddenBlocks.end(), pos);
+    if (hidden) {
+        if (it == g_hiddenBlocks.end()) g_hiddenBlocks.push_back(pos);
+    } else if (it != g_hiddenBlocks.end()) {
+        g_hiddenBlocks.erase(it);
+    }
+    g_hasHiddenBlocks.store(!g_hiddenBlocks.empty(), std::memory_order_relaxed);
+}
+
+void clearHiddenBlockMeshes() {
+    std::lock_guard<std::mutex> lock(g_hiddenBlocksMutex);
+    g_hiddenBlocks.clear();
+    g_hasHiddenBlocks.store(false, std::memory_order_relaxed);
+}
+
 SectionMesh meshSection(const SectionNeighborhood& around, const BlockRenderProvider& models, int originX, int originY, int originZ,
                         bool smoothLighting, bool cutoutLeaves, bool mergeFaces) {
     SectionMesh mesh;
@@ -964,6 +999,10 @@ SectionMesh meshSection(const SectionNeighborhood& around, const BlockRenderProv
     bool anyShape = false;
     for (int i = 0; i < kSectionVolume; ++i) {
         const int x = i & 15, z = (i >> 4) & 15, y = i >> 8;
+        if (isHiddenBlockMesh(originX + x, originY + y, originZ + z)) {
+            m.state[static_cast<std::size_t>(i)] = nullptr;
+            continue;
+        }
         const Block b = padded.at(x, y, z);
         const std::uint16_t flags = padded.flagsAt(x, y, z);
         if ((flags & kStateAir) != 0 && (flags & kStateWater) == 0) {

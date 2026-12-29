@@ -32,12 +32,28 @@ GlBuffer* bound(GLenum target) {
     return binding != nullptr ? bufferPtr(*binding) : nullptr;
 }
 
+bool needsCpuMirrorForWidening() {
+    const Core& c = core();
+    return !c.supportsShortScaled || !c.supportsUShortScaled || !c.supportsByteScaled || !c.supportsUByteScaled;
+}
+
+void releaseWidened(GlBuffer& b) {
+    for (WidenedVertexBuffer& w : b.widened) {
+        if (w.device.buffer != VK_NULL_HANDLE) {
+            DeviceBuffer old = w.device;
+            defer([old]() mutable { destroyBuffer(old); });
+        }
+    }
+    b.widened.clear();
+}
+
 // Lets go of what a buffer holds. A device buffer may still be read by commands that are being run: it is destroyed when they are done.
 void releaseStorage(GlBuffer& b) {
     if (b.onDevice && b.device.buffer != VK_NULL_HANDLE) {
         DeviceBuffer old = b.device;
         defer([old]() mutable { destroyBuffer(old); });
     }
+    releaseWidened(b);
     b.device = DeviceBuffer{};
     b.onDevice = false;
     b.slice = HostSlice{};
@@ -45,6 +61,7 @@ void releaseStorage(GlBuffer& b) {
     b.sliceUsed = false;
     b.shadow.clear();
     b.size = 0;
+    ++b.version;
 }
 
 }  // namespace
@@ -92,6 +109,8 @@ void destroyBufferObjects() {
     GlState& s = gls();
     for (GlBuffer& b : s.buffers) {
         if (b.onDevice) destroyBuffer(b.device);
+        for (WidenedVertexBuffer& w : b.widened) destroyBuffer(w.device);
+        b.widened.clear();
     }
     destroyBuffer(s.zeroBuffer);
 }
@@ -144,19 +163,30 @@ void BufferData(GLenum target, GLsizeiptr size, const void* data, GLenum usage) 
         b->onDevice = false;
         throw std::runtime_error("Vulkan: no memory on the graphics card for a buffer of " + std::to_string(size) + " bytes");
     }
+    if (needsCpuMirrorForWidening() && target != gl::ELEMENT_ARRAY_BUFFER && target != gl::DRAW_INDIRECT_BUFFER) {
+        b->shadow.assign(static_cast<std::size_t>(std::max<GLsizeiptr>(size, 0)), 0);
+        if (data != nullptr && size > 0) std::memcpy(b->shadow.data(), data, static_cast<std::size_t>(size));
+    }
     if (data != nullptr) uploadToBuffer(*b, 0, data, static_cast<VkDeviceSize>(size));
+    ++b->version;
 }
 
 void BufferSubData(GLenum target, GLintptr offset, GLsizeiptr size, const void* data) {
     GlBuffer* b = bound(target);
     if (b == nullptr || data == nullptr || size <= 0) return;
     if (b->onDevice) {
+        if (needsCpuMirrorForWidening() && !b->shadow.empty()) {
+            if (static_cast<std::size_t>(offset + size) > b->shadow.size()) b->shadow.resize(static_cast<std::size_t>(offset + size), 0);
+            std::memcpy(b->shadow.data() + offset, data, static_cast<std::size_t>(size));
+        }
         uploadToBuffer(*b, static_cast<VkDeviceSize>(offset), data, static_cast<VkDeviceSize>(size));
+        ++b->version;
         return;
     }
     if (static_cast<std::size_t>(offset + size) > b->shadow.size()) b->shadow.resize(static_cast<std::size_t>(offset + size), 0);
     std::memcpy(b->shadow.data() + offset, data, static_cast<std::size_t>(size));
     b->sliceFrame = 0;  // (the next use puts the new contents in a piece of memory of its own: draws that are already recorded keep the old ones)
+    ++b->version;
 }
 
 void CopyBufferSubData(GLenum readTarget, GLenum writeTarget, GLintptr readOffset, GLintptr writeOffset, GLsizeiptr size) {
@@ -168,7 +198,14 @@ void CopyBufferSubData(GLenum readTarget, GLenum writeTarget, GLintptr readOffse
         if (static_cast<std::size_t>(writeOffset + size) > dst->shadow.size()) dst->shadow.resize(static_cast<std::size_t>(writeOffset + size), 0);
         std::memcpy(dst->shadow.data() + writeOffset, src->shadow.data() + readOffset, static_cast<std::size_t>(size));
         dst->sliceFrame = 0;
+        ++dst->version;
         return;
+    }
+    if (needsCpuMirrorForWidening() && !src->shadow.empty()) {
+        if (static_cast<std::size_t>(writeOffset + size) > dst->shadow.size()) dst->shadow.resize(static_cast<std::size_t>(writeOffset + size), 0);
+        if (static_cast<std::size_t>(readOffset + size) <= src->shadow.size()) {
+            std::memcpy(dst->shadow.data() + writeOffset, src->shadow.data() + readOffset, static_cast<std::size_t>(size));
+        }
     }
     const GLuint srcId = *bindingOf(readTarget);
     const BufferBacking from = backingOf(srcId);
@@ -176,6 +213,7 @@ void CopyBufferSubData(GLenum readTarget, GLenum writeTarget, GLintptr readOffse
     VkBufferCopy region{from.offset + static_cast<VkDeviceSize>(readOffset), static_cast<VkDeviceSize>(writeOffset), static_cast<VkDeviceSize>(size)};
     api::vkCmdCopyBuffer(cmd(), from.buffer, dst->device.buffer, 1, &region);
     gls().bufferBarrierPending = true;
+    ++dst->version;
 }
 
 void GenVertexArrays(GLsizei n, GLuint* ids) {

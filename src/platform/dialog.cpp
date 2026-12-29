@@ -11,6 +11,9 @@
 #endif
 #include <windows.h>
 #include <shellapi.h>
+#elif defined(__ANDROID__)
+#include "falcon/platform/android_bridge.hpp"
+#include <android/log.h>
 #else
 #include <fcntl.h>
 #include <spawn.h>
@@ -72,6 +75,7 @@ void attachParentConsole() {
     std::freopen("CONOUT$", "w", stderr);
 }
 #else
+#ifndef __ANDROID__
 namespace {
 
 // Starts `argv[0]` (looked up in PATH) with its output thrown away and waits for it when `wait`. False when it cannot be started or ends with an error.
@@ -95,6 +99,7 @@ bool runTool(const std::vector<std::string>& args, bool wait) {
 }
 
 }  // namespace
+#endif
 
 #if defined(__APPLE__)
 namespace {
@@ -123,6 +128,21 @@ void openFolderInFileManager(const std::string& path) { runTool({"/usr/bin/open"
 bool openWebAddress(const std::string& url) { return isWebAddress(url) && runTool({"/usr/bin/open", url}, false); }
 
 void attachParentConsole() {}  // (no console to attach to: the program's output goes wherever it was started from)
+#elif defined(__ANDROID__)
+void showErrorDialog(const std::string& title, const std::string& message) {
+    __android_log_print(ANDROID_LOG_ERROR, "Falcon", "%s: %s", title.c_str(), message.c_str());
+    falcon::android::showErrorDialog(title, message);
+}
+
+void openFolderInFileManager(const std::string& path) { falcon::android::openFolder(path); }
+
+bool openWebAddress(const std::string& url) {
+    if (!isWebAddress(url)) return false;
+    falcon::android::openWebAddress(url);
+    return true;
+}
+
+void attachParentConsole() {}
 #else
 // There is no message box in the C library: the message goes to the terminal, and to a dialog when the desktop has one of the usual tools (the game may have been
 // started from a file manager, where nobody sees the terminal).

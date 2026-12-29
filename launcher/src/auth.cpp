@@ -5,6 +5,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cctype>
 
 namespace launcher {
 
@@ -214,6 +215,123 @@ Result<MinecraftAccount> AuthService::minecraftAccount(const std::string& micros
         return R::fail(networkError(profile, "the Minecraft service"));
     }
     return R::success(std::move(account));
+}
+
+namespace {
+
+constexpr const char* kElyByAuthUrl = "https://authserver.ely.by/auth/authenticate";
+constexpr const char* kElyByRefreshUrl = "https://authserver.ely.by/auth/refresh";
+constexpr const char* kElyByValidateUrl = "https://authserver.ely.by/auth/validate";
+constexpr const char* kElyByInvalidateUrl = "https://authserver.ely.by/auth/invalidate";
+constexpr const char* kElyByTexturesPrefix = "https://skinsystem.ely.by/textures/";
+
+std::string stripDashes(const std::string& uuid) {
+    std::string out;
+    out.reserve(32);
+    for (const char c : uuid) {
+        if (c != '-') out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    }
+    return out;
+}
+
+}  // namespace
+
+std::string AuthService::fetchElyBySkinUrl(const std::string& username) {
+    if (username.empty()) return {};
+    const HttpResponse r = http_.get(std::string(kElyByTexturesPrefix) + urlEncode(username), {{"Accept", "application/json"}});
+    if (!r.ok()) return {};
+    const json j = parseJson(r.body);
+    if (!j.is_object()) return {};
+    if (j.contains("SKIN") && j["SKIN"].is_object()) {
+        return stringOf(j["SKIN"], "url");
+    }
+    return {};
+}
+
+Result<ElyByAccount> AuthService::authenticateElyBy(const std::string& usernameOrEmail, const std::string& password,
+                                                    const std::string& totpCode, const std::string& clientToken) {
+    using R = Result<ElyByAccount>;
+    if (usernameOrEmail.empty() || password.empty()) {
+        return R::fail("invalid_credentials", "Enter your Ely.by username or email and password.");
+    }
+    const std::string effectivePassword = totpCode.empty() ? password : (password + ":" + totpCode);
+    const json body = {{"username", usernameOrEmail},
+                       {"password", effectivePassword},
+                       {"clientToken", clientToken},
+                       {"requestUser", true}};
+    const HttpResponse r = http_.post(kElyByAuthUrl, kJsonHeaders, body.dump());
+    if (r.status == 0) return R::fail(networkError(r, "Ely.by"));
+    const json j = parseJson(r.body);
+    if (!r.ok()) {
+        const std::string errMsg = j.is_object() ? stringOf(j, "errorMessage") : std::string();
+        const std::string errName = j.is_object() ? stringOf(j, "error") : std::string();
+        std::string lowerMsg = errMsg;
+        for (char& c : lowerMsg) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (r.status == 401 && (lowerMsg.find("two factor") != std::string::npos || lowerMsg.find("2fa") != std::string::npos || lowerMsg.find("totp") != std::string::npos)) {
+            return R::fail("elyby_2fa_required", "This Ely.by account has 2FA enabled. Enter your 6-digit authenticator code.");
+        }
+        if (r.status == 401 || r.status == 403 || errName == "ForbiddenOperationException") {
+            return R::fail("invalid_credentials", errMsg.empty() ? "Invalid Ely.by email/username or password." : errMsg);
+        }
+        return R::fail("service", errMsg.empty() ? ("Ely.by returned an error (" + std::to_string(r.status) + ").") : errMsg);
+    }
+    if (!j.is_object()) return R::fail("bad_response", "Ely.by's response was not understood.");
+    ElyByAccount out;
+    out.accessToken = stringOf(j, "accessToken");
+    out.clientToken = stringOf(j, "clientToken");
+    if (out.clientToken.empty()) out.clientToken = clientToken;
+    if (j.contains("selectedProfile") && j["selectedProfile"].is_object()) {
+        out.uuid = stripDashes(stringOf(j["selectedProfile"], "id"));
+        out.name = stringOf(j["selectedProfile"], "name");
+    } else if (j.contains("availableProfiles") && j["availableProfiles"].is_array() && !j["availableProfiles"].empty() && j["availableProfiles"][0].is_object()) {
+        out.uuid = stripDashes(stringOf(j["availableProfiles"][0], "id"));
+        out.name = stringOf(j["availableProfiles"][0], "name");
+    }
+    if (out.accessToken.empty() || out.uuid.empty() || out.name.empty()) {
+        return R::fail("bad_response", "Ely.by returned an incomplete profile.");
+    }
+    out.skinUrl = fetchElyBySkinUrl(out.name);
+    return R::success(std::move(out));
+}
+
+Result<ElyByAccount> AuthService::refreshElyBy(const std::string& accessToken, const std::string& clientToken) {
+    using R = Result<ElyByAccount>;
+    if (accessToken.empty()) return R::fail("invalid_grant", "Ely.by session expired. Please sign in again.");
+    const json body = {{"accessToken", accessToken}, {"clientToken", clientToken}, {"requestUser", true}};
+    const HttpResponse r = http_.post(kElyByRefreshUrl, kJsonHeaders, body.dump());
+    if (r.status == 0) return R::fail(networkError(r, "Ely.by"));
+    const json j = parseJson(r.body);
+    if (!r.ok()) {
+        if (r.status == 401 || r.status == 403) {
+            return R::fail("invalid_grant", "Your Ely.by session has expired. Please sign in again.");
+        }
+        const std::string errMsg = j.is_object() ? stringOf(j, "errorMessage") : std::string();
+        return R::fail("service", errMsg.empty() ? ("Ely.by refresh failed (" + std::to_string(r.status) + ").") : errMsg);
+    }
+    if (!j.is_object()) return R::fail("bad_response", "Ely.by's refresh response was not understood.");
+    ElyByAccount out;
+    out.accessToken = stringOf(j, "accessToken");
+    out.clientToken = stringOf(j, "clientToken");
+    if (out.clientToken.empty()) out.clientToken = clientToken;
+    if (j.contains("selectedProfile") && j["selectedProfile"].is_object()) {
+        out.uuid = stripDashes(stringOf(j["selectedProfile"], "id"));
+        out.name = stringOf(j["selectedProfile"], "name");
+    }
+    if (out.accessToken.empty()) return R::fail("bad_response", "Ely.by returned no access token on refresh.");
+    return R::success(std::move(out));
+}
+
+bool AuthService::validateElyBy(const std::string& accessToken, const std::string& clientToken) {
+    if (accessToken.empty()) return false;
+    const json body = {{"accessToken", accessToken}, {"clientToken", clientToken}};
+    const HttpResponse r = http_.post(kElyByValidateUrl, kJsonHeaders, body.dump());
+    return r.status == 204 || r.status == 200;
+}
+
+void AuthService::invalidateElyBy(const std::string& accessToken, const std::string& clientToken) {
+    if (accessToken.empty()) return;
+    const json body = {{"accessToken", accessToken}, {"clientToken", clientToken}};
+    (void)http_.post(kElyByInvalidateUrl, kJsonHeaders, body.dump());
 }
 
 }  // namespace launcher

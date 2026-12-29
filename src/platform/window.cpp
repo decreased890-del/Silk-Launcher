@@ -4,6 +4,387 @@
 #include "falcon/gfx/gfx_backend.hpp"
 #include "falcon/platform/dialog.hpp"
 
+#ifdef __ANDROID__
+#include "falcon/platform/android_bridge.hpp"
+
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <android/log.h>
+#include <android/native_window.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <stdexcept>
+#include <thread>
+#include <vector>
+
+namespace falcon {
+namespace {
+
+struct AndroidEglState {
+    EGLDisplay display = EGL_NO_DISPLAY;
+    EGLConfig config = nullptr;
+    EGLContext context = EGL_NO_CONTEXT;
+    EGLSurface surface = EGL_NO_SURFACE;
+    ANativeWindow* activeWindow = nullptr;
+    std::uint64_t generation = 0;
+    int width = 1280;
+    int height = 720;
+    bool vsync = true;
+
+    bool initDisplayAndContext(ANativeWindow* win, std::string& error) {
+        display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+        if (display == EGL_NO_DISPLAY) {
+            error = "eglGetDisplay failed";
+            return false;
+        }
+        EGLint major = 0, minor = 0;
+        if (eglInitialize(display, &major, &minor) != EGL_TRUE) {
+            error = "eglInitialize failed";
+            return false;
+        }
+        const EGLint depthCandidates[] = {24, 16};
+        EGLint numConfigs = 0;
+        for (const EGLint depthBits : depthCandidates) {
+            const EGLint attribs[] = {
+                EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+                EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
+                EGL_RED_SIZE, 8,
+                EGL_GREEN_SIZE, 8,
+                EGL_BLUE_SIZE, 8,
+                EGL_ALPHA_SIZE, 8,
+                EGL_DEPTH_SIZE, depthBits,
+                EGL_NONE
+            };
+            if (eglChooseConfig(display, attribs, &config, 1, &numConfigs) == EGL_TRUE && numConfigs > 0) break;
+        }
+        if (numConfigs == 0) {
+            error = "no OpenGL ES 3 EGLConfig found";
+            return false;
+        }
+        EGLint format = 0;
+        eglGetConfigAttrib(display, config, EGL_NATIVE_VISUAL_ID, &format);
+        if (win != nullptr && format != 0) {
+            ANativeWindow_setBuffersGeometry(win, 0, 0, format);
+        }
+        for (const EGLint minorVer : {2, 1, 0}) {
+            const EGLint ctxAttribs[] = {
+                EGL_CONTEXT_MAJOR_VERSION, 3,
+                EGL_CONTEXT_MINOR_VERSION, minorVer,
+                EGL_NONE
+            };
+            context = eglCreateContext(display, config, EGL_NO_CONTEXT, ctxAttribs);
+            if (context != EGL_NO_CONTEXT) break;
+        }
+        if (context == EGL_NO_CONTEXT) {
+            error = "eglCreateContext (OpenGL ES 3.x) failed";
+            return false;
+        }
+        if (!attachSurface(win, error)) {
+            shutdown();
+            return false;
+        }
+        return true;
+    }
+
+    bool attachSurface(ANativeWindow* win, std::string& error) {
+        if (display == EGL_NO_DISPLAY || context == EGL_NO_CONTEXT || win == nullptr) return false;
+        if (surface != EGL_NO_SURFACE) {
+            eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            eglDestroySurface(display, surface);
+            surface = EGL_NO_SURFACE;
+        }
+        EGLint format = 0;
+        eglGetConfigAttrib(display, config, EGL_NATIVE_VISUAL_ID, &format);
+        if (format != 0) ANativeWindow_setBuffersGeometry(win, 0, 0, format);
+        surface = eglCreateWindowSurface(display, config, win, nullptr);
+        if (surface == EGL_NO_SURFACE) {
+            error = "eglCreateWindowSurface failed";
+            return false;
+        }
+        if (eglMakeCurrent(display, surface, surface, context) != EGL_TRUE) {
+            error = "eglMakeCurrent failed";
+            eglDestroySurface(display, surface);
+            surface = EGL_NO_SURFACE;
+            return false;
+        }
+        eglSwapInterval(display, vsync ? 1 : 0);
+        activeWindow = win;
+        EGLint sw = 0, sh = 0;
+        eglQuerySurface(display, surface, EGL_WIDTH, &sw);
+        eglQuerySurface(display, surface, EGL_HEIGHT, &sh);
+        if (sw > 0 && sh > 0) {
+            width = sw;
+            height = sh;
+        }
+        return true;
+    }
+
+    void detachSurface() {
+        if (display != EGL_NO_DISPLAY) {
+            eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            if (surface != EGL_NO_SURFACE) {
+                eglDestroySurface(display, surface);
+                surface = EGL_NO_SURFACE;
+            }
+        }
+        activeWindow = nullptr;
+    }
+
+    void shutdown() {
+        detachSurface();
+        if (display != EGL_NO_DISPLAY) {
+            if (context != EGL_NO_CONTEXT) {
+                eglDestroyContext(display, context);
+                context = EGL_NO_CONTEXT;
+            }
+            eglTerminate(display);
+            display = EGL_NO_DISPLAY;
+        }
+        config = nullptr;
+    }
+};
+
+AndroidEglState g_egl;
+std::uint64_t g_backendGen = 0;
+
+}  // namespace
+
+Window::Window(int width, int height, const std::string&, bool background, bool, bool borderless, GraphicsApi api)
+    : background_(background), borderless_(borderless && !background), fullscreen_(true) {
+    int winW = std::max(width, 1);
+    int winH = std::max(height, 1);
+    ANativeWindow* nativeWin = android::waitForNativeWindow(winW, winH);
+    if (nativeWin == nullptr) {
+        throw std::runtime_error("Android window closed before initialisation");
+    }
+    g_egl = AndroidEglState{};
+    g_egl.width = winW;
+    g_egl.height = winH;
+    g_egl.vsync = vsync_;
+    std::uint64_t gen = 0;
+    (void)android::currentNativeWindow(g_egl.width, g_egl.height, gen);
+    g_egl.generation = gen;
+    g_backendGen = gen;
+
+    handle_ = reinterpret_cast<GLFWwindow*>(nativeWin);
+
+    // Try requested non-OpenGL backend first (e.g. Vulkan, Software).
+    const GfxBackend* requested = gfxBackendFor(api);
+    if (requested != nullptr && requested->start != nullptr) {
+        std::string reason;
+        if (!gfxBackendUsable(api, &reason)) {
+            apiNote_ = std::string(graphicsApiId(api)) + " cannot be used (" + reason + "): drawing with opengl";
+            __android_log_print(ANDROID_LOG_WARN, "Silk", "Graphics API fallback: %s", apiNote_.c_str());
+        } else if (gfxStart(api, handle_, !background, !background, reason)) {
+            api_ = api;
+            backendOwned_ = true;
+            __android_log_print(ANDROID_LOG_INFO, "Silk", "Graphics API ready: %s (%dx%d)",
+                                std::string(graphicsApiId(api)).c_str(), g_egl.width, g_egl.height);
+            return;
+        } else {
+            apiNote_ = std::string(graphicsApiId(api)) + " could not be started (" + reason + "): drawing with opengl";
+            __android_log_print(ANDROID_LOG_WARN, "Silk", "Graphics API fallback: %s", apiNote_.c_str());
+        }
+    }
+
+    // Default: OpenGL ES 3.x via EGL.
+    std::string eglError;
+    if (g_egl.initDisplayAndContext(nativeWin, eglError)) {
+        try {
+            gl::requestOpenGl31(false);
+            gl::load();
+            api_ = GraphicsApi::OpenGL;
+            backendOwned_ = false;
+            refreshOpenGlCaps();
+            gfxSetActiveApi(api_);
+            __android_log_print(ANDROID_LOG_INFO, "Falcon", "OpenGL ES %d.%d ready (%dx%d)", gl::contextMajor, gl::contextMinor, g_egl.width, g_egl.height);
+            return;
+        } catch (const std::exception& e) {
+            eglError = e.what();
+            g_egl.shutdown();
+        }
+    }
+
+    // Fallback: Software CPU renderer on ANativeWindow.
+    std::string swReason;
+    if (gfxBackendUsable(GraphicsApi::Software, &swReason) && gfxStart(GraphicsApi::Software, handle_, !background, false, swReason)) {
+        api_ = GraphicsApi::Software;
+        backendOwned_ = true;
+        apiNote_ = "opengl es could not be started (" + eglError + "): drawing with software";
+        return;
+    }
+
+    throw std::runtime_error("no renderer could be started on Android: " + eglError + "; software: " + swReason);
+}
+
+Window::~Window() {
+    android::notifyCursorCaptured(false);
+    gfxStop();
+    if (!backendOwned_) g_egl.shutdown();
+    handle_ = nullptr;
+}
+
+void Window::show() {}
+
+bool Window::shouldClose() const { return android::closeRequested(); }
+
+void Window::requestClose() { android::requestClose(); }
+
+void Window::pollEvents() {
+    // Handle Android background / pause / surface recreation cleanly.
+    int w = g_egl.width, h = g_egl.height;
+    std::uint64_t gen = 0;
+    ANativeWindow* current = android::currentNativeWindow(w, h, gen);
+
+    if (current == nullptr || android::isPaused()) {
+        if (!backendOwned_ && g_egl.surface != EGL_NO_SURFACE && current == nullptr) {
+            g_egl.detachSurface();
+        }
+        while (!android::closeRequested()) {
+            current = android::currentNativeWindow(w, h, gen);
+            if (current != nullptr && !android::isPaused()) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(16));
+        }
+        if (android::closeRequested()) return;
+    }
+
+    if (!backendOwned_) {
+        if (gen != g_egl.generation || g_egl.surface == EGL_NO_SURFACE || g_egl.activeWindow != current) {
+            std::string err;
+            if (current != nullptr && g_egl.attachSurface(current, err)) {
+                g_egl.generation = gen;
+                g_egl.width = std::max(1, w);
+                g_egl.height = std::max(1, h);
+            }
+        }
+    } else if (gen != g_backendGen) {
+        g_backendGen = gen;
+        g_egl.width = std::max(1, w);
+        g_egl.height = std::max(1, h);
+        handle_ = reinterpret_cast<GLFWwindow*>(current);
+        gfxResized();
+    }
+
+    std::vector<android::InputEvent> events;
+    android::drainEvents(events);
+    for (const android::InputEvent& ev : events) {
+        switch (ev.type) {
+            case android::InputEventType::Key:
+                if (onKey) onKey(ev.code, ev.action, ev.mods);
+                break;
+            case android::InputEventType::Char:
+                if (onChar) onChar(ev.codePoint);
+                break;
+            case android::InputEventType::MouseButton:
+                if (onMouseButton) onMouseButton(ev.code, ev.action);
+                break;
+            case android::InputEventType::Scroll:
+                if (onScroll) onScroll(ev.xOffset, ev.yOffset);
+                break;
+            case android::InputEventType::FilesDropped:
+                if (onFilesDropped) onFilesDropped(ev.paths);
+                break;
+        }
+    }
+}
+
+void Window::swapBuffers() {
+    if (backendOwned_) {
+        gfxPresent();
+        return;
+    }
+    if (g_egl.display != EGL_NO_DISPLAY && g_egl.surface != EGL_NO_SURFACE) {
+        if (eglSwapBuffers(g_egl.display, g_egl.surface) != EGL_TRUE) {
+            const EGLint err = eglGetError();
+            if (err == EGL_BAD_SURFACE || err == EGL_BAD_NATIVE_WINDOW) {
+                g_egl.detachSurface();
+            }
+        }
+    }
+}
+
+void Window::framebufferSize(int& width, int& height) const {
+    if (!backendOwned_ && g_egl.display != EGL_NO_DISPLAY && g_egl.surface != EGL_NO_SURFACE) {
+        EGLint sw = 0, sh = 0;
+        eglQuerySurface(g_egl.display, g_egl.surface, EGL_WIDTH, &sw);
+        eglQuerySurface(g_egl.display, g_egl.surface, EGL_HEIGHT, &sh);
+        if (sw > 0 && sh > 0) {
+            width = sw;
+            height = sh;
+            return;
+        }
+    }
+    int w = 0, h = 0;
+    std::uint64_t gen = 0;
+    (void)android::currentNativeWindow(w, h, gen);
+    width = std::max(1, w);
+    height = std::max(1, h);
+}
+
+void Window::windowSize(int& width, int& height) const { framebufferSize(width, height); }
+
+void Window::cursorPosition(double& x, double& y) const { android::getCursorPosition(x, y); }
+
+void Window::setCursor(CursorType type) { currentCursor_ = type; }
+
+void Window::setIcon(const std::vector<Image>&) {}
+
+void Window::setIconFromExecutable() {}
+
+void Window::setFullscreen(bool fullscreen) { fullscreen_ = fullscreen; }
+
+void Window::setVsync(bool vsync) {
+    vsync_ = vsync;
+    g_egl.vsync = vsync;
+    if (backendOwned_) {
+        gfxSetVsync(vsync);
+    } else if (g_egl.display != EGL_NO_DISPLAY && g_egl.surface != EGL_NO_SURFACE) {
+        eglSwapInterval(g_egl.display, vsync ? 1 : 0);
+    }
+}
+
+std::vector<std::string> Window::videoModes() const {
+    int w = 0, h = 0;
+    framebufferSize(w, h);
+    char label[64];
+    std::snprintf(label, sizeof(label), "%dx%d@60 (24bit)", w, h);
+    return {label};
+}
+
+bool Window::shiftDown() const { return android::isShiftDown(); }
+
+bool Window::keyDown(int glfwKey) const {
+    return android::isKeyDown(glfwKey) ||
+           (glfwKey >= 0 && glfwKey < static_cast<int>(simKeys_.size()) && simKeys_[static_cast<std::size_t>(glfwKey)]);
+}
+
+bool Window::mouseDown(int glfwButton) const {
+    return android::isMouseButtonDown(glfwButton) ||
+           (glfwButton >= 0 && glfwButton < static_cast<int>(simButtons_.size()) && simButtons_[static_cast<std::size_t>(glfwButton)]);
+}
+
+void Window::setCursorCaptured(bool captured) {
+    if (background_) captured = false;
+    if (captured == captured_) return;
+    captured_ = captured;
+    haveLastCursor_ = false;
+    double discardX = 0.0, discardY = 0.0;
+    android::takeCursorDelta(discardX, discardY);
+    android::notifyCursorCaptured(captured);
+}
+
+void Window::takeCursorDelta(double& dx, double& dy) { android::takeCursorDelta(dx, dy); }
+
+bool Window::focused() const { return !android::isPaused(); }
+
+void Window::openFolder(const std::string& path) { openFolderInFileManager(path); }
+
+}  // namespace falcon
+
+#else
+
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 
@@ -457,3 +838,5 @@ void Window::setCursor(CursorType type) {
 }
 
 }  // namespace falcon
+
+#endif  // __ANDROID__

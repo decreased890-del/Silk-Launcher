@@ -16,7 +16,7 @@ export function ErrorCard({ error, onRetry, retryLabel = 'Try again' }: ErrorCar
   const meta = describeError(error.code, error.message);
 
   const copyDetails = () => {
-    const text = `Falcon Launcher error [${error.code || 'unknown'}]: ${error.message || meta.description}`;
+    const text = `Silk Launcher error [${error.code || 'unknown'}]: ${error.message || meta.description}`;
     if (navigator.clipboard?.writeText) void navigator.clipboard.writeText(text).catch(() => undefined);
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1800);

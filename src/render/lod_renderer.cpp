@@ -131,7 +131,7 @@ void main() {
     float d = max(0.0, vDist - uFogRange.x);
     float span = max(1.0, uFogRange.y - uFogRange.x);
     float fogNorm = clamp(d / span, 0.0, 1.0);
-    float farOnly = clamp((fogNorm - 0.58) / 0.42, 0.0, 1.0);
+    float farOnly = clamp((fogNorm - 0.72) / 0.28, 0.0, 1.0);
     float fog = farOnly * farOnly;
     float env = clamp((vDist - uEnvFog.x) / max(1.0, uEnvFog.y - uEnvFog.x), 0.0, 1.0);
     fog = max(fog, env);
@@ -726,17 +726,55 @@ void LodRenderer::setSettings(const LodSettings& requested) {
     s.radiusChunks = std::clamp(s.radiusChunks, kLodMinChunks, kLodMaxChunks);
     s.detail = std::clamp(s.detail, kLodDetailLow, kLodDetailFull);
     if (s == settings_) return;
-    if (s.detail != settings_.detail) {
+    const bool detailChanged = s.detail != settings_.detail;
+    const bool radiusShrank = s.radiusChunks < settings_.radiusChunks;
+    const bool radiusChanged = s.radiusChunks != settings_.radiusChunks;
+    const int prevTop = topLevel_;
+    if (detailChanged) {
         shared_->epoch.fetch_add(1);  // the tiles of the old strength are not wanted any more, in the queue or on the way back
         releaseAll();
         detail_ = detailOf(s.detail);
     }
     settings_ = s;
-    if (!settings_.enabled) releaseAll();  // off: give the memory back
-    // The top level is the first whose cells are fine enough for the far end.
+    if (!settings_.enabled) {
+        shared_->epoch.fetch_add(1);
+        releaseAll();  // off: give the memory back
+    }
+    // The top level is the first whose cells are fine enough for the far end, capped so a single top-level tile
+    // never dwarfs the chosen radius (which otherwise overshoots the user's selected LOD Distance by 2-3x).
     const double far = static_cast<double>(settings_.radiusChunks) * 16.0;
     topLevel_ = 0;
     while (topLevel_ < kLodMaxLevels && static_cast<double>(cellOf(topLevel_)) * (1.0 / static_cast<double>(detail_.k)) < far) ++topLevel_;
+    const double maxTileSpan = std::max(256.0, far * 0.5);
+    while (topLevel_ > 0 && tileSize(topLevel_) > maxTileSpan) --topLevel_;
+
+    if (radiusChanged || topLevel_ != prevTop) {
+        selectValid_ = false;
+        invalidateLists();
+        if (radiusShrank && settings_.enabled && !detailChanged) {
+            // Drop any queued far-away tiles from the old larger radius and evict uploaded tiles now outside `far`.
+            shared_->epoch.fetch_add(1);
+            const double cx = shared_->camX, cz = shared_->camZ;
+            std::vector<TileKey> beyond;
+            for (const auto& [key, tile] : tiles_) {
+                const double size = tileSize(key.level);
+                const double x0 = static_cast<double>(key.tx) * size, z0 = static_cast<double>(key.tz) * size;
+                const double mx = x0 + size * 0.5, mz = z0 + size * 0.5;
+                if (std::hypot(cx - mx, cz - mz) > far + size * 0.35 || key.level > topLevel_) beyond.push_back(key);
+            }
+            for (const TileKey& key : beyond) {
+                const Tile& tile = tiles_.at(key);
+                if (tile.state == State::Uploaded) {
+                    if (tile.count > 0) release(tile.buffer, tile.first, tile.count);
+                    uploadedVertices_ -= tile.count;
+                    --uploadedTiles_;
+                }
+                tiles_.erase(key);
+            }
+            std::lock_guard<std::mutex> lock(shared_->mutex);
+            shared_->done.clear();
+        }
+    }
 }
 
 // ---- which tiles --------------------------------------------------------------------------------------------------------------------------------------------------
@@ -762,7 +800,8 @@ void LodRenderer::split(const TileKey& key, double camX, double camZ, double nea
     const double near = std::hypot(camX - nx, camZ - nz);
     if (near >= maxBlocks) return;  // beyond the last LOD
     const double farX = std::max(std::abs(camX - x0), std::abs(camX - (x0 + size))), farZ = std::max(std::abs(camZ - z0), std::abs(camZ - (z0 + size)));
-    if (std::hypot(farX, farZ) <= nearBlocks * 0.9) return;  // wholly inside the loaded chunks: they are drawn there
+    const double farDist = std::hypot(farX, farZ);
+    if (farDist <= nearBlocks * 0.9) return;  // wholly inside the loaded chunks: they are drawn there
     // A cell is too coarse when it is more than k times as far as it is wide **on the screen**: a zoomed view magnifies every cell, so the quadtree
     // refines further out while the camera is zoomed in (SeedGen Vulkanite's screen-space error). Inside the loaded chunks nothing is drawn, so
     // nothing there asks for detail. Hysteresis: a parent that was split last frame keeps its children out to 1/0.8 further, so a camera near a
@@ -780,13 +819,17 @@ void LodRenderer::split(const TileKey& key, double camX, double camZ, double nea
     }
     // Past 2048 chunks hills are under a pixel tall and the ground is seen nearly edge on, so the cells may grow faster than the distance does.
     const double farEase = std::max(1.0, std::sqrt(distance / 32768.0));
-    if (key.level > 0 && static_cast<double>(cellOf(key.level)) * zoom > static_cast<double>(detail_.k) * splitScale_ * distance * hysteresis * farEase && wanted_.size() < 40000) {  // (the last: only a guard, select() keeps under its budget)
+    const bool straddlesRim = key.level > 0 && size > 128.0 && farDist > maxBlocks + size * 0.4;
+    if (key.level > 0 && (straddlesRim || static_cast<double>(cellOf(key.level)) * zoom > static_cast<double>(detail_.k) * splitScale_ * distance * hysteresis * farEase) && wanted_.size() < 40000) {
         splitNow_.insert(key);
         for (int b = 0; b < 2; ++b) {
             for (int a = 0; a < 2; ++a) split({key.level - 1, key.tx * 2 + a, key.tz * 2 + b}, camX, camZ, nearBlocks, maxBlocks);
         }
         return;
     }
+    // Enforce the chosen LOD distance strictly so coarse tiles never extend far past the user's selected LOD radius.
+    const double centerDist = std::hypot((x0 + size * 0.5) - camX, (z0 + size * 0.5) - camZ);
+    if (centerDist > maxBlocks + std::min(size * 0.35, 128.0)) return;
     wanted_.push_back({key, near, buildPriority(near, x0 + size * 0.5, z0 + size * 0.5, camX, camZ)});
 }
 
@@ -2385,8 +2428,13 @@ void LodRenderer::upload(Result&& result) {
 
 void LodRenderer::evict() {
     // Tiles are kept while they may be wanted again, within a budget of vertices (and of tiles, for the book-keeping); the ones not wanted for the longest go first.
+#ifdef __ANDROID__
+    constexpr std::size_t kKeepTiles = 4000;
+    constexpr std::size_t kKeepVertices = 4u * 1000u * 1000u;   // 64 MB cap on mobile unified RAM
+#else
     constexpr std::size_t kKeepTiles = 12000;
     constexpr std::size_t kKeepVertices = 12u * 1000u * 1000u;  // 144 MB
+#endif
     if (tiles_.size() <= kKeepTiles && uploadedVertices_ <= kKeepVertices) return;
     // Ten seconds, not a hundred and twenty frames: a tile the player walked away from a moment ago is still there when
     // they walk back (a hundred and twenty frames is two seconds at 60 a second and twelve at ten, so the same walk
@@ -2421,7 +2469,11 @@ void LodRenderer::update(double camX, double camZ, int nearChunks, double upload
         lookZ_ = lookZ / lookLength;
     }
     // The most tiles being made at once: past this the queue is longer than the camera can use, and the nearest are made first anyway.
+#ifdef __ANDROID__
+    constexpr int kMaxBuilding = 96;
+#else
     constexpr int kMaxBuilding = 1500;
+#endif
     stats_.tilesBuilding = shared_->building.load();
     stats_.detailCellMin = detail_.cellMin;
     {
@@ -2507,9 +2559,9 @@ void LodRenderer::update(double camX, double camZ, int nearChunks, double upload
                 // the dropped one, which was a lock and a walk of the tile's chunks a tile a frame.)
                 if (it->second.staleReal && !it->second.building && it->second.state == State::Uploaded) {
                     const int zone = zoneOf(w.distance);
-                    const double zoneBase = zone == 0 ? 0.0 : (zone == 1 ? 2.0e7 : 4.0e7);
+                    const double zoneBase = zone == 0 ? 0.0 : (zone == 1 ? 5.0e4 : 2.0e5);
                     it->second.staleReal = false;
-                    request(w.key, zoneBase + 2.0e6 + w.priority, modeFor(w.distance, w.key.level), true);
+                    request(w.key, zoneBase + 400.0 + w.priority, modeFor(w.distance, w.key.level), true);
                 }
                 continue;
             }
@@ -2518,11 +2570,10 @@ void LodRenderer::update(double camX, double camZ, int nearChunks, double upload
                 wantedTiles_.push_back(nullptr);
                 continue;
             }
-            // Request the selected leaf itself. Coverage changes atomically when this exact tile
-            // uploads; a coarse stand-in would overlap finer children and produce z-fighting.
+            // Request the selected leaf itself with competitive priority so LOD tiles stream in immediately alongside chunks.
             const int zone = zoneOf(w.distance);
-            const double zoneBase = zone == 0 ? 0.0 : (zone == 1 ? 2.0e7 : 4.0e7);
-            wantedTiles_.push_back(request(w.key, zoneBase + 2.0e6 + w.priority, modeFor(w.distance, w.key.level)));
+            const double zoneBase = zone == 0 ? 0.0 : (zone == 1 ? 5.0e4 : 2.0e5);
+            wantedTiles_.push_back(request(w.key, zoneBase + 250.0 + w.priority, modeFor(w.distance, w.key.level)));
         }
     }
 

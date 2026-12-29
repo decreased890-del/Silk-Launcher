@@ -1,9 +1,12 @@
 #include "falcon/game/creative_tabs.hpp"
 
+#include "falcon/world/potions.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <fstream>
 #include <mutex>
 #include <optional>
@@ -99,6 +102,30 @@ std::optional<ItemStack> parseStackText(const std::string& text, const ItemRegis
     if (!c.empty()) count = std::atoi(c.c_str());
     ItemStack stack(*item, count);
     stack.components = topLevelValue(text, "components");
+    if (!stack.components.empty()) {
+        if (const std::string potionId = potionFromComponents(stack.components); !potionId.empty()) {
+            stack.potion = makePotionContents(potionId);
+            if (!stack.potion.isEmpty()) stack.tintColor = stack.potion.color;
+        }
+        if (stack.tintColor < 0) {
+            for (const std::string_view key : {std::string_view("custom_color:"), std::string_view("dyed_color:")}) {
+                const std::size_t pos = stack.components.find(key);
+                if (pos == std::string::npos) continue;
+                std::size_t p = pos + key.size();
+                while (p < stack.components.size() && (stack.components[p] == ' ' || stack.components[p] == '{')) ++p;
+                if (stack.components.compare(p, 4, "rgb:") == 0) p += 4;
+                while (p < stack.components.size() && stack.components[p] == ' ') ++p;
+                if (p < stack.components.size() && (std::isdigit(static_cast<unsigned char>(stack.components[p])) || stack.components[p] == '-')) {
+                    char* end = nullptr;
+                    const long val = std::strtol(stack.components.c_str() + p, &end, 10);
+                    if (end != stack.components.c_str() + p) {
+                        stack.tintColor = static_cast<int>(val & 0xFFFFFF);
+                        break;
+                    }
+                }
+            }
+        }
+    }
     return stack;
 }
 

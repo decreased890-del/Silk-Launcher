@@ -117,8 +117,10 @@ void DeleteQueries(GLsizei n, const GLuint* ids) {
 void BeginQuery(GLenum target, GLuint id) {
     GlState& s = gls();
     if (target != gl::TIME_ELAPSED || id == 0 || id >= s.queries.size() || s.openQuery != 0) return;
+    if (!core().timestampsSupported) return;
     prepareFrame();
     Frame& f = frame();
+    if (f.queryPool == VK_NULL_HANDLE) return;
     GlQuery& q = s.queries[id];
     q.ready = false;
     if (f.queriesUsed + 2 > kQueriesPerFrame) {
@@ -126,7 +128,11 @@ void BeginQuery(GLenum target, GLuint id) {
         return;
     }
     q.started = true;
-    api::vkCmdWriteTimestamp2(cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, f.queryPool, f.queriesUsed);
+    if (core().hasSync2 && api::vkCmdWriteTimestamp2 != nullptr) {
+        api::vkCmdWriteTimestamp2(cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, f.queryPool, f.queriesUsed);
+    } else {
+        api::vkCmdWriteTimestamp(cmd(), VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, f.queryPool, f.queriesUsed);
+    }
     s.openQuery = id;
     q.firstQuery = f.queriesUsed;
     f.queriesUsed += 2;
@@ -135,11 +141,20 @@ void BeginQuery(GLenum target, GLuint id) {
 void EndQuery(GLenum target) {
     GlState& s = gls();
     if (target != gl::TIME_ELAPSED || s.openQuery == 0) return;
+    if (!core().timestampsSupported) {
+        s.openQuery = 0;
+        return;
+    }
     Frame& f = frame();
     const GLuint id = s.openQuery;
     s.openQuery = 0;
+    if (f.queryPool == VK_NULL_HANDLE) return;
     const std::uint32_t first = s.queries[id].firstQuery;
-    api::vkCmdWriteTimestamp2(cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, f.queryPool, first + 1);
+    if (core().hasSync2 && api::vkCmdWriteTimestamp2 != nullptr) {
+        api::vkCmdWriteTimestamp2(cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, f.queryPool, first + 1);
+    } else {
+        api::vkCmdWriteTimestamp(cmd(), VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, f.queryPool, first + 1);
+    }
     const VkQueryPool pool = f.queryPool;
     f.onRetire.push_back([id, pool, first] {
         std::uint64_t data[2] = {0, 0};

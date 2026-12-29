@@ -112,7 +112,11 @@ struct GameOptions {
     bool highContrastBlockOutline = false;
 
     // ---- video: display ----
+#ifdef __ANDROID__
+    int framerateLimit = 60;              // 10..260 in steps of 10; 260 = unlimited
+#else
     int framerateLimit = 120;             // 10..260 in steps of 10; 260 = unlimited
+#endif
     bool enableVsync = true;
     InactivityFpsLimit inactivityFpsLimit = InactivityFpsLimit::Afk;
     int guiScale = 0;                     // 0 = auto
@@ -124,16 +128,26 @@ struct GameOptions {
 
     // ---- video: quality and performance (the 17 options a graphics preset sets, then the preset) ----
     GraphicsPreset graphicsPreset = GraphicsPreset::Fancy;
+#ifdef __ANDROID__
+    int biomeBlendRadius = 1;
+    int renderDistance = 6;
+    int simulationDistance = 6;
+#else
     int biomeBlendRadius = 2;
     int renderDistance = 12;
     int simulationDistance = 12;
+#endif
     bool ambientOcclusion = true;         // "Smooth Lighting"
     CloudStatus cloudStatus = CloudStatus::Fancy;
     ParticleStatus particles = ParticleStatus::All;
     int mipmapLevels = 4;
     bool entityShadows = true;
     double entityDistanceScaling = 1.0;   // 0.5..5.0 in steps of 0.25
+#ifdef __ANDROID__
+    int cloudRange = 64;                  // "Cloud Distance"
+#else
     int cloudRange = 128;                 // "Cloud Distance"
+#endif
     bool cutoutLeaves = true;             // "See-Through Leaves"
     bool limitPlantDistance = false;      // "Limit Plant Distance" (Falcon's own; no preset sets it)
     int plantDistance = 8;                // "Plant Distance" in chunks, never more than the render distance counts
@@ -142,6 +156,14 @@ struct GameOptions {
     int maxAnisotropyBit = 2;             // 2^n x, n = 1..3
     int weatherRadius = 10;
     // Levels of detail beyond the loaded chunks (render/lod_renderer.hpp). The detail is "LOD View Strength": 0 Low Detail, 1 Medium Detail, 2 Full Detail.
+#ifdef __ANDROID__
+    // Mobile-tuned LOD defaults: enabled out of the box with predicted + loaded-chunk LODs
+    // (lodRealRadius = 0 prevents ~1,000 background full-chunk jobs from starving LOD tile builds on mobile).
+    bool lodsEnabled = true;
+    int lodChunkRadius = 96;
+    int lodDetail = 1;
+    int lodRealRadius = 0;
+#else
     bool lodsEnabled = true;              // (the Fancy preset, which is the default, has them)
     int lodChunkRadius = 128;             // kLodMinChunks..kLodMaxChunks (64 chunks to the whole world)
     int lodDetail = 1;
@@ -149,6 +171,7 @@ struct GameOptions {
     // chunk workers make the chunk, the LODs keep its compact columns, the chunk is dropped). 0: the LODs are the seed's
     // prediction alone. 16..40 chunks (0, 16, 24, 32, 40 are what the option offers).
     int lodRealRadius = 32;
+#endif
     // Falcon Extras (game/falcon_extras_screen.cpp): how far the zoom key's cone of real chunks reaches (chunks), and whether the debug overlay shows a line about the LODs.
     int zoomReach = 40;
     bool lodOverlay = true;

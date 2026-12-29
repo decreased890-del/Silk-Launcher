@@ -1,236 +1,207 @@
 import { useState } from 'react';
-import type { ReactNode } from 'react';
-import { call } from '../bridge';
-import { buyUrl, dashedUuid, formatBytes, profileUrl } from '../format';
-import { Check, Copy, Cpu, Download, External, Folder, Play, ShieldAlert, Spinner } from '../icons';
-import { falconLogo } from '../logo';
-import type { LauncherState } from '../types';
-import { Avatar } from './Avatar';
+import { call, getAndroidSettings, saveAndroidSettings } from '../bridge';
+import { buyUrl, formatBytes, profileUrl } from '../format';
+import { Box, Cpu, Download, External, Folder, Gamepad, Play, ShieldAlert, Spinner } from '../icons';
+import type { AndroidSettings, LauncherState } from '../types';
 import { ErrorCard } from './ErrorCard';
+import type { Page } from './TopNav';
 
-function Notice({ title, actions, children }: { title: string; actions: ReactNode; children: ReactNode }) {
-  return (
-    <section className="notice card">
-      <span className="notice-icon">
-        <ShieldAlert size={22} />
-      </span>
-      <h2>{title}</h2>
-      <p>{children}</p>
-      <div className="btn-row">{actions}</div>
-    </section>
-  );
-}
-
-function CopyButton({ text, label }: { text: string; label: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      className="btn small"
-      onClick={() => {
-        if (navigator.clipboard?.writeText) void navigator.clipboard.writeText(text).catch(() => undefined);
-        setCopied(true);
-        window.setTimeout(() => setCopied(false), 1600);
-      }}
-    >
-      {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? 'Copied' : label}
-    </button>
-  );
-}
-
-function InstallCard({ state }: { state: LauncherState }) {
-  const { game } = state;
-  const known = game.total > 0;
-  const percent = known ? Math.min(100, Math.round((game.done / game.total) * 100)) : 0;
-  // Downloads count bytes, unpacking counts files.
-  const detail = !known ? '' : game.phase === 'extract' ? `${game.done} of ${game.total} files` : `${formatBytes(game.done)} of ${formatBytes(game.total)}`;
-  return (
-    <section className="card install" role="status">
-      <div className="install-head">
-        <span className="install-label">
-          <Spinner size={15} /> {game.label || 'Working…'}
-        </span>
-        <span className="install-pct">{known ? `${percent}%` : ''}</span>
-      </div>
-      <div className="bar">
-        <div className={`bar-fill ${known ? '' : 'indeterminate'}`} style={known ? { width: `${percent}%` } : undefined} />
-      </div>
-      <div className="install-foot">
-        <span>{detail}</span>
-        <button className="btn small" onClick={() => void call('cancelLaunch')}>
-          Cancel
-        </button>
-      </div>
-    </section>
-  );
-}
-
-function Overview({ state }: { state: LauncherState }) {
+export function InstancePage({ state, onNavigate }: { state: LauncherState; onNavigate: (p: Page) => void }) {
   const { game, account } = state;
-  const working = game.status === 'working';
-  const missing = game.status === 'missing';
-  return (
-    <div className="columns">
-      <div className="stack">
-        {working && <InstallCard state={state} />}
-        {game.error && <ErrorCard error={game.error} onRetry={() => void call('launch')} retryLabel="Try again" />}
+  const isAndroid = state.app.platform === 'android';
+  const [androidCfg, setAndroidCfg] = useState<AndroidSettings>(() => getAndroidSettings());
 
-        <section className="card">
-          <h2>Game files</h2>
-          <dl className="props">
-            <div>
-              <dt>Status</dt>
-              <dd>
-                <span className={`dot ${missing ? 'warn' : 'good'}`} /> {missing ? 'Not downloaded yet' : working ? 'Being prepared' : 'Installed'}
-              </dd>
-            </div>
-            <div>
-              <dt>Minecraft version</dt>
-              <dd>{game.version}</dd>
-            </div>
-            <div className="wide">
-              <dt>Location</dt>
-              <dd className="path" title={state.app.gameDir}>
-                {state.app.gameDir}
-              </dd>
-            </div>
-          </dl>
-          {missing && <p className="muted">The first launch downloads the game&rsquo;s files from Mojang (about 400 MB, once) and checks every file against its published hash.</p>}
-          <div className="btn-row">
-            <button className="btn small" onClick={() => void call('openFolder', { which: 'game' })}>
-              <Folder size={14} /> Open folder
-            </button>
-            <CopyButton text={state.app.gameDir} label="Copy path" />
-          </div>
-        </section>
+  const cycleRenderer = () => {
+    const order: AndroidSettings['renderer'][] = ['opengl', 'vulkan', 'software'];
+    const idx = order.indexOf(androidCfg.renderer);
+    const next = { ...androidCfg, renderer: order[(idx + 1) % order.length] };
+    setAndroidCfg(next);
+    saveAndroidSettings(next);
+  };
 
-        <section className="card">
-          <h2>About Falcon</h2>
-          <p className="muted">
-            Falcon is a Minecraft: Java Edition client written from scratch in C++ and OpenGL. It reads the game&rsquo;s own assets, which this launcher downloads from Mojang for your account.
-            Nothing from Minecraft is bundled with Falcon.
-          </p>
-        </section>
-      </div>
+  const rendererLabel =
+    androidCfg.renderer === 'vulkan' ? 'VULKAN' : androidCfg.renderer === 'software' ? 'CPU' : 'GLES3';
 
-      <div className="stack">
-        {account && (
-          <section className="card">
-            <h2>Account</h2>
-            <div className="account-row">
-              <Avatar name={account.name} avatar={account.avatar} size={56} />
-              <div>
-                <div className="account-name">{account.name}</div>
-                <div className="owns">
-                  <Check size={13} /> Owns Java Edition
-                </div>
-              </div>
-            </div>
-            <dl className="props single">
-              <div className="wide">
-                <dt>Account ID</dt>
-                <dd className="path">{dashedUuid(account.uuid)}</dd>
-              </div>
-            </dl>
-            <div className="btn-row">
-              <CopyButton text={dashedUuid(account.uuid)} label="Copy ID" />
-            </div>
-          </section>
-        )}
-      </div>
-    </div>
-  );
-}
-
-export function InstancePage({ state }: { state: LauncherState }) {
-  const account = state.account;
-  if (!account) return null;
-
-  if (!account.owns) {
-    return (
-      <div className="page centered">
-        <Notice
-          title="Minecraft: Java Edition not found"
-          actions={
-            <>
-              <button className="btn brand" onClick={() => void call('openUrl', { url: buyUrl })}>
-                <External size={15} /> Get Minecraft
-              </button>
-              <button className="btn" onClick={() => void call('recheck')}>
-                Check again
-              </button>
-              <button className="btn text" onClick={() => void call('signOut')}>
-                Use another account
-              </button>
-            </>
-          }
-        >
-          Falcon starts only for accounts that own <strong>Minecraft: Java Edition</strong>. You are signed in as <strong>{account.name || 'this account'}</strong>, which does not.
-        </Notice>
-      </div>
-    );
-  }
-  if (!account.hasProfile) {
-    return (
-      <div className="page centered">
-        <Notice
-          title="Choose your player name"
-          actions={
-            <>
-              <button className="btn brand" onClick={() => void call('openUrl', { url: profileUrl })}>
-                <External size={15} /> Choose a name
-              </button>
-              <button className="btn" onClick={() => void call('recheck')}>
-                Check again
-              </button>
-            </>
-          }
-        >
-          This account owns the game but has no Minecraft profile yet. Pick a player name on minecraft.net, then check again.
-        </Notice>
-      </div>
-    );
-  }
-
-  const { game } = state;
   const working = game.status === 'working';
   const running = game.status === 'running';
   const missing = game.status === 'missing';
-  const statusText = running ? 'Running' : working ? game.label || 'Working…' : missing ? 'Not installed' : 'Ready to play';
-  const statusDot = running ? 'live' : working ? 'warn' : missing ? 'idle' : 'good';
+  const blockedOwnership = Boolean(account && !account.offline && account.type !== 'elyby' && !account.owns);
+  const blockedProfile = Boolean(account && !account.offline && account.type !== 'elyby' && !account.hasProfile);
+  // IMPORTANT: Never block on !game.data! On fresh installs before downloading 26.4 assets,
+  // game.status === 'missing' and game.data === false — clicking INSTALL & PLAY downloads them.
+  const canLaunch = !working && !running && !blockedOwnership && !blockedProfile;
+
+  const known = game.total > 0;
+  const percent = known ? Math.min(100, Math.round((game.done / game.total) * 100)) : 0;
+  const detail = !known
+    ? ''
+    : game.phase === 'extract'
+      ? `${game.done} / ${game.total} files`
+      : `${formatBytes(game.done)} / ${formatBytes(game.total)}`;
+
+  const statusTag = running
+    ? 'RUNNING'
+    : working
+      ? (game.label || 'PREPARING').toUpperCase()
+      : missing
+        ? 'NEEDS DOWNLOAD'
+        : 'READY';
 
   return (
-    <div className="page">
-      <header className="hero">
-        <div className="hero-icon">
-          <img src={falconLogo} alt="" width={68} height={68} draggable={false} />
-        </div>
-        <div className="hero-meta">
-          <div className="hero-title">
-            <h1>Falcon</h1>
-            <span className="hero-chip">v{state.app.version}</span>
-          </div>
-          <div className="hero-sub">
-            <span>
-              <Cpu size={14} /> Minecraft Java Edition {game.version}
-            </span>
-            <span className="hero-sep" />
-            <span className="status-pill">
-              <span className={`dot ${statusDot}`} /> {statusText}
-            </span>
-          </div>
-        </div>
-        <div className="hero-actions">
-          <button className="btn play large" disabled={running || working} onClick={() => void call('launch')}>
-            {working ? <Spinner size={18} /> : missing ? <Download size={18} /> : <Play size={18} />}
-            {running ? 'Running' : working ? 'Working' : missing ? 'Install & play' : 'Play'}
-          </button>
-          <button className="btn icon large" aria-label="Open the game files folder" title="Open the game files folder" onClick={() => void call('openFolder', { which: 'game' })}>
-            <Folder size={18} />
-          </button>
-        </div>
-      </header>
+    <div className="home-horizon">
+      {/* Alerts / Errors float gently in upper-middle only when actually needed */}
+      {(game.error || blockedOwnership || blockedProfile) && (
+        <div className="home-notices">
+          {game.error && <ErrorCard error={game.error} onRetry={() => void call('launch')} retryLabel="Try again" />}
 
-      <Overview state={state} />
+          {blockedOwnership && (
+            <div className="glass-alert">
+              <ShieldAlert size={18} />
+              <div className="glass-alert-body">
+                <strong>Minecraft: Java Edition not owned on this Microsoft account.</strong>
+                <div className="btn-row">
+                  <button type="button" className="btn tiny brand" onClick={() => void call('openUrl', { url: buyUrl })}>
+                    <External size={12} /> Get Minecraft
+                  </button>
+                  <button type="button" className="btn tiny" onClick={() => void call('openAddAccount')}>
+                    Add Ely.by / Offline
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {!blockedOwnership && blockedProfile && (
+            <div className="glass-alert">
+              <ShieldAlert size={18} />
+              <div className="glass-alert-body">
+                <strong>Pick your Java username on minecraft.net before playing.</strong>
+                <div className="btn-row">
+                  <button type="button" className="btn tiny brand" onClick={() => void call('openUrl', { url: profileUrl })}>
+                    <External size={12} /> Open minecraft.net
+                  </button>
+                  <button type="button" className="btn tiny" onClick={() => void call('refreshAccount')}>
+                    Check again
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Live download / extract progress dock */}
+      {working && (
+        <div className="home-progress-dock glass-panel" role="status">
+          <div className="progress-dock-head">
+            <span className="progress-dock-title">
+              <Spinner size={15} /> {game.label || 'Preparing game files…'}
+            </span>
+            <div className="progress-dock-right">
+              {detail && <span className="progress-dock-detail">{detail}</span>}
+              {known && <span className="progress-dock-pct">{percent}%</span>}
+              <button type="button" className="pill-btn tiny" onClick={() => void call('cancelLaunch')}>
+                Cancel
+              </button>
+            </div>
+          </div>
+          <div className="bar">
+            <div className={`bar-fill ${known ? '' : 'indeterminate'}`} style={known ? { width: `${percent}%` } : undefined} />
+          </div>
+        </div>
+      )}
+
+      {/* Bottom 16:9 Horizon Action Bar — sleek corner-tucked layout */}
+      <footer className="home-footer">
+        <div className="home-meta">
+          <div className="home-version-row">
+            <h1 className="home-version-title">MINECRAFT {game.version}</h1>
+            <div className="version-switcher" role="group" aria-label="Switch Minecraft version">
+              {(['26.3', '26.4'] as const).map((ver) => (
+                <button
+                  key={ver}
+                  type="button"
+                  disabled={working || running}
+                  className={`ver-chip ${game.version === ver ? 'active' : ''}`}
+                  onClick={() => void call('setGameVersion', { version: ver })}
+                  title={`Switch Minecraft version to ${ver}`}
+                >
+                  {ver}
+                </button>
+              ))}
+            </div>
+          </div>
+          <p className="home-spec-line">
+            NATIVE C++ &nbsp;·&nbsp; {isAndroid ? 'ARM64' : state.app.platform.toUpperCase()} &nbsp;·&nbsp;{' '}
+            <span className={`spec-status ${running ? 'running' : missing || working ? 'warn' : 'ready'}`}>
+              {statusTag}
+            </span>
+          </p>
+
+          <div className="home-quick-pills">
+            {isAndroid ? (
+              <button
+                type="button"
+                className="pill-btn"
+                onClick={cycleRenderer}
+                title="Tap to switch graphics API (GLES3 / Vulkan / CPU)"
+              >
+                <Cpu size={11} />
+                <span>{rendererLabel}</span>
+              </button>
+            ) : (
+              <button type="button" className="pill-btn" onClick={() => void call('openDataDir')}>
+                <Folder size={11} />
+                <span>FOLDER</span>
+              </button>
+            )}
+
+            <button type="button" className="pill-btn" onClick={() => onNavigate('controls')}>
+              <Gamepad size={11} />
+              <span>TOUCH HUD</span>
+            </button>
+
+            <button type="button" className="pill-btn" onClick={() => onNavigate('skins')}>
+              <Box size={11} />
+              <span>SKINS</span>
+            </button>
+
+            <button type="button" className="pill-btn" onClick={() => onNavigate('wallpapers')}>
+              <Download size={11} />
+              <span>WALLPAPERS</span>
+            </button>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          className={`liquid-play-btn ${running ? 'running' : ''} ${working ? 'working' : ''}`}
+          disabled={!canLaunch}
+          onClick={() => void call('launch')}
+        >
+          {working ? (
+            <>
+              <Spinner size={22} />
+              <span>{known ? `${percent}%` : 'LOADING'}</span>
+            </>
+          ) : running ? (
+            <>
+              <span className="pulse-dot" />
+              <span>PLAYING</span>
+            </>
+          ) : missing ? (
+            <>
+              <Download size={22} />
+              <span>INSTALL &amp; PLAY</span>
+            </>
+          ) : (
+            <>
+              <span>PLAY</span>
+              <Play size={22} />
+            </>
+          )}
+        </button>
+      </footer>
     </div>
   );
 }

@@ -36,6 +36,11 @@
 #endif
 #include <windows.h>
 #include <dbghelp.h>
+#elif defined(__ANDROID__)
+#include <android/log.h>
+#include <dlfcn.h>
+#include <unistd.h>
+#include <unwind.h>
 #else
 #include <execinfo.h>
 #include <unistd.h>
@@ -143,7 +148,12 @@ void emit(Level level, const std::string& category, const std::string& message, 
     if (s.echo && rank(level) >= rank(Level::Info)) {
         std::string shown = console;
         while (!shown.empty() && (shown.back() == '\n' || shown.back() == '\r')) shown.pop_back();
+#ifdef __ANDROID__
+        const int prio = level == Level::Error ? ANDROID_LOG_ERROR : (level == Level::Warn ? ANDROID_LOG_WARN : ANDROID_LOG_INFO);
+        __android_log_print(prio, "Falcon", "%s", shown.c_str());
+#else
         std::printf("[falcon] %s\n", shown.c_str());
+#endif
     }
 }
 
@@ -552,6 +562,47 @@ void signalHandler(int signal) {
     std::_Exit(3);
 }
 
+#elif defined(__ANDROID__)
+
+struct AndroidBacktrace {
+    void** current;
+    void** end;
+};
+
+_Unwind_Reason_Code androidUnwindCallback(struct _Unwind_Context* context, void* arg) {
+    auto* state = static_cast<AndroidBacktrace*>(arg);
+    const std::uintptr_t pc = _Unwind_GetIP(context);
+    if (pc != 0) {
+        if (state->current == state->end) return _URC_END_OF_STACK;
+        *state->current++ = reinterpret_cast<void*>(pc);
+    }
+    return _URC_NO_REASON;
+}
+
+std::vector<std::string> androidStackHere() {
+    void* frames[48];
+    AndroidBacktrace bt{frames, frames + 48};
+    _Unwind_Backtrace(androidUnwindCallback, &bt);
+    const int n = static_cast<int>(bt.current - frames);
+    std::vector<std::string> stack;
+    for (int i = 1; i < n; ++i) {
+        Dl_info info{};
+        char line[512];
+        if (dladdr(frames[i], &info) != 0 && info.dli_sname != nullptr) {
+            int status = 0;
+            char* demangled = abi::__cxa_demangle(info.dli_sname, nullptr, nullptr, &status);
+            const char* sym = (demangled != nullptr && status == 0) ? demangled : info.dli_sname;
+            const std::uintptr_t off = reinterpret_cast<std::uintptr_t>(frames[i]) - reinterpret_cast<std::uintptr_t>(info.dli_saddr);
+            std::snprintf(line, sizeof(line), "%s(%s+0x%lx) [%p]", info.dli_fname ? info.dli_fname : "?", sym, static_cast<unsigned long>(off), frames[i]);
+            std::free(demangled);
+        } else {
+            std::snprintf(line, sizeof(line), "%s [%p]", info.dli_fname ? info.dli_fname : "?", frames[i]);
+        }
+        stack.emplace_back(line);
+    }
+    return stack;
+}
+
 #else
 
 void signalHandler(int signal) {
@@ -596,6 +647,8 @@ void terminateHandler() {
     }
 #ifdef _WIN32
     finishCrash(what, "", stackHere(), "");
+#elif defined(__ANDROID__)
+    finishCrash(what, "", androidStackHere(), "");
 #else
     void* frames[48];
     const int n = backtrace(frames, 48);
@@ -765,6 +818,11 @@ void installCrashHandler(std::function<void(const std::filesystem::path&)> notif
 #ifdef _WIN32
     SetUnhandledExceptionFilter(unhandledException);  // (an access violation, a stack overflow, a division by zero ... with where and what)
     std::signal(SIGABRT, signalHandler);              // (abort(): the runtime's own failed checks; the others stay with the filter, which knows more)
+#elif defined(__ANDROID__)
+    // Do NOT overwrite Android ART's SIGSEGV/SIGBUS/SIGILL/SIGFPE signal handlers (libsigchain / FaultManager):
+    // ART uses SIGSEGV during normal Java/JNI execution (implicit null checks, stack overflow probes, GC barriers).
+    // Replacing SIGSEGV here hijacks ART's fault handler and turns normal ART events into immediate _exit(3) crashes.
+    // Uncaught C++ exceptions are still captured via std::set_terminate(terminateHandler) and androidClientMain's catch.
 #else
     struct sigaction action {};
     action.sa_handler = signalHandler;
@@ -778,6 +836,8 @@ std::filesystem::path writeCrashReport(const std::string& title, const std::stri
     std::vector<std::string> stack;
 #ifdef _WIN32
     stack = stackHere();
+#elif defined(__ANDROID__)
+    stack = androidStackHere();
 #else
     void* frames[48];
     const int n = backtrace(frames, 48);

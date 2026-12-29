@@ -96,8 +96,12 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
     // horizon is drawn at all: the world is drawn over the clear colour. Without LODs or a shader pack (the common path) it is drawn AFTER the opaque
     // terrain with the depth test on instead, so the pixels the terrain covers never shade it (only the visible sky is drawn).
     const bool lodsOn = lod_ != nullptr && lodSettings_.enabled;
+    // Superflat worlds have no OverworldGenerator (overworld_ == nullptr), so when the player turns LODs on
+    // we draw a lightweight distant flat-grass horizon plane out to lodSettings_.radiusChunks and extend fog to match.
+    const bool flatLodHorizonOn = !lodsOn && lodRequested_ && overworld_ == nullptr && !remote_ && lodSettings_.radiusChunks > renderDistance && skyVisible_;
+    const bool distantHorizonOn = lodsOn || flatLodHorizonOn;
     // (every path without a shader pack: the sky shader is not cheap, and on a card without multi-draw it was run on every pixel of the screen)
-    const bool deferSky = skyVisible_ && !lodsOn && iris_ == nullptr;
+    const bool deferSky = skyVisible_ && !distantHorizonOn && iris_ == nullptr;
     const auto drawSky = [&] {
     if (skyVisible_ && !(iris_ != nullptr && iris_->active() && iris_->drawSky(framebufferWidth, framebufferHeight))) {
     sky_.use();
@@ -136,12 +140,46 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
     gl::DrawArrays(gl::TRIANGLES, 0, 3);
     }
     };
+#ifdef __ANDROID__
+    // On mobile tiled GPUs, drawing the sky quad at z=1.0 after LODs with GL_LEQUAL can overwrite
+    // distant LOD tiles quantized to 1.0 in 16/24-bit depth; draw sky cleanly first with DEPTH_TEST off.
+    const bool skyAfterLods = false;
+#else
     const bool skyAfterLods = skyVisible_ && lodsOn && iris_ == nullptr;
+#endif
     if (!deferSky && !skyAfterLods) {
         gl::Disable(gl::DEPTH_TEST);
         gl::Disable(gl::CULL_FACE);
         gl::Disable(gl::BLEND);
         drawSky();
+    }
+
+    // Superflat LOD horizon: extend the flat grass plane from the chunk edge out to lodSettings_.radiusChunks
+    // so toggling LODs on in a Superflat world produces a clean distant horizon instead of 32-block fog.
+    if (flatLodHorizonOn && !underwater_ && camera.y >= -60.5 && cloudPlain_.id() != 0) {
+        if (lightmapStale()) updateLightmap();
+        const auto [lodStart, lodEnd] = LodRenderer::fogRange(lodSettings_.radiusChunks, drawRadius(renderDistance));
+        const float fogFadeStart = lodStart + (lodEnd - lodStart) * 0.72f;
+        const float flatFar = std::max(farPlane, lodEnd * 1.6f + 256.0f);
+        const Matrix4f flatViewProj = perspective(camera.fov, aspect, 1.0f, flatFar) * view;
+        const float flatY = static_cast<float>(-60.0 - camera.y);  // top face of Terrain::kFlatSurface (-61)
+        const std::array<float, 3> grassTint = {0.486f, 0.741f, 0.322f};
+        constexpr int kGrid = 6;
+        const float step = (2.0f * lodEnd) / static_cast<float>(kGrid);
+        sprites_.begin(flatViewProj, skyState_.horizon, {fogFadeStart, lodEnd}, cloudPlain_, nullptr, lightmapTex_, false);
+        for (int gx = 0; gx < kGrid; ++gx) {
+            const float x0 = -lodEnd + static_cast<float>(gx) * step;
+            const float x1 = x0 + step;
+            for (int gz = 0; gz < kGrid; ++gz) {
+                const float z0 = -lodEnd + static_cast<float>(gz) * step;
+                const float z1 = z0 + step;
+                sprites_.quad({x0, flatY, z0}, {x0, flatY, z1}, {x1, flatY, z1}, {x1, flatY, z0},
+                              0.0f, 0.0f, 1.0f, 1.0f, grassTint, 1.0f);
+            }
+        }
+        gl::Disable(gl::DEPTH_TEST);
+        gl::Disable(gl::CULL_FACE);
+        sprites_.end(false);
     }
 
     // The sun and the moon of a pack that draws them itself (gbuffers_skytextured): the same two
@@ -361,9 +399,10 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
             gl::Uniform3f(u.fogColor, skyState_.horizon[0], skyState_.horizon[1], skyState_.horizon[2]);
             gl::Uniform2f(u.envFog, envFogStart_, envFogEnd_ > envFogStart_ ? 1.0f / (envFogEnd_ - envFogStart_) : 0.0f);  // (the dimension's own fog, if it has one)
         }
-        if (lodsOn) {  // the haze belongs to the far end of the LODs, not to the edge of the chunks
+        if (distantHorizonOn) {  // the haze belongs to the far 28% of the LOD horizon, not to the edge of the chunks
             const auto [lodFogStart, lodFogEnd] = LodRenderer::fogRange(lodSettings_.radiusChunks, drawRadius(renderDistance));
-            gl::Uniform2f(u.fogRange, lodFogStart, lodFogEnd > lodFogStart ? 1.0f / (lodFogEnd - lodFogStart) : 0.0f);
+            const float chunkFogStart = lodFogStart + (lodFogEnd - lodFogStart) * 0.72f;
+            gl::Uniform2f(u.fogRange, chunkFogStart, lodFogEnd > chunkFogStart ? 1.0f / (lodFogEnd - chunkFogStart) : 0.0f);
         } else {
             gl::Uniform2f(u.fogRange, fogEnd * 0.6f, 1.0f / (fogEnd * 0.4f));
         }
@@ -428,7 +467,7 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
     // (>= the true distance, Euclidean length being convex), so a box whose nearest point is past that end is wholly fogged.
     {
         float terrainFogEnd = fogEnd;
-        if (lodsOn) terrainFogEnd = LodRenderer::fogRange(lodSettings_.radiusChunks, drawRadius(renderDistance)).second;
+        if (distantHorizonOn) terrainFogEnd = LodRenderer::fogRange(lodSettings_.radiusChunks, drawRadius(renderDistance)).second;
         const float fullFog = std::min(terrainFogEnd, underwater_ ? waterFogEnd_ : envFogEnd_);
         const float fullFog2 = fullFog * fullFog;
         const auto nearestAxis = [](float lo, float hi) {
@@ -455,7 +494,11 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
         if (v.section->translucentVertices > 0) translucentOrder_.push_back(&v);
     }
     if (occlusionNow) {  // (the scan leaves visible_ sorted by distance already, the traversal only roughly)
-        std::sort(translucentOrder_.begin(), translucentOrder_.end(), [](const VisibleSection* a, const VisibleSection* b) { return a->distance2 > b->distance2; });
+        std::sort(translucentOrder_.begin(), translucentOrder_.end(), [](const VisibleSection* a, const VisibleSection* b) {
+            const float da = std::isfinite(a->distance2) ? a->distance2 : 0.0f;
+            const float db = std::isfinite(b->distance2) ? b->distance2 : 0.0f;
+            return da != db ? da > db : a < b;
+        });
     } else {
         std::reverse(translucentOrder_.begin(), translucentOrder_.end());
     }
@@ -1153,6 +1196,29 @@ void WorldRenderer::collectVisibleByTraversal(const Camera& camera, const Frustu
         gridIncoming_[startCell] = 0;
         gridTravelled_[startCell] = 0;
         traversal_.push_back({startCell, cameraChunkX, cameraChunkZ, static_cast<std::int8_t>(cameraSection), true});
+        // Always seed the immediate 3x3x3 neighborhood around the camera section (when inside the frustum) so
+        // overhangs, cave mouths, and hillside edges directly in front of the player can never be falsely occluded
+        // by single-path BFS backtracking or section-boundary visibility transitions.
+        for (int dy = -1; dy <= 1; ++dy) {
+            const int ny = cameraSection + dy;
+            if (ny < 0 || ny >= kSectionCount) continue;
+            for (int dz = -1; dz <= 1; ++dz) {
+                for (int dx = -1; dx <= 1; ++dx) {
+                    if (dx == 0 && dy == 0 && dz == 0) continue;
+                    const int nx = cameraChunkX + dx, nz = cameraChunkZ + dz;
+                    const float ox = static_cast<float>(nx * 16 - camera.x);
+                    const float oy = static_cast<float>(kMinY + ny * 16 - camera.y);
+                    const float oz = static_cast<float>(nz * 16 - camera.z);
+                    if (!frustum.mayContain({ox, oy, oz}, {ox + 16.0f, oy + 16.0f, oz + 16.0f})) continue;
+                    const auto cell = static_cast<std::uint32_t>(gridIndex(nx, ny, nz));
+                    if (gridStamp_[cell] == traversalStamp_) continue;
+                    gridStamp_[cell] = traversalStamp_;
+                    gridIncoming_[cell] = 0;
+                    gridTravelled_[cell] = 0;
+                    traversal_.push_back({cell, nx, nz, static_cast<std::int8_t>(ny), true});
+                }
+            }
+        }
     }
 
     for (std::size_t head = 0; head < traversal_.size(); ++head) {
@@ -1178,8 +1244,12 @@ void WorldRenderer::collectVisibleByTraversal(const Camera& camera, const Frustu
                 if ((incoming >> a & 1u) != 0) outgoing |= static_cast<unsigned>(connections >> (a * 6)) & 0x3Fu;
             }
         }
-        for (int f = 0; f < 6; ++f) {
-            if ((travelled >> (f ^ 1) & 1u) != 0) outgoing &= ~(1u << f);  // (never back the way it came)
+        const bool nearCamera = std::abs(node.x - cameraChunkX) <= 2 && std::abs(node.z - cameraChunkZ) <= 2 &&
+                                std::abs(node.y - cameraSection) <= 2;
+        if (!nearCamera) {
+            for (int f = 0; f < 6; ++f) {
+                if ((travelled >> (f ^ 1) & 1u) != 0) outgoing &= ~(1u << f);  // (never back the way it came)
+            }
         }
         for (int f = 0; f < 6; ++f) {
             if ((outgoing >> f & 1u) == 0) continue;

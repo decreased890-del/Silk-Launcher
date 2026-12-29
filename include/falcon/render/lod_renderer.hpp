@@ -36,7 +36,7 @@
 
 namespace falcon {
 
-inline constexpr int kLodMinChunks = 64;
+inline constexpr int kLodMinChunks = 16;
 // The whole world, from its middle to its edge (the world border is 29 999 984 blocks across: 1 874 999 chunks from the middle).
 inline constexpr int kLodMaxChunks = 1875000;
 // The most levels of detail: a level doubles the cell, so the coarsest cells are 16 777 216 blocks across and the whole world is a few dozen tiles.
@@ -357,7 +357,11 @@ private:
     int uGrain_ = -1;
     gl::GLuint vao_ = 0, indexBuffer_ = 0;
     // The vertices of every tile sit in a few big buffers (a buffer for each tile would be thousands of allocations).
+#ifdef __ANDROID__
+    static constexpr std::uint32_t kVerticesPerBuffer = 1u << 19;  // 8 MB per GPU buffer on mobile
+#else
     static constexpr std::uint32_t kVerticesPerBuffer = 1u << 20;
+#endif
     struct Buffer {
         gl::GLuint id = 0;
         std::map<std::uint32_t, std::uint32_t> free;  // first vertex -> how many, the ranges nobody uses

@@ -44,12 +44,12 @@ const std::vector<MobSpecies>& makeSpecies() {
         {"piglin_brute", MobKind::Hostile, 50.0f, 0.23f, 7.0f, 35.0f, kMobFireImmune, 5, {{{"gold_nugget", 0, 1, 1.0f}}}},
         {"drowned", MobKind::Hostile, 20.0f, 0.23f, 3.0f, 35.0f, 0, 5, {{{"rotten_flesh", 0, 2, 1.0f}, {"copper_ingot", 1, 1, 0.11f}}}},
         {"zombie_villager", MobKind::Hostile, 20.0f, 0.23f, 3.0f, 35.0f, kMobBurnsInDaylight, 5, {{{"rotten_flesh", 0, 2, 1.0f}}}},
-        {"villager", MobKind::Passive, 20.0f, 0.5f, 0.0f, 16.0f, 0, 1, {{}}},
-        {"wandering_trader", MobKind::Passive, 20.0f, 0.5f, 0.0f, 16.0f, 0, 1, {{}}},
-        {"pillager", MobKind::Hostile, 24.0f, 0.35f, 5.0f, 35.0f, kMobArcher, 5, {{{"arrow", 0, 2, 1.0f}, {"emerald", 0, 1, 1.0f}}}},
-        {"vindicator", MobKind::Hostile, 24.0f, 0.35f, 5.0f, 35.0f, 0, 5, {{{"emerald", 0, 1, 1.0f}}}},
-        {"evoker", MobKind::Hostile, 24.0f, 0.5f, 5.0f, 35.0f, kMobFangs, 10, {{{"emerald", 0, 1, 1.0f}}}},
-        {"illusioner", MobKind::Hostile, 32.0f, 0.5f, 5.0f, 35.0f, 0, 5, {{}}},
+        {"villager", MobKind::Passive, 20.0f, 0.24f, 0.0f, 16.0f, 0, 1, {{}}},
+        {"wandering_trader", MobKind::Passive, 20.0f, 0.24f, 0.0f, 16.0f, 0, 1, {{}}},
+        {"pillager", MobKind::Hostile, 24.0f, 0.27f, 5.0f, 35.0f, kMobArcher, 5, {{{"arrow", 0, 2, 1.0f}, {"emerald", 0, 1, 1.0f}}}},
+        {"vindicator", MobKind::Hostile, 24.0f, 0.27f, 5.0f, 35.0f, 0, 5, {{{"emerald", 0, 1, 1.0f}}}},
+        {"evoker", MobKind::Hostile, 24.0f, 0.26f, 5.0f, 35.0f, kMobFangs, 10, {{{"emerald", 0, 1, 1.0f}}}},
+        {"illusioner", MobKind::Hostile, 32.0f, 0.26f, 5.0f, 35.0f, 0, 5, {{}}},
         {"witch", MobKind::Hostile, 26.0f, 0.25f, 0.0f, 35.0f, 0, 5, {{{"glowstone_dust", 0, 1, 0.5f}, {"redstone", 0, 1, 0.5f}}}},
         {"mooshroom", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"beef", 1, 3, 1.0f}, {"leather", 0, 2, 1.0f}}}},
         {"wolf", MobKind::Neutral, 8.0f, 0.3f, 3.0f, 16.0f, kMobAngryWhenHurt, 1, {{}}},
@@ -89,8 +89,8 @@ const std::vector<MobSpecies>& makeSpecies() {
         {"armadillo", MobKind::Passive, 12.0f, 0.14f, 0.0f, 16.0f, 0, 1, {{}}},
         {"sniffer", MobKind::Passive, 14.0f, 0.1f, 0.0f, 16.0f, 0, 1, {{}}},
         {"allay", MobKind::Passive, 20.0f, 0.1f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 0, {{}}},
-        {"breeze", MobKind::Hostile, 30.0f, 0.63f, 3.0f, 24.0f, kMobNoFallDamage, 10, {{{"breeze_rod", 1, 2, 1.0f}}}},
-        {"creaking", MobKind::Hostile, 1.0f, 0.4f, 3.0f, 32.0f, 0, 0, {{}}},
+        {"breeze", MobKind::Hostile, 30.0f, 0.30f, 3.0f, 24.0f, kMobNoFallDamage, 10, {{{"breeze_rod", 1, 2, 1.0f}}}},
+        {"creaking", MobKind::Hostile, 1.0f, 0.28f, 3.0f, 32.0f, 0, 0, {{}}},
         {"tadpole", MobKind::Passive, 6.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 0, {{}}},
         {"turtle", MobKind::Passive, 30.0f, 0.1f, 0.0f, 16.0f, 0, 1, {{{"seagrass", 0, 2, 1.0f}}}},
         {"parrot", MobKind::Passive, 6.0f, 0.3f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 1, {{{"feather", 1, 2, 1.0f}}}},
@@ -1047,7 +1047,7 @@ struct MobBrain final : MobActs {
             const double ddx = tx - m.x, ddz = tz - m.z;
             if (ddx * ddx + ddz * ddz > 0.04) {
                 m.moveSpeed = speed;
-                turnBody(yawTo(ddx, ddz), 90.0f);
+                turnBody(yawTo(ddx, ddz), 22.0f);
                 if (m.horizontalCollision && m.onGround) m.wantsJump = true;
             }
         }
@@ -1076,7 +1076,8 @@ struct MobBrain final : MobActs {
                 continue;
             }
             m.moveSpeed = speed;
-            turnBody(yawTo(ddx, ddz), 90.0f);
+            // Smooth vanilla BodyRotationControl turning (~22 deg/tick instead of instant 90-deg robotic snaps).
+            turnBody(yawTo(ddx, ddz), 22.0f);
             // Jump when a wall stops it, or when the next cell is a block higher and it is nearly there (a mob climbs one block; a step of 0.6 needs no jump).
             const bool stepUp = node[1] > m.y + 0.5;
             if (m.onGround && (m.horizontalCollision || (stepUp && ddx * ddx + ddz * ddz < 2.25))) m.wantsJump = true;
@@ -1402,12 +1403,42 @@ struct MobBrain final : MobActs {
     }
 
     void wander() override {
+        // FleeSunGoal: burning undead actively seek nearby shade or water when not chasing the player.
+        if ((sp().traits & kMobBurnsInDaylight) != 0 && m.burn > 0 && m.pathIndex >= m.path.size() && mobs.host_.light && mobs.pathBudget_ > 0) {
+            for (int tries = 0; tries < 8; ++tries) {
+                const int tx = fl(m.x) + mobs.randomInt(15) - 7;
+                const int tz = fl(m.z) + mobs.randomInt(15) - 7;
+                const int ty = fl(m.y);
+                if (!level.isLoaded(tx, tz)) continue;
+                int sky = 15, blk = 0;
+                mobs.host_.light(tx, ty + 1, tz, sky, blk);
+                const bool wet = blockRegistry().state(level.block(tx, ty, tz)).has(kStateWater);
+                if (sky < 14 || wet) {
+                    --mobs.pathBudget_;
+                    const std::array<int, 3> goal{tx, ty, tz};
+                    takePath(findMobPath(level, {fl(m.x), fl(m.y + 0.05), fl(m.z)}, goal, m.width, m.height, mobPathBudget(sp()), false), goal);
+                    break;
+                }
+            }
+        }
+        // EatBlockGoal: sheep occasionally graze on grass blocks, holding a smooth 40-tick head-dip and regrowing sheared wool.
+        if (std::string_view(sp().id) == "sheep") {
+            if (m.stateTicks > 0) {
+                --m.stateTicks;
+                if (m.stateTicks == 4 && m.sheared) m.sheared = false;
+            } else if (m.onGround && m.pathIndex >= m.path.size() && mobs.randomInt(m.baby() ? 60 : 280) == 0) {
+                const int gx = fl(m.x), gy = fl(m.y - 0.5), gz = fl(m.z);
+                if (level.isLoaded(gx, gz) && blockRegistry().type(level.block(gx, gy, gz)).name == "grass_block") {
+                    m.stateTicks = 40;
+                }
+            }
+        }
         if (m.pathIndex < m.path.size()) {
-            follow(0.8f);
+            follow(m.burn > 0 ? 1.15f : 0.8f);
             if (++m.stuckTimer > 100) stop();
         } else {
             m.stuckTimer = 0;
-            if (mobs.randomInt(120) == 0 && mobs.pathBudget_ > 0) {  // (RandomStrollGoal, at 0.8)
+            if (mobs.randomInt(100) == 0 && mobs.pathBudget_ > 0) {  // (RandomStrollGoal, at 0.8)
                 const int tx = fl(m.x) + mobs.randomInt(21) - 10, tz = fl(m.z) + mobs.randomInt(21) - 10;
                 if (level.isLoaded(tx, tz)) {
                     --mobs.pathBudget_;
@@ -1416,17 +1447,45 @@ struct MobBrain final : MobActs {
                 }
             }
         }
-        // LookAtPlayerGoal: a hostile one that is not hunting still turns its head to a player within eight blocks for two seconds.
-        if (distSq < 64.0 && in.playerTargetable && mobs.randomInt(50) < 3) m.flyTimer = 40;
+        // LookAtPlayerGoal (works in Creative too, matching vanilla) & calm vanilla RandomLookAroundGoal when idle.
+        if (distSq < 64.0 && mobs.randomInt(60) < 2) m.flyTimer = 45;
         if (m.flyTimer > 0) {
             --m.flyTimer;
             lookAt(in.player[0], in.playerEyeY, in.player[2]);
+        } else if (m.pathIndex >= m.path.size()) {
+            // Vanilla RandomLookAroundGoal: stand calm, occasionally pick a random glance angle and hold it steady.
+            if (m.idleLookTimer > 0) {
+                --m.idleLookTimer;
+            } else if (mobs.randomInt(70) == 0) {
+                m.idleLookTimer = 25 + mobs.randomInt(35);
+                m.idleLookTarget = (mobs.random() * 2.0f - 1.0f) * 42.0f;
+            } else {
+                m.idleLookTarget *= 0.9f;
+            }
+            m.headYaw += std::clamp(m.idleLookTarget - m.headYaw, -5.0f, 5.0f);
+            m.headPitch *= 0.85f;
         } else {
+            m.idleLookTimer = 0;
+            m.idleLookTarget = 0.0f;
             lookAhead();
         }
     }
 
     void creeper(double dist) {
+        // AvoidEntityGoal: creepers flee cats & ocelots within 6 blocks and immediately abort swelling!
+        for (const Mob& other : mobs.mobs_) {
+            if (other.dead() || other.species == nullptr) continue;
+            const std::string_view oid = other.species->id;
+            if (oid != "cat" && oid != "ocelot") continue;
+            const double cdx = m.x - other.x, cdz = m.z - other.z;
+            const double cd2 = cdx * cdx + cdz * cdz;
+            if (cd2 < 36.0 && cd2 > 1.0e-4) {
+                m.fuseDir = -1;
+                m.moveSpeed = 1.2f;
+                turnBody(yawTo(cdx, cdz), 30.0f);
+                return;
+            }
+        }
         // Swell.Goal: within three blocks (or already swelling and within seven, in sight) it swells, otherwise it calms.
         const bool swell = dist < 3.0 || (m.fuse > 0 && dist < 7.0 && canSeePlayer());
         const int before = m.fuseDir;
@@ -1434,6 +1493,7 @@ struct MobBrain final : MobActs {
         if (swell) {
             m.moveSpeed = 0.0f;
             m.path.clear();
+            turnBody(yawTo(dx, dz), 15.0f);
             if (before < 0 && mobs.host_.sound) mobs.host_.sound("entity.creeper.primed", m.x, m.y, m.z, 1.0f, 0.5f, true);
         } else {
             walkTo(in.player[0], in.player[1], in.player[2], 1.0f);
@@ -1444,32 +1504,44 @@ struct MobBrain final : MobActs {
         const bool sees = canSeePlayer();
         if (dist > 14.0 || !sees) {
             walkTo(in.player[0], in.player[1], in.player[2], 1.0f);
+            if (!sees || dist > 16.0) m.stateTicks = 0;  // bow lowered while target is lost
         } else {
-            m.moveSpeed = 0.0f;
             m.path.clear();
-            turnBody(yawTo(dx, dz), 30.0f);
-            if (dist < 5.0 && m.onGround) {  // too close: back off
-                m.moveSpeed = 0.6f;
-                m.yaw = yawTo(-dx, -dz);
-            }
+            // Vanilla RangedBowAttackGoal: strafe sideways around the target (and back away when close) while facing the player.
+            const float aimYaw = yawTo(dx, dz);
+            const bool strafeLeft = ((m.age / 40 + m.id) & 1) == 0;
+            const float strafeOffset = dist < 4.5 ? 140.0f : (dist > 11.0 ? 45.0f : 90.0f);
+            m.moveSpeed = 0.55f;
+            turnBody(aimYaw + (strafeLeft ? strafeOffset : -strafeOffset), 20.0f);
+            if (m.horizontalCollision && m.onGround) m.wantsJump = true;
+            lookAt(in.player[0], in.playerEyeY, in.player[2]);
         }
         if (m.shootCooldown > 0) --m.shootCooldown;
-        if (sees && dist < 15.0 && m.shootCooldown <= 0) {
-            m.shootCooldown = 20;  // (RangedBowAttackGoal: one arrow a second at every difficulty; the difficulty only spoils the aim)
-            const double ax = in.player[0] - m.x, az = in.player[2] - m.z;
-            const double ay = (in.playerEyeY - 0.2) - (m.eyeY() - 0.1);
-            const double horizontal = std::sqrt(ax * ax + az * az);
-            const double inaccuracy = static_cast<double>(14 - in.difficulty * 4);
-            const double dirY = ay + horizontal * 0.2;
-            const double len = std::sqrt(ax * ax + dirY * dirY + az * az);
-            const auto gauss = [&] { return static_cast<double>(mobs.random() + mobs.random() + mobs.random() - 1.5f) * 1.15; };
-            const double speed = 1.6;
-            mobs.shoot(Projectile::Kind::Arrow, m.x, m.eyeY() - 0.1, m.z, (ax / len + gauss() * 0.0075 * inaccuracy) * speed, (dirY / len + gauss() * 0.0075 * inaccuracy) * speed,
-                       (az / len + gauss() * 0.0075 * inaccuracy) * speed, 2.0f, m.id);
-            // Stray.getArrow and Bogged.getArrow: tipped with slowness (30 s) or poison (5 s).
-            if (std::string_view(sp().id) == "stray") mobs.shots_.back().effects.push_back({"slowness", 600, 0, true, 1.0f});
-            if (std::string_view(sp().id) == "bogged") mobs.shots_.back().effects.push_back({"poison", 100, 0, true, 1.0f});
-            if (mobs.host_.sound) mobs.host_.sound("entity.skeleton.shoot", m.x, m.eyeY(), m.z, 1.0f, 1.0f / (mobs.random() * 0.4f + 0.8f), true);
+        if (sees && dist < 15.0) {
+            // Vanilla AbstractSkeleton + RangedBowAttackGoal: draw the bow for 20 ticks (1.0 s) on first sight
+            // instead of firing on tick 0, then wait attackIntervalMin (40 ticks Easy/Normal, 20 ticks Hard)
+            // plus the 20-tick draw time before the next arrow (3.0 s Easy/Normal, 2.0 s Hard).
+            if (m.stateTicks == 0) {
+                m.stateTicks = 1;
+                if (m.shootCooldown < 20) m.shootCooldown = 20;
+            }
+            if (m.shootCooldown <= 0) {
+                m.shootCooldown = (in.difficulty >= 3) ? 40 : 60;
+                const double ax = in.player[0] - m.x, az = in.player[2] - m.z;
+                const double ay = (in.playerEyeY - 0.2) - (m.eyeY() - 0.1);
+                const double horizontal = std::sqrt(ax * ax + az * az);
+                const double inaccuracy = static_cast<double>(14 - in.difficulty * 4);
+                const double dirY = ay + horizontal * 0.2;
+                const double len = std::sqrt(ax * ax + dirY * dirY + az * az);
+                const auto gauss = [&] { return static_cast<double>(mobs.random() + mobs.random() + mobs.random() - 1.5f) * 1.15; };
+                const double speed = 1.6;
+                mobs.shoot(Projectile::Kind::Arrow, m.x, m.eyeY() - 0.1, m.z, (ax / len + gauss() * 0.0075 * inaccuracy) * speed, (dirY / len + gauss() * 0.0075 * inaccuracy) * speed,
+                           (az / len + gauss() * 0.0075 * inaccuracy) * speed, 2.0f, m.id);
+                // Stray.getArrow and Bogged.getArrow: tipped with slowness (30 s) or poison (5 s).
+                if (std::string_view(sp().id) == "stray") mobs.shots_.back().effects.push_back({"slowness", 600, 0, true, 1.0f});
+                if (std::string_view(sp().id) == "bogged") mobs.shots_.back().effects.push_back({"poison", 100, 0, true, 1.0f});
+                if (mobs.host_.sound) mobs.host_.sound("entity.skeleton.shoot", m.x, m.eyeY(), m.z, 1.0f, 1.0f / (mobs.random() * 0.4f + 0.8f), true);
+            }
         }
     }
 
@@ -1897,6 +1969,8 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
     m.yo = m.y;
     m.zo = m.z;
     m.yawo = m.yaw;
+    m.headYawO = m.headYaw;
+    m.headPitchO = m.headPitch;
     ++m.age;
     if (m.hurtTime > 0) --m.hurtTime;
     if (m.invulnerable > 0) --m.invulnerable;
@@ -2204,12 +2278,13 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         if ((sp.traits & kMobClimbs) != 0 && m.horizontalCollision && m.target != 0) m.vy = std::max(m.vy, 0.2);  // a spider climbs a wall
         // (and Strider.setSuffocating: a strider out of the lava shivers along at two thirds of its pace)
         const bool cold = std::string_view(sp.id) == "strider" && !m.inLava && !striderStands(level, m);
-        const float speed = m.speedValue() * m.moveSpeed * (monster && m.baby() ? 1.5f : 1.0f) * (cold ? 0.66f : 1.0f);  // (Zombie's baby speed modifier: half as fast again)
+        const bool reins = m.mount.ridden && m.mount.steered && !m.dead();
+        float speed = m.speedValue() * m.moveSpeed * (monster && m.baby() ? 1.35f : 1.0f) * (cold ? 0.66f : 1.0f);
+        if (!reins) speed = std::min(speed, 0.34f);  // Keep every unmounted mob within authentic vanilla walk/flee speed bounds
         // What a walking mob pushes itself with: Mob.setSpeed makes its forward input its speed too, and the input is 0.98 of that, so it speeds up by its speed times itself (a player's
         // input is 1, so a player speeds up by the speed alone): a zombie (0.23) walks at about 2.3 blocks a second, a panicking pig at about 4.
         const double input = static_cast<double>(speed) * 0.98;
         // Which way the push goes: straight ahead, or (LivingEntity.travelRidden) as the rider's keys say, sideways and back as well.
-        const bool reins = m.mount.ridden && m.mount.steered && !m.dead();
         const double ahead = reins ? static_cast<double>(m.mount.ahead) : input, aside = reins ? static_cast<double>(m.mount.sideways) : 0.0;
         const double px = fx * ahead + fz * aside, pz = fz * ahead - fx * aside;
         if (reins && m.mount.jumpPending > 0.0f && m.onGround) {  // AbstractHorse.executeRidersJump
@@ -2722,6 +2797,36 @@ void Mobs::tick(const MobTick& in) {
         if (m.leashed) tickLead(m, in);
     }
     seatRiders();
+    // Vanilla Entity.push (LivingEntity.pushEntities): softly separate overlapping living mobs so herds & clusters never collapse to one point.
+    for (std::size_t i = 0; i < mobs_.size(); ++i) {
+        Mob& a = mobs_[i];
+        if (a.dead() || a.vehicle != 0 || (a.species->traits & (kMobDragon | kMobRooted | kMobNoClip)) != 0) continue;
+        for (std::size_t j = i + 1; j < mobs_.size(); ++j) {
+            Mob& b = mobs_[j];
+            if (b.dead() || b.vehicle != 0 || (b.species->traits & (kMobDragon | kMobRooted | kMobNoClip)) != 0) continue;
+            if (std::abs(a.y - b.y) > std::max(a.height, b.height)) continue;
+            const double minSep = static_cast<double>(a.width + b.width) * 0.5;
+            const double dx = b.x - a.x;
+            const double dz = b.z - a.z;
+            const double d2 = dx * dx + dz * dz;
+            if (d2 >= minSep * minSep) continue;
+            double nx = 0.0, nz = 0.0;
+            if (d2 > 1.0e-4) {
+                const double d = std::sqrt(d2);
+                nx = dx / d;
+                nz = dz / d;
+            } else {
+                const double ang = static_cast<double>((a.id * 37 + b.id * 17) & 255) * (6.28318530718 / 256.0);
+                nx = std::cos(ang);
+                nz = std::sin(ang);
+            }
+            const double push = std::min(0.05, (minSep - std::sqrt(std::max(0.0, d2))) * 0.12);
+            a.vx -= nx * push;
+            a.vz -= nz * push;
+            b.vx += nx * push;
+            b.vz += nz * push;
+        }
+    }
     // LivingEntity.pushEntities and the maxEntityCramming rule: a mob squeezed in with 24 others takes six points now and then.
     if (tickCount_ % 10 == 0 && mobs_.size() > 24) {
         std::vector<int> crammed;

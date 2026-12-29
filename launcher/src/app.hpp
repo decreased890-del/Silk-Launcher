@@ -19,7 +19,7 @@
 namespace launcher {
 
 struct AppOptions {
-    std::string gameVersion = "26.4";  // the Minecraft version the bundled client is made for
+    std::string gameVersion = "26.3";  // default Minecraft version (switchable between 26.3 and 26.4)
     DataTablesSource tables = builtinDataTables();  // where Falcon's data tables are downloaded from (tests point it at a fake)
     std::string clientId;              // the Microsoft application (client) id; defaults to the Minecraft launcher's public one; empty: sign-in is off
     // Development and tests. `mock`: no network and no disk, the flows are acted out with delays. `mockState` (implies mock): the UI is put
@@ -42,6 +42,9 @@ struct AppHooks {
     // shown. done runs on the window's thread.
     std::function<void(const std::string& startUrl, const std::string& redirectPrefix, std::function<void(const std::string& redirectedUrl, const std::string& error)> done)> beginSignIn;
     std::function<void()> cancelSignIn;                  // close that window (the player cancelled in the UI)
+    // Optional platform hook to launch the bundled client in-app (used on Android to start GameActivity in its :game process).
+    // Returns true if launched (the host later calls App::notifyClientExited() when the game finishes); on failure sets `error` and returns false.
+    std::function<bool(const std::vector<std::string>& args, const std::string& accessToken, std::string& error)> launchClient;
 };
 
 // Everything the launcher does, behind one door: the UI sends JSON messages (handleMessage) and is sent the whole state as JSON
@@ -64,6 +67,7 @@ public:
     [[nodiscard]] std::string handleMessage(const std::string& message);
     [[nodiscard]] std::string stateJson() const;
     [[nodiscard]] static bool autoUpdate();
+    void notifyClientExited();
     void shutdown();
     void waitIdle();  // until the current background job (if any) has finished: for tests
 
@@ -79,12 +83,15 @@ private:
     bool startJob(const char* name, std::function<void()> fn);
     void setupJob();
     void signInJob();
+    void signInElyByJob(const nlohmann::json& id, std::string username, std::string password, std::string totp);
     void silentSignInJob();
     void finishSignIn(const MicrosoftTokens& tokens);
     [[nodiscard]] std::string fetchAvatar(const std::string& skinUrl);
     void launchJob();
     void mockJob(const std::string& which);
     void applyMockState(const std::string& which);
+    [[nodiscard]] std::filesystem::path accountsFile() const;
+    void syncAccountsState(nlohmann::json& s, const std::string& activeId, const nlohmann::json& activeAccountJson);
 
     // The Mods tab: its own worker, so that a search or a download never waits for (or holds up) the game's own jobs.
     void enqueueMods(std::function<void()> task);
@@ -147,6 +154,10 @@ private:
     std::atomic<int> modsPending_{0};  // tasks queued or running
     std::atomic<int> modsSearchGeneration_{0};
     std::atomic<bool> modsCancel_{false};
+
+    std::mutex clientExitMutex_;
+    std::condition_variable clientExitCv_;
+    bool clientRunning_ = false;
 };
 
 }  // namespace launcher

@@ -7,7 +7,8 @@ import { Cross, Minus } from '../icons';
  * sidebar draws the brand). The empty parts drag the window (the browser reports them to Windows through `app-region: drag`; where the
  * runtime cannot, a mouse press on them asks the launcher to start the drag), the buttons on it do not.
  */
-export function TitleBar() {
+export function TitleBar({ platform }: { platform?: string }) {
+  if (platform === 'android' || typeof window.falconAndroid !== 'undefined') return null;
   const startDrag = (event: ReactMouseEvent) => {
     if (event.button === 0 && (event.target as HTMLElement).closest('.no-drag') === null) void call('startDrag');
   };

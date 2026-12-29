@@ -275,9 +275,9 @@ void Player::travelInAir(Vec3 input) {
     const double gravity = effectGravity(attributes.gravity, slowFalling);
     if (level_->isLoaded(below.x, below.z)) {
         ny -= gravity;
-    } else if (y > static_cast<double>(kMinY)) {
-        ny = -0.1;  // the ground has not arrived yet: sink slowly
     } else {
+        // Hold vertical position while the chunk under the player is still arriving from a server so the player
+        // does not sink beneath the floor and trigger an anti-cheat rubberband freeze.
         ny = 0.0;
     }
     const float airDragModifier = static_cast<float>(attributes.airDragModifier);

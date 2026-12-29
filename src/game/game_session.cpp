@@ -12,6 +12,7 @@
 #include "falcon/platform/sampling_profiler.hpp"
 #include "falcon/util/text_util.hpp"
 #include "falcon/world/light.hpp"
+#include "falcon/world/mesher.hpp"
 #include "falcon/world/projectile_rules.hpp"
 #include "falcon/world/collision_shapes.hpp"
 #include "falcon/world/recipes.hpp"
@@ -28,6 +29,8 @@
 #include <chrono>
 #include <cctype>
 #include <cmath>
+#include <fstream>
+#include <iterator>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -267,7 +270,11 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
       overworld_(makeOverworld(dataRoot_, *registry_, info)),
       // The pool holds every core the Highest FPS Test may activate; setActiveWorkers() decides how many
       // take jobs: all but one while loading, all but two while playing, and every core for the test.
+#ifdef __ANDROID__
+      renderer_(models_, info.seed, info.style, loadWorkerCount(), overworld_, dataRoot_) {
+#else
       renderer_(models_, info.seed, info.style, std::clamp(everyCore(), 3u, 32u), overworld_, dataRoot_) {
+#endif
     falcon::log::line("chunk workers: %u of %u logical processors (%u while loading, %u for LODs)\n", workerCount(), logicalCores(), loadWorkerCount(), lodWorkerCount());
     // The particles of this world: their pictures come out of the game's own assets (particles/<name>.json and textures/particle/), and the light of the block a
     // particle is in is the world's own, a torch in the hand included - the same one the entities round it are drawn with.
@@ -302,19 +309,39 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
         DeferredLoads* d = deferred_.get();
         const std::filesystem::path root = dataRoot_;
         d->advancementsThread = std::thread([d, root] {
-            d->advancements = AdvancementTree::load(root);
+            try {
+                d->advancements = AdvancementTree::load(root);
+            } catch (const std::exception& e) {
+                falcon::log::line("advancements load failed (non-fatal): %s\n", e.what());
+            } catch (...) {
+                falcon::log::line("advancements load failed (non-fatal)\n");
+            }
             d->advancementsDone.store(true, std::memory_order_release);
         });
         std::shared_ptr<const ItemRegistry> items = currentItemRegistry();
         d->tradesThread = std::thread([d, root, items] {
-            d->trades = TradeData::loadFromGameData(root, *items, d->tradeError);
+            try {
+                d->trades = TradeData::loadFromGameData(root, *items, d->tradeError);
+            } catch (const std::exception& e) {
+                d->tradeError = e.what();
+                falcon::log::line("trades load failed (non-fatal): %s\n", e.what());
+            } catch (...) {
+                falcon::log::line("trades load failed (non-fatal)\n");
+            }
             d->tradesDone.store(true, std::memory_order_release);
         });
         if (overworld_) {  // the search for the world's spawn is a few dozen chunks of the generator: on a thread of its own, while this one finishes setting up
             std::shared_ptr<const worldgen::OverworldGenerator> generator = overworld_;
             d->spawnThread = std::thread([d, generator] {
-                const worldgen::OverworldGenerator::Spawn s = generator->findSpawn();
-                d->spawnX = s.x; d->spawnY = s.y; d->spawnZ = s.z;
+                try {
+                    const worldgen::OverworldGenerator::Spawn s = generator->findSpawn();
+                    d->spawnX = s.x; d->spawnY = s.y; d->spawnZ = s.z;
+                } catch (const std::exception& e) {
+                    falcon::log::line("spawn search failed (fallback 0,80,0): %s\n", e.what());
+                    d->spawnX = 0; d->spawnY = 80; d->spawnZ = 0;
+                } catch (...) {
+                    d->spawnX = 0; d->spawnY = 80; d->spawnZ = 0;
+                }
                 d->spawnDone.store(true, std::memory_order_release);
             });
         }
@@ -322,6 +349,34 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
     if (!services.playerUuid.empty()) {  // the account's own skin (what anyone sees of an account is public)
         localSkins_ = std::make_unique<net::SkinFetcher>();
         localSkins_->requestProfile(services.playerUuid);
+    }
+    // Silk Launcher custom Skin & Cape override (works for Offline, Ely.by, and Microsoft accounts alike!)
+    if (!services.customSkinPath.empty()) {
+        std::ifstream in(services.customSkinPath, std::ios::binary);
+        if (in) {
+            const std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            if (auto img = decodePng(bytes); img && !img->empty()) {
+                const std::string key = "__silk_custom_skin__";
+                skinTextures_[key] = std::make_unique<Texture2D>(*img, FilterMode::Nearest);
+                skinSlim_[key] = services.customSkinSlim;
+                skinImages_[key] = *img;
+                localSkinHash_ = key;
+                hand_.setSkin(*img, services.customSkinSlim);
+                falcon::log::info("skin", "loaded custom skin %s (%dx%d, %s)", services.customSkinPath.string().c_str(), img->width, img->height, services.customSkinSlim ? "slim" : "classic");
+            }
+        }
+    }
+    if (!services.customCapePath.empty()) {
+        std::ifstream in(services.customCapePath, std::ios::binary);
+        if (in) {
+            const std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            if (auto img = decodePng(bytes); img && !img->empty()) {
+                const std::string key = "__silk_custom_cape__";
+                skinTextures_[key] = std::make_unique<Texture2D>(*img, FilterMode::Nearest);
+                localCapeHash_ = key;
+                falcon::log::info("skin", "loaded custom cape %s (%dx%d)", services.customCapePath.string().c_str(), img->width, img->height);
+            }
+        }
     }
     models_.setBiomes(overworld_ ? &overworld_->biomes() : nullptr);  // grass, leaves and water follow the biomes
     // The attributes the effects work their modifiers out from: what the player has before any effect is on them.
@@ -708,7 +763,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
     }
     dims_[0].edits = edits_;
     dims_[0].visited = true;
-    if (info_.madeByFalcon) loadSave();
+    if (!info_.remote && !savePath_.empty()) loadSave();
     if (const char* start = std::getenv("FALCON_START_DIMENSION"); start != nullptr && !remote_) {  // (a test aid: begin in the Nether (1) or the End (2))
         const int d = std::atoi(start);
         if (d == 1) travelTo(1, spawn_[0] / 8.0, 70.0, spawn_[2] / 8.0, false);
@@ -717,6 +772,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
 }
 
 GameSession::~GameSession() {
+    clearHiddenBlockMeshes();
     if (deferred_) deferred_->join();
     entityCullWorker_.stop();  // (the worker reads this session's entity lists: nothing may outlive it)
     renderer_.shutdownWorkers();  // (the chunk workers read the generators, structures and this session: they stop before any of it is destroyed)
@@ -737,11 +793,42 @@ void GameSession::loadSave() {
         applyGameRule(rule, value);
     }
     loadCommandData();
+    // Enable Anvil (.mca) region loading for worlds created by other launchers (Vanilla/Mojang/Pojav/Zalith/Prism/Modrinth).
+    if (!info_.remote && !savePath_.empty()) {
+        renderer_.setAnvilRegionDir(savePath_.parent_path() / "region");
+    }
     WorldSave saved;
     std::string error;
     finishSaving();
     if (!readWorldSave(savePath_, saved, *edits_, *registry_, error)) {
         if (!error.empty()) falcon::log::line("%s: starting from the spawn\n", error.c_str());
+        // If opening an imported Java world for the first time, restore player position/gamemode/vitals from level.dat / playerdata.
+        if (!info_.remote && !savePath_.empty()) {
+            if (const auto vanilla = readVanillaPlayerSeed(savePath_.parent_path())) {
+                if (vanilla->gameType >= 0 && vanilla->gameType != info_.gameType) setGameType(vanilla->gameType);
+                if (vanilla->hasPosition) {
+                    spawnFixupPending_ = false;
+                    player_.setPosition(vanilla->x, vanilla->y, vanilla->z);
+                    player_.yaw = player_.yawO = vanilla->yaw;
+                    player_.pitch = player_.pitchO = vanilla->pitch;
+                    player_.flying = vanilla->flying && player_.canFly;
+                }
+                vitals_.health = std::clamp(vanilla->health, 1.0f, vitals_.maxHealth);
+                vitals_.food = vanilla->food;
+                vitals_.saturation = vanilla->saturation;
+                vitals_.level = vanilla->xpLevel;
+                vitals_.progress = vanilla->xpProgress;
+                lastHealthShown_ = displayHealth_ = static_cast<int>(std::ceil(vitals_.health));
+                inventory_.setSelected(std::clamp(vanilla->selectedSlot, 0, 8));
+                dayTime_ = vanilla->dayTime;
+                gameTime_ = vanilla->gameTime;
+                if ((vanilla->dimension == 1 || vanilla->dimension == 2) && vanilla->hasPosition) {
+                    travelTo(vanilla->dimension, vanilla->x, vanilla->y, vanilla->z, false);
+                }
+                falcon::log::line("imported vanilla Java world state (mode=%d, dim=%d, pos=%.1f %.1f %.1f)\n",
+                                  info_.gameType, vanilla->dimension, player_.x, player_.y, player_.z);
+            }
+        }
         return;
     }
     falcon::log::line("loaded the save: %zu edited blocks in %zu chunks, %zu items and %zu experience orbs lying about\n", edits_->size(), edits_->chunkCount(),
@@ -814,8 +901,9 @@ void GameSession::loadSave() {
 
 void GameSession::save(bool inBackground) {
     static const bool forced = std::getenv("FALCON_SAVE") != nullptr;  // (test runs do not save unless asked to)
-    if (!ready_ || !info_.madeByFalcon || (!forced && (!savingEnabled_ || pinnedPose_))) return;
+    if (!ready_ || info_.remote || savePath_.empty() || (!forced && (!savingEnabled_ || pinnedPose_))) return;
     finishSaving();  // (one writer at a time)
+    updateLevelDatGameType(savePath_.parent_path(), info_.gameType);
     if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->worldSaved();  // (before the file is written: a mod may still be changing things)
     WorldSave out;
     out.hasPlayer = true;
@@ -1364,7 +1452,11 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
         } else renderer_.setZoom(player_.x, player_.z, -std::sin(yaw), std::cos(yaw), halfAngle, zoom ? reach : 0);
     }
     renderer_.setLodZoom(1.0f / std::max(0.05f, fovModifier_));  // (the LOD quadtree refines with the zoom, and builds the cone looked through first)
+#ifdef __ANDROID__
+    renderer_.update(player_.x, player_.z, distance, ready_ ? 3.5 : 10.0);
+#else
     renderer_.update(player_.x, player_.z, distance, ready_ ? 1.5 : 6.0);
+#endif
     if (ready_) {  // far tiles are all work for the threads: while some are being made, more of the PC makes them
         // The LOD fill (Real Terrain Distance) is also pure worker work, and it is the slowest thing in the game while it
         // runs: it gets the same extra share, so a ring fills at three quarters of the PC, not half. It asks for its chunks
@@ -1378,6 +1470,9 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
     // saved is not worth the hitch; the working set is only trimmed once, after the initial load, from the client loop.)
     if (spawnFixupPending_ && ready_) settleSpawn();
     if (!ready_) {
+        // While a remote connection is still in handshake/login/configuration, let MultiplayerClient's own
+        // joinStage_ timers govern progress instead of burning the Play-phase terrain load timeout.
+        if (remote_ && !remote_->inPlay()) return;
         // The game's LevelLoadTracker: wait for the chunks around the spawn, then for the section the player is in to be on the GPU
         // (nobody should open their eyes in empty space), and give up waiting after 30 seconds so this can never stay for good.
         loadElapsed_ += dt;
@@ -1401,8 +1496,13 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
         smoothedProgress_ += (progress_ - smoothedProgress_) * static_cast<float>(1.0 - std::pow(0.8, dt / kTickSeconds));
         // A dead player on a server waits for nothing: the server keeps no chunks for a body (it sends one empty chunk), so the wait can
         // never end; the death screen and its Respawn are what the player needs, and both are behind this screen.
-        const bool loaded = (quickOpen ? playerSection : (chunks >= 1.0f && playerSection && loadElapsed_ >= minLoadSeconds_)) || (dead_ && remote_);
-        const bool timedOut = loadElapsed_ >= (remote_ ? kRemoteLoadTimeoutSeconds : kLoadTimeoutSeconds);
+        // On a remote PvP hub or small spawn island, once the player's own chunk is lit and their section is ready (or after 2.0s with
+        // partial chunks), enter the world smoothly while the outer ring continues streaming in.
+        const ChunkPos hereChunk{chunkOf(static_cast<int>(std::floor(player_.x))), chunkOf(static_cast<int>(std::floor(player_.z)))};
+        const bool remotePlayable = remote_ && renderer_.chunkLoadState(hereChunk) >= ChunkLoadState::Lit &&
+                                    ((playerSection && chunks >= 0.20f && loadElapsed_ >= 1.5) || loadElapsed_ >= 3.5);
+        const bool loaded = (quickOpen ? playerSection : (chunks >= 1.0f && playerSection && loadElapsed_ >= minLoadSeconds_)) || remotePlayable || (dead_ && remote_);
+        const bool timedOut = loadElapsed_ >= (remote_ ? std::min(kRemoteLoadTimeoutSeconds, 8.0) : kLoadTimeoutSeconds);
         if (loaded || timedOut) {
             if (!remote_ && spawnFixupPending_) settleSpawn();
             ready_ = true;
@@ -1419,6 +1519,10 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
             progress_ = smoothedProgress_ = 1.0f;
             if (timedOut && !loaded) falcon::log::line("the spawn area did not finish loading in %.0f s: starting anyway\n", loadElapsed_);
             falcon::log::line("spawn area loaded in %.2f s\n", loadElapsed_);
+#ifdef __ANDROID__
+            trimWorkingSet();
+            falcon::log::info("android", "post-load memory: process RSS %.1f MB", megabytes(processWorkingSetBytes()));
+#endif
         }
         // On a server the world is already running while this screen is up: the body is ticked from the moment the server put it
         // somewhere, as the game's client does, so it falls if it was put in the air and the server is told where it is every tick.
@@ -1434,6 +1538,19 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
                                   static_cast<int>(renderer_.chunkLoadState(here)), renderer_.level().chunks().size());
             }
         }
+#ifdef __ANDROID__
+        else if (remote_) {
+            static double lastAndroidNetLog = -10.0;
+            if (loadElapsed_ < lastAndroidNetLog) lastAndroidNetLog = -10.0;
+            if (loadElapsed_ - lastAndroidNetLog >= 2.0) {
+                lastAndroidNetLog = loadElapsed_;
+                const ChunkPos here{chunkOf(static_cast<int>(std::floor(player_.x))), chunkOf(static_cast<int>(std::floor(player_.z)))};
+                falcon::log::info("net", "loading %.1fs: progress=%.2f gate=%d chunks=%zu playerChunkState=%d sectionReady=%d teleported=%d",
+                                  loadElapsed_, progress_, gateRadius, renderer_.level().chunks().size(),
+                                  static_cast<int>(renderer_.chunkLoadState(here)), playerSection ? 1 : 0, remoteTeleported_ ? 1 : 0);
+            }
+        }
+#endif
         return;
     }
 
@@ -1524,7 +1641,21 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
         interact(dt, active);
     }
     // The game's clock runs while the player steers and while the inventory is open; the pause menu and the others stop it.
+#ifdef __ANDROID__
+    static bool sLoggedFirstReadyTick = false;
+    if (!sLoggedFirstReadyTick && ready_) {
+        sLoggedFirstReadyTick = true;
+        falcon::log::info("android", "first ready tick starting (RSS %.1f MB)", megabytes(processWorkingSetBytes()));
+    }
+#endif
     if (active || keepTicking) tickPlayer(frameSeconds, active);  // (a pinned camera, for screenshots, freezes the player, not the world)
+#ifdef __ANDROID__
+    static bool sLoggedFirstReadyTickDone = false;
+    if (!sLoggedFirstReadyTickDone && ready_) {
+        sLoggedFirstReadyTickDone = true;
+        falcon::log::info("android", "first ready tick done (RSS %.1f MB)", megabytes(processWorkingSetBytes()));
+    }
+#endif
     if (active || keepTicking) tickHud(frameSeconds);
     tickOverlays(frameSeconds);  // the big text and the action bar go on while a menu is open (Gui.tick), so they are not stopped with the world
     if (playerAgeTicks_ - lastSaveTicks_ >= 6000.0) {  // every five minutes of play, as the game does
@@ -1684,6 +1815,11 @@ void GameSession::setGameType(int gameType) {
         player_.flying = false;
     }
     sneakLatched_ = sprintLatched_ = false;
+    // Immediately persist gamemode into level.dat (+ save file once ready) so launcher restarts never revert to Survival.
+    if (!info_.remote && !savePath_.empty()) {
+        updateLevelDatGameType(savePath_.parent_path(), info_.gameType);
+        if (ready_) save(true);
+    }
 }
 
 // A mouse button that goes down is a key that goes down: whatever action is bound to it starts (a side button on a hotbar slot selects it, one on the
@@ -1737,7 +1873,7 @@ void GameSession::pickBlockOrEntity(bool includeData) {
     // The entity pick uses the reach of what is in the hand (Player.isWithinEntityInteractionRange: four blocks for a spear).
     const std::string& heldName = inventory_.selectedItem().type().name;
     const bool spear = heldName.size() > 6 && heldName.compare(heldName.size() - 6, 6, "_spear") == 0;
-    const double reach = spear ? 4.0 : 3.0;
+    const double reach = spear ? 4.5 : 3.0;
     const double distance = target_ ? std::min(reach, target_->distance) : reach;
     if (remote_) {  // (the server brings the item to the hand, and answers with the slot: nothing is changed here)
         if (const int entity = entityUnderCrosshair(eye, look, distance); entity >= 0) {

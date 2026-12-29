@@ -490,6 +490,12 @@ public:
     // An option changed while a server runs the world: it is told again, if what the packet carries is not what it was told (its chunk streaming is sized by it).
     void refreshClientInformation();
 
+    // Runs a world control command from the Silk In-Game Overlay (with or without leading '/').
+    void executeOverlayCommand(const std::string& cmd) {
+        if (cmd.empty()) return;
+        runCommand(cmd[0] == '/' ? cmd.substr(1) : cmd);
+    }
+
 private:
     [[nodiscard]] bool isDown(const char* action) const;
     [[nodiscard]] int renderDistance() const;
@@ -1167,6 +1173,11 @@ private:
     // A picture that loses its wall, or a block that is put into what it covers, falls down (HangingEntity.tick: !survives()).
     void tickLocalHangings();
     void renderLocalHangings(const std::array<double, 3>& camPos);
+
+    // Smooth chest lid open/close animations (10-tick vanilla Java ChestLidController cubic ease)
+    std::vector<HandRenderer::AnimatedChest> animatedChests_;
+    void setChestOpenState(int x, int y, int z, bool open);
+    void tickAnimatedChests();
     void renderCampfireFood(const std::array<double, 3>& camPos);  // (game_session_hanging.cpp, with the other pictures of items)
     [[nodiscard]] std::vector<SavedHanging> savedHangings() const;
     void loadHangings(const std::vector<SavedHanging>& hangings);

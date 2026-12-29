@@ -61,7 +61,7 @@ bool GameSession::prepareDimension(int dimension) {
     WorldSave saved;
     std::string readError;
     finishSaving();
-    if (info_.madeByFalcon && readWorldSave(dimensionSavePath(dimension), saved, *dim.edits, *registry_, readError)) {
+    if (!info_.remote && !savePath_.empty() && readWorldSave(dimensionSavePath(dimension), saved, *dim.edits, *registry_, readError)) {
         dim.items = std::move(saved.items);
         dim.orbs = std::move(saved.orbs);
         dim.boats = std::move(saved.boats);
@@ -149,6 +149,12 @@ void GameSession::travelTo(int dimension, double x, double y, double z, bool por
         dim.activateBeard();
     }
     renderer_.enterDimension(std::move(world));
+    if (!info_.remote && !savePath_.empty()) {
+        const auto worldDir = savePath_.parent_path();
+        if (dimension == 1) renderer_.setAnvilRegionDir(worldDir / "DIM-1" / "region");
+        else if (dimension == 2) renderer_.setAnvilRegionDir(worldDir / "DIM1" / "region");
+        else renderer_.setAnvilRegionDir(worldDir / "region");
+    }
     particles_.clear();  // (they belonged to the dimension that was just left)
     renderer_.setEdits(dim.edits);
     edits_ = dim.edits;  // (the world's edits as far as the rest of the session goes: the debug screen, the saving)

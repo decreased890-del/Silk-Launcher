@@ -405,7 +405,8 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         account.accessToken = services_.accessToken;
         account.profileId = services_.playerUuid;
         account.name = username;
-        if (!account.accessToken.empty() && account.profileId.empty()) {  // not told who it is: Mojang knows
+        account.sessionServer = services_.sessionServer;
+        if (!account.accessToken.empty() && account.profileId.empty() && account.sessionServer.empty()) {  // not told who it is: Mojang knows
             std::string id, name;
             if (!net::fetchProfile(account.accessToken, id, name, error)) {
                 remote_.reset();
@@ -500,6 +501,8 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         player_.vy = after.vy;
         player_.vz = after.vz;
         remoteTeleported_ = true;
+        // Re-sync player input flags on the very next tick after any server teleport/setback so held keys never desync.
+        lastInputFlags_ = -1;
         if (netLogging()) {
             log::line("net: teleport relative %d -> %.5f %.5f %.5f, looking %.2f/%.2f, motion %.4f %.4f %.4f\n", relative, after.x, after.y, after.z, after.yaw, after.pitch,
                       after.vx, after.vy, after.vz);
@@ -539,6 +542,11 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         renderer_.forgetAllChunks();
         loadedSent_ = false;
         remoteTeleported_ = false;
+        if (!ready_) {
+            loadElapsed_ = 0.0;
+            progress_ = 0.0f;
+            smoothedProgress_ = 0.0f;
+        }
         if (boat_ || ridingEntity_ >= 0) leaveVehicle();
         // The old world's boss bars go with it: a server sends its own after the login (and again after a respawn), as if the player had just arrived there.
         removeServerBossBars(overlays_);
@@ -602,7 +610,7 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         int rows = 0;
         if (menuType < 0 || static_cast<std::size_t>(menuType) >= menuTypeNames_.size() || !remoteMenuKindOf(menuTypeNames_[static_cast<std::size_t>(menuType)], kind, rows)) {
             if (remote_) remote_->sendContainerClose(id);
-            addChatMessage("\xC2\xA7" "7Falcon cannot show this kind of window yet.");
+            addChatMessage("\xC2\xA7" "7Silk cannot show this kind of window yet.");
             return;
         }
         remoteMenu_ = std::make_unique<RemoteMenu>(inventoryMenu_->player(), kind, rows, id);
@@ -1053,11 +1061,11 @@ void GameSession::pumpSkins() {
         skinImages_[d.hash] = d.image;  // (the inventory's player is drawn on the CPU)
         if (localSkins_) {
             if (const auto own = localSkins_->profileSkin(services_.playerUuid)) {
-                if (d.cape && own->capeHash == d.hash) {
+                if (d.cape && own->capeHash == d.hash && localCapeHash_ != "__silk_custom_cape__") {
                     localCapeHash_ = d.hash;
-                } else if (!d.cape && own->hash == d.hash) {
+                } else if (!d.cape && own->hash == d.hash && localSkinHash_ != "__silk_custom_skin__") {
                     localSkinHash_ = d.hash;
-                    if (!d.slim) hand_.setSkin(d.image);
+                    hand_.setSkin(d.image, d.slim);
                 }
             }
         }
@@ -1585,7 +1593,7 @@ void GameSession::drawPlayerList(GuiGraphics& g, int guiWidth) {
             e.latency = i == 4 ? -1 : (i * 53) % 1200;
             list.push_back(e);
         }
-        header = {TextSpan{"Falcon test server", 0xFFAA00, true}, TextSpan{"\n"}, TextSpan{"play.example.net", 0x55FFFF, true}};
+        header = {TextSpan{"Silk test server", 0xFFAA00, true}, TextSpan{"\n"}, TextSpan{"play.example.net", 0x55FFFF, true}};
         footer = {TextSpan{"A footer line that is long enough to need wrapping when the window is narrow, with a second part", 0xAAAAAA, true}};
     }
     std::vector<StyledText> names;
@@ -1667,12 +1675,37 @@ void GameSession::drawPlayerList(GuiGraphics& g, int guiWidth) {
 void GameSession::drawScoreboard(GuiGraphics& g, int guiWidth, int guiHeight) {
     static const bool testScoreboard = std::getenv("FALCON_TEST_SCOREBOARD") != nullptr;  // (made-up lines, no server needed: a test aid, as FALCON_TEST_TAB)
     StyledText title;
-    std::vector<std::pair<StyledText, long>> lines;
-    std::vector<std::optional<std::string>> written;  // what stands for a line's number, where /scoreboard says something else
+    struct Row {
+        StyledText name;
+        StyledText number;
+        bool showNumber = true;
+    };
+    std::vector<Row> rows;
+    const auto makeNumber = [](long value, const net::ScoreNumberFormat& fmt) -> std::pair<StyledText, bool> {
+        using Kind = net::ScoreNumberFormat::Kind;
+        if (fmt.kind == Kind::Blank) return {{}, false};
+        if (fmt.kind == Kind::Fixed) return {fmt.fixed, !fmt.fixed.empty()};
+        TextSpan span;
+        if (fmt.kind == Kind::Styled) {
+            span = fmt.style;
+            if (!span.hasColor) {
+                span.rgb = 0xFF5555;
+                span.hasColor = true;
+            }
+        } else {
+            span.rgb = 0xFF5555;
+            span.hasColor = true;
+        }
+        span.text = std::to_string(value);
+        return {StyledText{std::move(span)}, true};
+    };
     if (testScoreboard) {
         title.push_back(TextSpan{"Balance", 0xFFFFFF, true});
         static const char* const kOwners[] = {"Steve_the_Builder", "Alex", "xX_Miner_Xx", "Notch", "jeb_"};
-        for (int i = 0; i < 5; ++i) lines.push_back({StyledText{TextSpan{kOwners[i]}}, 1200 - i * 173});
+        for (int i = 0; i < 5; ++i) {
+            auto [num, show] = makeNumber(1200 - i * 173, {});
+            rows.push_back({StyledText{TextSpan{kOwners[i]}}, std::move(num), show});
+        }
     } else if (remote_ == nullptr) {  // this world's own /scoreboard
         // Gui.renderScoreboardSidebar: the slot of the player's team colour, when something is shown there, else the plain sidebar.
         std::string shown = sidebarObjective_;
@@ -1682,16 +1715,24 @@ void GameSession::drawScoreboard(GuiGraphics& g, int guiWidth, int guiHeight) {
         }
         const auto found = objectives_.find(shown);
         if (shown.empty() || found == objectives_.end()) return;
-        title.push_back(TextSpan{found->second.display});
+        title = parseLegacyFormatting(found->second.display);
         std::vector<std::pair<std::string, int>> scores(found->second.scores.begin(), found->second.scores.end());
         std::stable_sort(scores.begin(), scores.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
         if (scores.size() > 15) scores.resize(15);
         const Objective& objective = found->second;
         for (const auto& [owner, value] : scores) {
             const auto named = objective.names.find(owner);
-            lines.push_back({parseLegacyFormatting(named != objective.names.end() ? named->second : teamedName(owner)), value});
             const auto own = objective.formats.find(owner);
-            written.push_back(own != objective.formats.end() ? std::optional<std::string>(own->second) : objective.format);
+            const std::optional<std::string> fmtText = own != objective.formats.end() ? std::optional<std::string>(own->second) : objective.format;
+            StyledText num;
+            bool show = true;
+            if (fmtText) {
+                num = parseLegacyFormatting(*fmtText);
+                show = !num.empty();
+            } else {
+                num.push_back(TextSpan{std::to_string(value), 0xFF5555, true});
+            }
+            rows.push_back({parseLegacyFormatting(named != objective.names.end() ? named->second : teamedName(owner)), std::move(num), show});
         }
     } else {
         if (remote_->sidebarObjective().empty()) return;
@@ -1708,21 +1749,26 @@ void GameSession::drawScoreboard(GuiGraphics& g, int guiWidth, int guiHeight) {
             return a->owner < b->owner;
         });
         if (scores.size() > 15) scores.resize(15);
-        for (const net::ScoreEntry* score : scores) lines.push_back({remote_->decoratedName(score->owner), score->value});
+        for (const net::ScoreEntry* score : scores) {
+            StyledText label = score->hasDisplay ? score->display : remote_->decoratedName(score->owner);
+            const net::ScoreNumberFormat& fmt = score->numberFormat.kind != net::ScoreNumberFormat::Kind::Default ? score->numberFormat : found->second.numberFormat;
+            auto [num, show] = makeNumber(score->value, fmt);
+            rows.push_back({std::move(label), std::move(num), show});
+        }
     }
-    if (lines.empty()) return;
+    if (rows.empty()) return;
 
-    std::vector<std::string> numbers;
     std::vector<int> numberWidth;
+    numberWidth.reserve(rows.size());
     int width = styledWidth(g, title);
-    for (const auto& [name, value] : lines) {
-        const std::size_t line = numbers.size();
-        numbers.push_back(line < written.size() && written[line] ? *written[line] : std::to_string(value));
-        numberWidth.push_back(g.textWidth(numbers.back()));
-        width = std::max(width, styledWidth(g, name) + 4 + numberWidth.back());
+    for (const Row& row : rows) {
+        const int nw = row.showNumber ? styledWidth(g, row.number) : 0;
+        numberWidth.push_back(nw);
+        const int gap = nw > 0 ? 4 : 0;
+        width = std::max(width, styledWidth(g, row.name) + gap + nw);
     }
 
-    const int lineCount = static_cast<int>(lines.size());
+    const int lineCount = static_cast<int>(rows.size());
     const int right = guiWidth - 3;
     const int left = right - width;
     const int top = guiHeight / 2 - lineCount * 9 / 2;  // (the panel is the title's line and the scores under it)
@@ -1730,8 +1776,11 @@ void GameSession::drawScoreboard(GuiGraphics& g, int guiWidth, int guiHeight) {
     drawStyled(g, title, static_cast<float>(left + (width - styledWidth(g, title)) / 2), static_cast<float>(top), 0xFFFFFF, true);
     for (int i = 0; i < lineCount; ++i) {
         const int y = top + (i + 1) * 9;
-        drawStyled(g, lines[static_cast<std::size_t>(i)].first, static_cast<float>(left), static_cast<float>(y), 0xFFFFFF, true);
-        g.text(numbers[static_cast<std::size_t>(i)], static_cast<float>(right - numberWidth[static_cast<std::size_t>(i)]), static_cast<float>(y), 0xFFFF5555u, true);
+        const Row& row = rows[static_cast<std::size_t>(i)];
+        drawStyled(g, row.name, static_cast<float>(left), static_cast<float>(y), 0xFFFFFF, true);
+        if (row.showNumber && numberWidth[static_cast<std::size_t>(i)] > 0) {
+            drawStyled(g, row.number, static_cast<float>(right - numberWidth[static_cast<std::size_t>(i)]), static_cast<float>(y), 0xFF5555, true);
+        }
     }
 }
 

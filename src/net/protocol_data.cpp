@@ -39,6 +39,7 @@ NbtTag readPayload(Reader& r, int type, int depth) {
         case 6: t.real = r.f64(); break;
         case 7: {
             const int n = r.i32();
+            if (n < 0 || n > 1048576) { r.ok = false; break; }
             for (int i = 0; i < n && r.ok; ++i) t.numbers.push_back(r.i8());
             break;
         }
@@ -46,6 +47,7 @@ NbtTag readPayload(Reader& r, int type, int depth) {
         case 9: {
             const int elementType = r.u8();
             const int n = r.i32();
+            if (n < 0 || n > 1048576) { r.ok = false; break; }
             for (int i = 0; i < n && r.ok; ++i) t.items.push_back(readPayload(r, elementType, depth + 1));
             break;
         }
@@ -59,11 +61,13 @@ NbtTag readPayload(Reader& r, int type, int depth) {
             break;
         case 11: {
             const int n = r.i32();
+            if (n < 0 || n > 1048576) { r.ok = false; break; }
             for (int i = 0; i < n && r.ok; ++i) t.numbers.push_back(r.i32());
             break;
         }
         case 12: {
             const int n = r.i32();
+            if (n < 0 || n > 1048576) { r.ok = false; break; }
             for (int i = 0; i < n && r.ok; ++i) t.numbers.push_back(r.i64());
             break;
         }
@@ -168,11 +172,78 @@ std::uint32_t namedColor(const std::string& name, bool& known) {
     return 0;
 }
 
+void appendLegacyRuns(const std::string& text, TextSpan style, StyledText& out) {
+    static constexpr std::uint32_t kLegacyColors[16] = {
+        0x000000, 0x0000AA, 0x00AA00, 0x00AAAA, 0xAA0000, 0xAA00AA, 0xFFAA00, 0xAAAAAA,
+        0x555555, 0x5555FF, 0x55FF55, 0x55FFFF, 0xFF5555, 0xFF55FF, 0xFFFF55, 0xFFFFFF,
+    };
+    const auto hexVal = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+        if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+        return -1;
+    };
+    const TextSpan resetStyle{};
+    TextSpan cur = style;
+    cur.text.clear();
+    const auto flush = [&]() {
+        if (!cur.text.empty()) {
+            out.push_back(cur);
+            cur.text.clear();
+        }
+    };
+    for (std::size_t i = 0; i < text.size();) {
+        // UTF-8 section sign '§' is 0xC2 0xA7.
+        if (static_cast<unsigned char>(text[i]) == 0xC2 && i + 2 < text.size() && static_cast<unsigned char>(text[i + 1]) == 0xA7) {
+            const char code = static_cast<char>(std::tolower(static_cast<unsigned char>(text[i + 2])));
+            // BungeeCord / Spigot hex color: §x§R§R§G§G§B§B (14 + 3 = 18? actually 21 bytes: 7 pairs of §<ch>).
+            if (code == 'x' && i + 21 <= text.size()) {
+                std::uint32_t rgb = 0;
+                bool ok = true;
+                for (int d = 0; d < 6; ++d) {
+                    const std::size_t pos = i + 3 + static_cast<std::size_t>(d) * 3;
+                    if (static_cast<unsigned char>(text[pos]) != 0xC2 || static_cast<unsigned char>(text[pos + 1]) != 0xA7) { ok = false; break; }
+                    const int v = hexVal(text[pos + 2]);
+                    if (v < 0) { ok = false; break; }
+                    rgb = (rgb << 4) | static_cast<std::uint32_t>(v);
+                }
+                if (ok) {
+                    flush();
+                    cur = resetStyle;
+                    cur.rgb = rgb;
+                    cur.hasColor = true;
+                    i += 21;
+                    continue;
+                }
+            }
+            const int h = hexVal(code);
+            if (h >= 0) {
+                flush();
+                cur = resetStyle;
+                cur.rgb = kLegacyColors[h];
+                cur.hasColor = true;
+                i += 3;
+                continue;
+            }
+            if (code == 'l') { flush(); cur.bold = true; i += 3; continue; }
+            if (code == 'o') { flush(); cur.italic = true; i += 3; continue; }
+            if (code == 'n') { flush(); cur.underlined = true; i += 3; continue; }
+            if (code == 'm') { flush(); cur.strikethrough = true; i += 3; continue; }
+            if (code == 'k') { i += 3; continue; }  // obfuscated: strip formatting code cleanly
+            if (code == 'r') { flush(); cur = resetStyle; i += 3; continue; }
+            // Unknown § code: strip the 3-byte code rather than showing raw '§'.
+            i += 3;
+            continue;
+        }
+        cur.text.push_back(text[i++]);
+    }
+    flush();
+}
+
 void flatten(const NbtTag& c, TextSpan style, StyledText& out, int depth) {
     if (depth > 16) return;
     if (c.type == NbtTag::Type::String) {
-        style.text = c.text;
-        if (!style.text.empty()) out.push_back(style);
+        if (!c.text.empty()) appendLegacyRuns(c.text, style, out);
         return;
     }
     if (c.type == NbtTag::Type::List) {
@@ -195,10 +266,10 @@ void flatten(const NbtTag& c, TextSpan style, StyledText& out, int depth) {
     flag("italic", style.italic);
     flag("underlined", style.underlined);
     flag("strikethrough", style.strikethrough);
-    TextSpan own = style;
-    if (const NbtTag* text = field(c, "text"); text != nullptr && text->type == NbtTag::Type::String) own.text = text->text;
-    else if (const NbtTag* tr = field(c, "translate"); tr != nullptr && tr->type == NbtTag::Type::String) own.text = translated(c, tr->text);
-    if (!own.text.empty()) out.push_back(own);
+    std::string ownText;
+    if (const NbtTag* text = field(c, "text"); text != nullptr && text->type == NbtTag::Type::String) ownText = text->text;
+    else if (const NbtTag* tr = field(c, "translate"); tr != nullptr && tr->type == NbtTag::Type::String) ownText = translated(c, tr->text);
+    if (!ownText.empty()) appendLegacyRuns(ownText, style, out);
     if (const NbtTag* extra = field(c, "extra"); extra != nullptr) {
         for (const NbtTag& item : extra->items) flatten(item, style, out, depth + 1);
     }
@@ -222,6 +293,7 @@ bool readContainer(Reader& r, int size, int maxIndirectBits, int directBits, boo
     } else {
         effective = directBits;
     }
+    if (effective <= 0 || effective > 32) return false;
     const int perLong = 64 / effective;
     const int longs = (size + perLong - 1) / perLong;
     if (lengthPrefixed && r.varint() != longs) return false;
@@ -304,6 +376,8 @@ StyledText componentToStyled(const NbtTag& component) {
 }
 
 StyledText readComponent(Reader& r) { return componentToStyled(readNetworkNbt(r)); }
+
+void appendLegacyStyled(const std::string& text, TextSpan style, StyledText& out) { appendLegacyRuns(text, style, out); }
 
 // An LpVec3 as it is: the velocity of an entity (LpVec3.read): a byte that is 0 for no movement, else six bytes (three values of 15 bits that are fractions of a scale) and when
 // bit 2 of the first byte is set a VarInt that makes the scale bigger.
@@ -946,7 +1020,7 @@ bool readLightLayer(Reader& r, NibbleArray& out) {
     const int size = r.varint();
     if (!r.ok || size < 0) return false;
     const auto length = static_cast<std::size_t>(size);
-    if (length != out.data.size()) {
+    if (length != out.data.size() || r.left() < out.data.size()) {
         r.skip(std::min(length, r.left()));
         r.ok = false;
         return false;

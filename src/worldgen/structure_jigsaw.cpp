@@ -187,6 +187,7 @@ struct Element {
     std::string processorsName;  // a processor list name, or empty
     json processorsInline;       // an inline "processors" array, or empty
     bool hasProcessors = false;
+    bool terrainMatching = false;
     int weight = 1;
 };
 
@@ -203,12 +204,14 @@ Pool loadPool(const std::string& dataRoot, const std::string& name) {
         const int weight = entry.value("weight", 1);
         const json& element = entry.value("element", json::object());
         const std::string type = pathOf(element.value("element_type", std::string{}));
+        const bool parentTerrainMatch = element.value("projection", std::string{}) == "terrain_matching";
         const auto add = [&](const json& one) {
             const std::string location = pathOf(one.value("location", std::string{}));
             if (location.empty()) return;
             Element e;
             e.location = location;
             e.weight = weight;
+            e.terrainMatching = parentTerrainMatch || one.value("projection", std::string{}) == "terrain_matching";
             if (one.contains("processors")) {
                 e.hasProcessors = true;
                 if (one["processors"].is_string()) e.processorsName = pathOf(one["processors"].get<std::string>());
@@ -303,6 +306,7 @@ struct Piece {
     int rotation = 0;
     int x = 0, y = 0, z = 0;  // the template's corner, in structure-local blocks (the start piece is 0,0,0)
     int depth = 0;
+    bool terrainMatching = false;
     Box box;
     std::vector<Connector> connectors;  // positions and directions already turned with the piece
     Processors processors;
@@ -425,6 +429,7 @@ JigsawResult buildJigsaw(const JigsawSpec& spec, const std::string& dataRoot, co
         piece.y = y;
         piece.z = z;
         piece.depth = depth;
+        piece.terrainMatching = element.terrainMatching;
         piece.processors = processorsFor(element);
         const std::array<int, 3> size = rotatedSize(templ->size, piece.rotation);
         piece.box = Box{x, y, z, x + size[0] - 1, y + size[1] - 1, z + size[2] - 1};
@@ -527,14 +532,47 @@ JigsawResult buildJigsaw(const JigsawSpec& spec, const std::string& dataRoot, co
 
     // Stamp the pieces, in the order they were made (the game places them the same way, so the last piece over a block wins):
     // every block turned with its piece, a template's jigsaw blocks replaced by their final state, the processors rolled.
+    // When `spec.firstFreeHeight` is supplied (surface villages), terrain_matching streets hug the terrain column-by-column
+    // (bridging water at sea level) and rigid houses ground onto the median terrain elevation with foundations underneath so
+    // buildings never float in mid-air over slopes or rivers.
+    const bool hasTerrain = static_cast<bool>(spec.firstFreeHeight);
+    constexpr int kSeaLevel = 63;
+    const bool isDesert = spec.startPool.find("desert") != std::string::npos;
+    const bool isSavanna = spec.startPool.find("savanna") != std::string::npos;
+    const bool isTaigaOrSnowy = spec.startPool.find("taiga") != std::string::npos || spec.startPool.find("snowy") != std::string::npos;
+    const Block bridgeBlock = registry.parse(isDesert ? "minecraft:smooth_sandstone"
+                                             : isSavanna ? "minecraft:acacia_planks"
+                                             : isTaigaOrSnowy ? "minecraft:spruce_planks"
+                                                              : "minecraft:oak_planks")
+                                  .value_or(Block::Air);
+    const Block foundationBlock = registry.parse(isDesert ? "minecraft:sandstone" : "minecraft:cobblestone").value_or(Block::Air);
+
     result.pieces = static_cast<int>(pieces.size());
     for (const Piece& piece : pieces) {
+        int pieceBaseY = oy + piece.y;
+        if (hasTerrain && !piece.terrainMatching) {
+            const int x0 = ox + piece.box.x0, x1 = ox + piece.box.x1;
+            const int z0 = oz + piece.box.z0, z1 = oz + piece.box.z1;
+            const int xm = (x0 + x1) / 2, zm = (z0 + z1) / 2;
+            std::array<int, 5> samples = {
+                spec.firstFreeHeight(x0, z0),
+                spec.firstFreeHeight(x1, z0),
+                spec.firstFreeHeight(x0, z1),
+                spec.firstFreeHeight(x1, z1),
+                spec.firstFreeHeight(xm, zm),
+            };
+            std::sort(samples.begin(), samples.end());
+            pieceBaseY = std::max(samples[2], kSeaLevel);
+        }
+
         for (const StructureTemplate::Block& block : piece.templ->blocks) {
             int lx = block.x, lz = block.z;
             const int ly = block.y;
             rotatePosition(lx, lz, piece.templ->size, piece.rotation);
-            const int wx = ox + piece.x + lx, wy = oy + piece.y + ly, wz = oz + piece.z + lz;
+            const int wx = ox + piece.x + lx;
+            const int wz = oz + piece.z + lz;
             const std::string& stateText = piece.templ->palette[block.palette];
+            if (stateText.rfind("minecraft:structure_void", 0) == 0) continue;
             Block state;
             if (stateText.rfind("minecraft:jigsaw", 0) == 0) {
                 // A jigsaw block is never placed: the game's jigsaw_replacement processor puts the block entity's final
@@ -555,8 +593,42 @@ JigsawResult buildJigsaw(const JigsawSpec& spec, const std::string& dataRoot, co
                     break;
                 }
             }
-            if (state == Block::Air) continue;
-            result.blocks.push_back(PlacedStructureBlock{wx, wy, wz, state});
+
+            if (hasTerrain && piece.terrainMatching) {
+                if (state == Block::Air) continue;
+                const int colGround = spec.firstFreeHeight(wx, wz);
+                const bool overWater = colGround < kSeaLevel;
+                const int roadBaseY = overWater ? kSeaLevel : colGround;
+                const int wy = roadBaseY + ly;
+                if (overWater && ly == 0 && bridgeBlock != Block::Air) {
+                    const std::string_view bname = registry.type(state).name;
+                    if (bname == "dirt_path" || bname == "grass_block" || bname == "coarse_dirt" || bname == "gravel") {
+                        state = bridgeBlock;
+                    }
+                }
+                result.blocks.push_back(PlacedStructureBlock{wx, wy, wz, state});
+                if (ly == 0 && piece.templ->size[1] <= 1) {
+                    // Keep walking headroom above 1-block-tall terrain-matched streets clear of overhanging slope dirt.
+                    result.blocks.push_back(PlacedStructureBlock{wx, wy + 1, wz, Block::Air});
+                    result.blocks.push_back(PlacedStructureBlock{wx, wy + 2, wz, Block::Air});
+                }
+            } else {
+                const int wy = pieceBaseY + ly;
+                if (state == Block::Air) {
+                    if (hasTerrain) result.blocks.push_back(PlacedStructureBlock{wx, wy, wz, Block::Air});
+                    continue;
+                }
+                result.blocks.push_back(PlacedStructureBlock{wx, wy, wz, state});
+                if (hasTerrain && ly == 0 && foundationBlock != Block::Air) {
+                    const int colGround = spec.firstFreeHeight(wx, wz);
+                    if (wy > colGround + 1) {
+                        const int stopY = std::max(colGround, wy - 16);
+                        for (int fy = wy - 1; fy >= stopY; --fy) {
+                            result.blocks.push_back(PlacedStructureBlock{wx, fy, wz, foundationBlock});
+                        }
+                    }
+                }
+            }
         }
     }
     return result;

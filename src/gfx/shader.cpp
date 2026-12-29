@@ -1,4 +1,5 @@
 #include "falcon/gfx/shader.hpp"
+#include "falcon/gfx/gfx_backend.hpp"
 
 #include <cctype>
 #include <cstdlib>
@@ -103,18 +104,316 @@ std::string adaptTo140(const char* source, bool vertex, std::vector<Binding>& at
     return out;
 }
 
+// Translates desktop GLSL 330 core shaders to OpenGL ES 3.00 (`#version 300 es`) for Android.
+// GLSL ES 3.00 requires `#version 300 es` to be the very first line (no preceding comments)
+// and requires explicit default precision qualifiers for floats, ints, and sampler types.
+std::string adaptTo300Es(const char* source) {
+    std::string out;
+    out.reserve(std::strlen(source) + 256);
+    out += "#version 300 es\n";
+    out += "precision highp float;\n";
+    out += "precision highp int;\n";
+    out += "precision highp sampler2D;\n";
+    out += "precision highp sampler2DArray;\n";
+    out += "precision highp sampler3D;\n";
+    out += "precision highp samplerCube;\n";
+    out += "precision highp sampler2DShadow;\n";
+
+    const char* p = source;
+    bool strippedVersion = false;
+    while (*p != '\0') {
+        const char* nl = std::strchr(p, '\n');
+        std::string line(p, nl != nullptr ? static_cast<std::size_t>(nl - p) : std::strlen(p));
+        p = nl != nullptr ? nl + 1 : p + std::strlen(p);
+
+        std::size_t start = 0;
+        while (start < line.size() && (line[start] == ' ' || line[start] == '\t' || line[start] == '\r')) ++start;
+        if (!strippedVersion && line.compare(start, 8, "#version") == 0) {
+            strippedVersion = true;
+            continue;
+        }
+        // Strip leading single-line comments before #version (e.g., "// vk: gui.vert") cleanly.
+        if (!strippedVersion && line.compare(start, 2, "//") == 0) {
+            continue;
+        }
+        out += line;
+        if (nl != nullptr) out += '\n';
+    }
+    return out;
+}
+
+std::string stripUniformInitializers(const std::string& line, bool& inUniformInit, int& parenDepth) {
+    // GLSL ES 3.00 forbids initializers on `uniform` declarations (Mali S0052).
+    // Handles single-line, multi-declarator (`uniform float a = 0.0, b = 1.0;`),
+    // nested constructors (`uniform vec3 c = vec3(1.0, 2.0, 3.0);`), and multi-line initializers.
+    std::string out;
+    out.reserve(line.size());
+    std::size_t i = 0;
+    const std::size_t n = line.size();
+    while (i < n) {
+        if (i + 1 < n && line[i] == '/' && line[i + 1] == '/') {
+            out.append(line, i, n - i);
+            break;
+        }
+        if (i + 1 < n && line[i] == '/' && line[i + 1] == '*') {
+            const std::size_t close = line.find("*/", i + 2);
+            if (close == std::string::npos) {
+                out.append(line, i, n - i);
+                break;
+            }
+            if (!inUniformInit) out.append(line, i, close + 2 - i);
+            i = close + 2;
+            continue;
+        }
+        const char c = line[i];
+        if (inUniformInit) {
+            if (c == '(' || c == '[' || c == '{') {
+                ++parenDepth;
+            } else if (c == ')' || c == ']' || c == '}') {
+                if (parenDepth > 0) --parenDepth;
+            } else if (parenDepth == 0 && (c == ',' || c == ';')) {
+                inUniformInit = false;
+                out += c;
+            }
+            ++i;
+            continue;
+        }
+        if (c == '=') {
+            // Trim trailing spaces before '='
+            while (!out.empty() && (out.back() == ' ' || out.back() == '\t')) out.pop_back();
+            inUniformInit = true;
+            parenDepth = 0;
+            ++i;
+            continue;
+        }
+        out += c;
+        ++i;
+    }
+    return out;
+}
+
+std::string rewriteUnsizedArrayConstructors(const std::string& text) {
+    // Desktop GLSL 4.30 allows `vec2[](a, b, c)`, whereas GLSL ES 3.00 requires explicit size `vec2[3](a, b, c)`.
+    std::string out;
+    out.reserve(text.size() + 16);
+    std::size_t i = 0;
+    const std::size_t n = text.size();
+    while (i < n) {
+        // Look for `[](` preceded by an identifier (type name)
+        if (i + 2 < n && text[i] == '[' && text[i + 1] == ']' && text[i + 2] == '(' &&
+            !out.empty() && (std::isalnum(static_cast<unsigned char>(out.back())) || out.back() == '_')) {
+            // Count top-level comma-separated elements inside `(...)`
+            int depth = 1;
+            int count = 0;
+            bool hasContent = false;
+            std::size_t j = i + 3;
+            while (j < n && depth > 0) {
+                if (j + 1 < n && text[j] == '/' && text[j + 1] == '/') {
+                    while (j < n && text[j] != '\n') ++j;
+                    continue;
+                }
+                if (j + 1 < n && text[j] == '/' && text[j + 1] == '*') {
+                    const std::size_t close = text.find("*/", j + 2);
+                    j = close == std::string::npos ? n : close + 2;
+                    continue;
+                }
+                const char c = text[j];
+                if (c == '(' || c == '[' || c == '{') {
+                    ++depth;
+                    hasContent = true;
+                } else if (c == ')' || c == ']' || c == '}') {
+                    --depth;
+                } else if (depth == 1 && c == ',') {
+                    ++count;
+                } else if (depth == 1 && c != ' ' && c != '\t' && c != '\r' && c != '\n') {
+                    hasContent = true;
+                }
+                ++j;
+            }
+            if (depth == 0 && hasContent) {
+                out += '[';
+                out += std::to_string(count + 1);
+                out += "](";
+                i += 3;
+                continue;
+            }
+        }
+        out += text[i++];
+    }
+    return out;
+}
+
+bool containsWord(const std::string& line, const char* word) {
+    const std::size_t wlen = std::strlen(word);
+    for (std::size_t p = line.find(word); p != std::string::npos; p = line.find(word, p + wlen)) {
+        const bool leftOk = p == 0 || (!std::isalnum(static_cast<unsigned char>(line[p - 1])) && line[p - 1] != '_');
+        const std::size_t after = p + wlen;
+        const bool rightOk = after >= line.size() || (!std::isalnum(static_cast<unsigned char>(line[after])) && line[after] != '_');
+        if (leftOk && rightOk) return true;
+    }
+    return false;
+}
+
+void stripWord(std::string& line, const char* word) {
+    const std::size_t wlen = std::strlen(word);
+    for (std::size_t p = line.find(word); p != std::string::npos; p = line.find(word, p)) {
+        const bool leftOk = p == 0 || (!std::isalnum(static_cast<unsigned char>(line[p - 1])) && line[p - 1] != '_');
+        const std::size_t after = p + wlen;
+        const bool rightOk = after >= line.size() || (!std::isalnum(static_cast<unsigned char>(line[after])) && line[after] != '_');
+        if (leftOk && rightOk) {
+            line.erase(p, wlen);
+        } else {
+            p = after;
+        }
+    }
+}
+
+void stripLayoutQualifierKey(std::string& line, const char* key) {
+    const std::size_t klen = std::strlen(key);
+    const std::size_t lp = line.find("layout");
+    if (lp == std::string::npos) return;
+    const std::size_t open = line.find('(', lp);
+    const std::size_t close = open != std::string::npos ? line.find(')', open) : std::string::npos;
+    if (open == std::string::npos || close == std::string::npos) return;
+    std::string inner = line.substr(open + 1, close - open - 1);
+    const std::size_t bp = inner.find(key);
+    if (bp == std::string::npos) return;
+    std::size_t bEnd = bp + klen;
+    while (bEnd < inner.size() && inner[bEnd] != ',') ++bEnd;
+    if (bEnd < inner.size() && inner[bEnd] == ',') ++bEnd;
+    std::size_t bStart = bp;
+    while (bStart > 0 && (inner[bStart - 1] == ' ' || inner[bStart - 1] == '\t' || inner[bStart - 1] == ',')) --bStart;
+    inner.erase(bStart, bEnd - bStart);
+    while (!inner.empty() && (inner.front() == ' ' || inner.front() == '\t' || inner.front() == ',')) inner.erase(inner.begin());
+    while (!inner.empty() && (inner.back() == ' ' || inner.back() == '\t' || inner.back() == ',')) inner.pop_back();
+    if (inner.empty()) {
+        line.erase(lp, close - lp + 1);
+    } else {
+        line.replace(open + 1, close - open - 1, inner);
+    }
+}
+
+std::string adaptShaderPackTo300Es(const std::string& source, bool isVertex) {
+    // Sanitization for strict GLSL ES 3.00 drivers (Mali, Adreno, PowerVR):
+    //  - Promote `#version ...` to `#version 300 es` with full highp precision defaults
+    //  - Strip desktop `#extension GL_ARB_*` / `GL_EXT_gpu_shader4` / `GL_NV_*` / `GL_AMD_*` directives
+    //  - Strip `noperspective` and `precise` qualifiers (invalid in GLSL ES 3.00)
+    //  - Strip `binding = N` inside layout(...) qualifiers (and `location = N` on uniform lines)
+    //  - Strip `uniform` variable initializers (forbidden in GLSL ES 3.00 -> Mali S0052)
+    //  - Rewrite desktop GLSL 4.30 unsized array constructors `T[](...)` -> `T[N](...)`
+    std::string out;
+    out.reserve(source.size() + 384);
+    out += "#version 300 es\n"
+           "precision highp float;\n"
+           "precision highp int;\n"
+           "precision highp sampler2D;\n"
+           "precision highp sampler2DArray;\n"
+           "precision highp sampler3D;\n"
+           "precision highp samplerCube;\n"
+           "precision highp sampler2DShadow;\n"
+           "precision highp isampler2D;\n"
+           "precision highp usampler2D;\n";
+
+    bool inUniformInit = false;
+    int uniformParenDepth = 0;
+
+    std::size_t pos = 0;
+    while (pos < source.size()) {
+        const std::size_t end = source.find('\n', pos);
+        const std::size_t lineEnd = end == std::string::npos ? source.size() : end;
+        std::string line = source.substr(pos, lineEnd - pos);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+
+        // Find first non-whitespace
+        std::size_t first = 0;
+        while (first < line.size() && (line[first] == ' ' || line[first] == '\t')) ++first;
+
+        bool skipLine = false;
+        if (first < line.size() && line[first] == '#') {
+            std::size_t d = first + 1;
+            while (d < line.size() && (line[d] == ' ' || line[d] == '\t')) ++d;
+            if (line.compare(d, 7, "version") == 0) {
+                skipLine = true;
+            } else if (line.compare(d, 9, "extension") == 0) {
+                // Keep only GLES-valid OES/EXT extensions; drop desktop ARB/NV/ATI/AMD/INTEL/gpu_shader4 extensions
+                if (line.find("GL_ARB_") != std::string::npos ||
+                    line.find("GL_EXT_gpu_shader4") != std::string::npos ||
+                    line.find("GL_EXT_shader_texture_lod") != std::string::npos ||
+                    line.find("GL_EXT_texture_array") != std::string::npos ||
+                    line.find("GL_EXT_geometry_shader4") != std::string::npos ||
+                    line.find("GL_NV_") != std::string::npos ||
+                    line.find("GL_ATI_") != std::string::npos ||
+                    line.find("GL_AMD_") != std::string::npos ||
+                    line.find("GL_INTEL_") != std::string::npos ||
+                    line.find("GL_KHR_") != std::string::npos) {
+                    skipLine = true;
+                }
+            }
+        }
+
+        if (!skipLine) {
+            stripWord(line, "noperspective");
+            stripWord(line, "precise");
+
+            // Strip `binding = N` from `layout(...)` qualifiers (unsupported in GLSL ES 3.00)
+            const bool isUniformDecl = containsWord(line, "uniform");
+            if (line.find("layout") != std::string::npos) {
+                stripLayoutQualifierKey(line, "binding");
+                if (isUniformDecl) {
+                    stripLayoutQualifierKey(line, "location");
+                }
+            }
+
+            // Strip `uniform` variable initializers (forbidden in GLSL ES 3.00; e.g. Mali S0052)
+            // Skip `#` preprocessor lines and uniform interface blocks (`uniform Foo { ... }`).
+            if (inUniformInit || (isUniformDecl && (first >= line.size() || line[first] != '#') && line.find('{') == std::string::npos && line.find('=') != std::string::npos)) {
+                line = stripUniformInitializers(line, inUniformInit, uniformParenDepth);
+            }
+
+            // Replace desktop `gl_ClipDistance` assignments in vertex shaders if present
+            if (isVertex && line.find("gl_ClipDistance") != std::string::npos) {
+                out += "// stripped gl_ClipDistance for GLES3\n";
+                pos = end == std::string::npos ? source.size() : end + 1;
+                continue;
+            }
+
+            out += line;
+            out += '\n';
+        }
+
+        pos = end == std::string::npos ? source.size() : end + 1;
+    }
+    return rewriteUnsizedArrayConstructors(out);
+}
+
 }  // namespace
+
+std::string adaptShaderSourceForContext(const std::string& source, bool isVertex) {
+    const GraphicsApi activeApi = gfxActiveApi();
+    const bool isOpenGl = (activeApi == GraphicsApi::OpenGL || activeApi == GraphicsApi::OpenGL31);
+    if (gl::glslVersion() == 300 && isOpenGl) {
+        return adaptShaderPackTo300Es(source, isVertex);
+    }
+    return source;
+}
 
 ShaderProgram::ShaderProgram(const char* name, const char* vertexSource,
                              const char* fragmentSource) {
-    std::string vertex140, fragment140;
+    std::string vertexAdapted, fragmentAdapted;
     std::vector<Binding> attribs, fragOuts, unused;
-    const bool legacy = gl::glslVersion() < 330;
-    if (legacy) {
-        vertex140 = adaptTo140(vertexSource, true, attribs, unused);
-        fragment140 = adaptTo140(fragmentSource, false, unused, fragOuts);
-        vertexSource = vertex140.c_str();
-        fragmentSource = fragment140.c_str();
+    const GraphicsApi activeApi = gfxActiveApi();
+    const bool isOpenGl = (activeApi == GraphicsApi::OpenGL || activeApi == GraphicsApi::OpenGL31);
+    const int ver = gl::glslVersion();
+    if (ver == 300 && isOpenGl) {
+        vertexAdapted = adaptTo300Es(vertexSource);
+        fragmentAdapted = adaptTo300Es(fragmentSource);
+        vertexSource = vertexAdapted.c_str();
+        fragmentSource = fragmentAdapted.c_str();
+    } else if (ver < 330 && isOpenGl) {
+        vertexAdapted = adaptTo140(vertexSource, true, attribs, unused);
+        fragmentAdapted = adaptTo140(fragmentSource, false, unused, fragOuts);
+        vertexSource = vertexAdapted.c_str();
+        fragmentSource = fragmentAdapted.c_str();
     }
     const gl::GLuint vs = compile(gl::VERTEX_SHADER, vertexSource, name);
     const gl::GLuint fs = compile(gl::FRAGMENT_SHADER, fragmentSource, name);

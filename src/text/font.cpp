@@ -6,6 +6,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <stdexcept>
 
@@ -17,39 +18,57 @@ class FontLoader {
 public:
     FontLoader(const ResourceManager& resources, FontData& font) : resources_(resources), font_(font) {}
 
-    void loadDefinition(const std::string& name, int depth) {
-        if (depth > 8) throw std::runtime_error("font reference nesting is too deep at " + name);
-        const ResourceLocation loc("minecraft", "font/" + name + ".json");
-        const auto text = resources_.readText(loc);
-        if (!text) throw std::runtime_error("missing font definition " + loc.toString());
-        const json def = json::parse(*text, nullptr, /*allow_exceptions=*/false);
-        if (!def.is_object() || !def.contains("providers")) {
-            throw std::runtime_error("malformed font definition " + loc.toString());
+    void loadDefinition(const ResourceLocation& id, int depth) {
+        if (depth > 8) {
+            font_.warnings.push_back("font reference nesting is too deep at " + id.toString());
+            return;
+        }
+        const ResourceLocation loc(id.ns, "font/" + id.path + ".json");
+        // Vanilla Minecraft merges font/<name>.json across every resource pack in the stack (highest priority first),
+        // so a server or user pack that defines only custom icon glyphs in minecraft:font/default.json layers on top of
+        // the base ASCII/Unicode providers instead of wiping out all normal text.
+        const std::vector<std::string> texts = resources_.readAllText(loc);
+        if (texts.empty()) {
+            if (depth == 0) throw std::runtime_error("missing font definition " + loc.toString());
+            font_.warnings.push_back("missing referenced font definition " + loc.toString());
+            return;
         }
 
-        for (const json& provider : def["providers"]) {
-            if (!filterAllows(provider)) continue;
-            const std::string type = provider.value("type", "");
-            if (type == "reference") {
-                loadDefinition(ResourceLocation::parse(provider.at("id").get<std::string>()).path,
-                               depth + 1);
-            } else if (type == "space") {
-                loadSpace(provider);
-            } else if (type == "bitmap") {
-                loadBitmap(provider);
-            } else if (type == "unihex") {
-                loadUnihex(provider);
-            } else {
-                font_.warnings.push_back("font provider '" + type + "' in " + loc.toString() +
-                                         " is not supported yet");
+        bool anyLoaded = false;
+        for (auto it = texts.rbegin(); it != texts.rend(); ++it) {
+            const json def = json::parse(*it, nullptr, /*allow_exceptions=*/false, /*ignore_comments=*/true);
+            if (!def.is_object() || !def.contains("providers") || !def["providers"].is_array()) {
+                font_.warnings.push_back("malformed font definition in " + loc.toString());
+                continue;
             }
+            anyLoaded = true;
+            for (const json& provider : def["providers"]) {
+                if (!provider.is_object() || !filterAllows(provider)) continue;
+                const std::string type = provider.value("type", "");
+                if (type == "reference") {
+                    const std::string refId = provider.value("id", "");
+                    if (!refId.empty()) loadDefinition(ResourceLocation::parse(refId), depth + 1);
+                } else if (type == "space") {
+                    loadSpace(provider);
+                } else if (type == "bitmap") {
+                    loadBitmap(provider);
+                } else if (type == "unihex") {
+                    loadUnihex(provider);
+                } else if (!type.empty()) {
+                    font_.warnings.push_back("font provider '" + type + "' in " + loc.toString() +
+                                             " is not supported yet");
+                }
+            }
+        }
+        if (!anyLoaded && depth == 0) {
+            throw std::runtime_error("malformed font definition " + loc.toString());
         }
     }
 
 private:
     // Font options are all off by default ("uniform": false, "jp": false).
     static bool filterAllows(const json& provider) {
-        if (!provider.contains("filter")) return true;
+        if (!provider.contains("filter") || !provider["filter"].is_object()) return true;
         for (const auto& [option, wanted] : provider["filter"].items()) {
             (void)option;
             if (wanted.is_boolean() && wanted.get<bool>()) return false;
@@ -62,18 +81,23 @@ private:
     }
 
     void loadSpace(const json& provider) {
-        for (const auto& [chars, advance] : provider.at("advances").items()) {
+        const auto advIt = provider.find("advances");
+        if (advIt == provider.end() || !advIt->is_object()) return;
+        for (const auto& [chars, advance] : advIt->items()) {
+            if (!advance.is_number()) continue;
             const auto cps = decodeUtf8(chars);
             if (cps.empty()) continue;
             Glyph g;
-            g.advance = advance.get<int>();
+            g.advance = static_cast<int>(std::lround(advance.get<double>()));
             addGlyph(cps.front(), g);
         }
     }
 
     // Keeps the Unifont .zip (nothing is decoded until a character needs it) and its size overrides.
     void loadUnihex(const json& provider) {
-        const ResourceLocation file = ResourceLocation::parse(provider.at("hex_file").get<std::string>());
+        const std::string hexPath = provider.value("hex_file", "");
+        if (hexPath.empty()) return;
+        const ResourceLocation file = ResourceLocation::parse(hexPath);
         auto bytes = resources_.readBytes(file);
         if (!bytes) {
             font_.warnings.push_back("missing unihex file " + file.toString());
@@ -81,34 +105,47 @@ private:
         }
         FontData::UnihexProvider spec;
         spec.zip = std::make_shared<const std::vector<unsigned char>>(std::move(*bytes));
-        if (provider.contains("size_overrides")) {
+        if (provider.contains("size_overrides") && provider["size_overrides"].is_array()) {
             for (const json& o : provider["size_overrides"]) {
-                const auto from = decodeUtf8(o.at("from").get<std::string>());
-                const auto to = decodeUtf8(o.at("to").get<std::string>());
+                if (!o.is_object()) continue;
+                const auto from = decodeUtf8(o.value("from", ""));
+                const auto to = decodeUtf8(o.value("to", ""));
                 if (from.empty() || to.empty()) continue;
-                spec.overrides.push_back({from.front(), to.front(), o.at("left").get<int>(), o.at("right").get<int>()});
+                spec.overrides.push_back({from.front(), to.front(), o.value("left", 0), o.value("right", 0)});
             }
         }
         font_.unihex.push_back(std::move(spec));
     }
 
     void loadBitmap(const json& provider) {
-        const ResourceLocation file = ResourceLocation::parse(provider.at("file").get<std::string>());
+        const std::string fileStr = provider.value("file", "");
+        if (fileStr.empty()) return;
+        const ResourceLocation file = ResourceLocation::parse(fileStr);
         const ResourceLocation texLoc(file.ns, "textures/" + file.path);
         const auto bytes = resources_.readBytes(texLoc);
-        if (!bytes) throw std::runtime_error("missing font texture " + texLoc.toString());
+        if (!bytes) {
+            font_.warnings.push_back("missing font texture " + texLoc.toString());
+            return;
+        }
         auto decoded = decodePng(*bytes);
-        if (!decoded) throw std::runtime_error("cannot decode font texture " + texLoc.toString());
+        if (!decoded || decoded->empty()) {
+            font_.warnings.push_back("cannot decode font texture " + texLoc.toString());
+            return;
+        }
+        const auto charsIt = provider.find("chars");
+        if (charsIt == provider.end() || !charsIt->is_array()) return;
 
         const int imageIndex = static_cast<int>(font_.images.size());
         font_.images.push_back(std::move(*decoded));
         const Image* image = &font_.images.back();  // read below before anything else is pushed
 
-        const int ascent = provider.at("ascent").get<int>();
+        const int ascent = provider.value("ascent", 7);
         const int height = provider.value("height", 8);
 
         std::vector<std::vector<char32_t>> rows;
-        for (const json& row : provider.at("chars")) rows.push_back(decodeUtf8(row.get<std::string>()));
+        for (const json& row : *charsIt) {
+            if (row.is_string()) rows.push_back(decodeUtf8(row.get<std::string>()));
+        }
         if (rows.empty() || rows.front().empty()) return;
 
         const int columns = static_cast<int>(rows.front().size());
@@ -318,7 +355,7 @@ Font& Font::operator=(Font&&) noexcept = default;
 
 FontData Font::prepare(const ResourceManager& resources, const std::string& name) {
     FontData data;
-    FontLoader(resources, data).loadDefinition(name, 0);
+    FontLoader(resources, data).loadDefinition(ResourceLocation::parse(name), 0);
     return data;
 }
 

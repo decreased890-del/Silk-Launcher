@@ -1,4 +1,5 @@
-﻿#include "falcon/net/multiplayer_client.hpp"
+#include "falcon/net/multiplayer_client.hpp"
+#include "falcon/net/server_pinger.hpp"
 #include "falcon/world/boat.hpp"
 #include "falcon/util/log.hpp"
 
@@ -91,7 +92,17 @@ bool skipBlockEntities(Reader& r) {
         r.u8();      // the x and z of the block, four bits each
         r.i16();     // y
         r.varint();  // the type of the block entity
-        if (r.boolean()) (void)readNetworkNbt(r);
+        // OPTIONAL_COMPOUND_TAG on ClientboundLevelChunkPacketData$BlockEntityInfo uses FriendlyByteBuf.writeNbt
+        // (0x00 for null, 0x0A + compound payload when present — no leading boolean). Also tolerate a boolean-prefixed
+        // 0x01 0x0A form if a server/proxy wraps it with ByteBufCodecs.optional.
+        if (r.left() == 0) {
+            r.ok = false;
+            return false;
+        }
+        if (*r.here() == 0x01 && r.left() >= 2 && r.here()[1] == 0x0A) {
+            r.u8();  // consume optional-present boolean
+        }
+        (void)readNetworkNbt(r);
     }
     return r.ok;
 }
@@ -211,7 +222,7 @@ bool MultiplayerClient::start(const std::string& host, int port, const std::stri
         for (std::size_t i = 0; i < selfId_.size(); ++i) selfId_[i] = static_cast<std::uint8_t>(0x46 + i * 7 + (i < username.size() ? username[i] : 0));
     }
     Writer hello;
-    hello.varint(kProtocolVersion);
+    hello.varint(falcon::activeProtocolVersion());
     hello.string(host);
     hello.u8(port >> 8);
     hello.u8(port);
@@ -359,6 +370,7 @@ void MultiplayerClient::pump(RemoteHandler& h) {
     checkChunkBatch();  // (a batch whose chunk_batch_finished never came must not stop the stream for good)
     Packet p;
     int budget = 4000;
+    const auto pumpStart = std::chrono::steady_clock::now();
     while (phase_ != Phase::Closed && budget-- > 0 && connection_.poll(p)) {
         lastPacket_ = std::chrono::steady_clock::now();
         const Phase before = phase_;
@@ -374,6 +386,7 @@ void MultiplayerClient::pump(RemoteHandler& h) {
             std::fprintf(stderr, "[falcon] packet %d of the %s phase threw: %s\n", p.id, where, e.what());
             fail(std::string("Falcon could not deal with a packet from the server (number ") + std::to_string(p.id) + " in the " + where + " phase: " + e.what() + ")", &h);
         }
+        if ((budget & 15) == 0 && std::chrono::steady_clock::now() - pumpStart >= std::chrono::milliseconds(16)) break;
     }
     // A resource pack that finished downloading is put on the stack here, and the server is told what became of it (a required one that could
     // not be had ends the connection, as it does in the game).
@@ -414,7 +427,7 @@ void MultiplayerClient::startEncryption(Reader& r, RemoteHandler& h) {
         return;
     }
     if (authenticate && account_.accessToken.empty()) {
-        fail("this server checks accounts (online mode): start Falcon from the Falcon Launcher, which signs in with your Minecraft account", &h);
+        fail("this server checks accounts (online mode): sign in with a Microsoft or Ely.by account in Silk Launcher", &h);
         return;
     }
     if (!randomBytes(exchange_.secret, sizeof exchange_.secret)) {
@@ -422,18 +435,18 @@ void MultiplayerClient::startEncryption(Reader& r, RemoteHandler& h) {
         return;
     }
     const std::string hash = sessionHash(serverId, Bytes(exchange_.secret, exchange_.secret + sizeof exchange_.secret), exchange_.publicKey);
-    const std::string token = account_.accessToken, profile = account_.profileId;
+    const std::string token = account_.accessToken, profile = account_.profileId, sessionServer = account_.sessionServer;
     falcon::log::line("join: the server asked for the connection to be encrypted (public key %zu bytes, challenge %zu bytes, %s)\n", exchange_.publicKey.size(), exchange_.challenge.size(),
-                      authenticate ? "it checks accounts with Minecraft's session server" : "it does not check accounts");
+                      authenticate ? (sessionServer.empty() ? "it checks accounts with Minecraft's session server" : "it checks accounts with the custom session server") : "it does not check accounts");
     // (a test of the exchange against a server of a test rig, where there is no session to join: the server will then say that the name could not be verified)
     const bool skipJoin = std::getenv("FALCON_TEST_SKIP_SESSION_JOIN") != nullptr;
-    joinResult_ = std::async(std::launch::async, [authenticate, skipJoin, token, profile, hash]() -> std::string {
+    joinResult_ = std::async(std::launch::async, [authenticate, skipJoin, token, profile, hash, sessionServer]() -> std::string {
         if (!authenticate || skipJoin) return {};
         std::string error;
-        if (joinSession(token, profile, hash, error)) return {};
-        return error.empty() ? "Minecraft's session server refused the sign-in" : error;
+        if (joinSession(token, profile, hash, error, sessionServer)) return {};
+        return error.empty() ? "the session server refused the sign-in" : error;
     });
-    if (authenticate && !token.empty()) {  // the key that signs chat is fetched meanwhile
+    if (authenticate && !token.empty() && sessionServer.empty()) {  // Mojang chat signing keys (not used on custom Yggdrasil servers like Ely.by)
         keysResult_ = std::async(std::launch::async, [token, profile]() {
             KeysResult result;
             result.ok = fetchChatKeys(token, profile, result.keys, result.error);
@@ -834,16 +847,16 @@ StyledText MultiplayerClient::decoratedName(const std::string& name) const {
     const TeamInfo* team = teamOfPlayer(name);
     StyledText out;
     if (team == nullptr) {
-        out.push_back(TextSpan{name});
+        appendLegacyStyled(name, TextSpan{}, out);
         return out;
     }
     out = team->prefix;
-    TextSpan span{name};
+    TextSpan span;
     if (team->color >= 0 && team->color < 16) {
         span.rgb = formattingColor(team->color);
         span.hasColor = true;
     }
-    out.push_back(std::move(span));
+    appendLegacyStyled(name, span, out);
     out.insert(out.end(), team->suffix.begin(), team->suffix.end());
     return out;
 }
@@ -1056,7 +1069,7 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             const int levels = r.varint();
             for (int i = 0; i < levels && r.ok && i < 1024; ++i) (void)r.string();
             r.varint();   // the most players
-            r.varint();   // the chunk radius
+            const int loginChunkRadius = r.varint();   // the chunk radius
             r.varint();   // the simulation distance
             r.boolean();
             r.boolean();
@@ -1070,6 +1083,7 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
                 joinStage_ = JoinStage{};
             }
             clearWorld(h);
+            if (r.ok && loginChunkRadius >= 0) serverChunkRadius_ = std::min(loginChunkRadius, 128);
             // ServerboundClientInformationPacket again, now that the player is in the world: the configuration phase's copy is what
             // a server keeps for the player it is about to create, and this one is what tells it the client's view distance for the
             // world it is in (it is what the client's own option is; the server sizes the chunks it streams from it).
@@ -1120,8 +1134,20 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             ack.f32(now.yaw);
             ack.f32(now.pitch);
             connection_.send(0, ack.data);
+            // Vanilla ClientPacketListener.handleMovePlayer also follows immediately with PosRot (packet 31, onGround=false)
+            // so Paper/Grim/ViaVersion servers exit awaitingPositionFromClient immediately instead of rubberbanding/freezing movement.
+            Writer confirm;
+            confirm.f64(now.x);
+            confirm.f64(now.y);
+            confirm.f64(now.z);
+            confirm.f32(now.yaw);
+            confirm.f32(now.pitch);
+            confirm.u8(0);
+            connection_.send(31, confirm.data);
             last_ = now;
             haveLast_ = true;
+            lastOnGround_ = false;
+            lastHorizontal_ = false;
             positionReminder_ = 0;
             break;
         }
@@ -1774,7 +1800,7 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             break;
         }
         // The scoreboard: what a server's sidebar, its hearts and numbers
-        // and its per-player scores are made of. Everything after the part that is shown (the criteria, the render type, a number format) is left unread.
+        // and its per-player scores are made of, including modern 1.20.3+ / 26.3 optional display components and number formats.
         case 108: {  // set_objective: the name, then the method (0 add, 2 change, 1 remove)
             const std::string name = r.string();
             const int method = r.u8();
@@ -1785,9 +1811,31 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             }
             ObjectiveInfo& objective = objectives_[name];
             objective.display = readComponent(r);
+            (void)r.varint();  // renderType (0=integer, 1=hearts)
+            objective.numberFormat = ScoreNumberFormat{};
+            if (r.ok && r.left() > 0 && r.boolean()) {
+                const int fmtType = r.varint();
+                if (fmtType == 0) {
+                    objective.numberFormat.kind = ScoreNumberFormat::Kind::Blank;
+                } else if (fmtType == 1) {
+                    objective.numberFormat.kind = ScoreNumberFormat::Kind::Styled;
+                    NbtTag styleTag = readNetworkNbt(r);
+                    if (styleTag.type == NbtTag::Type::Compound) {
+                        NbtTag dummy;
+                        dummy.type = NbtTag::Type::String;
+                        dummy.text = "0";
+                        styleTag.fields.emplace_back("text", std::move(dummy));
+                        const StyledText styled = componentToStyled(styleTag);
+                        if (!styled.empty()) objective.numberFormat.style = styled.front();
+                    }
+                } else if (fmtType == 2) {
+                    objective.numberFormat.kind = ScoreNumberFormat::Kind::Fixed;
+                    objective.numberFormat.fixed = readComponent(r);
+                }
+            }
             break;
         }
-        case 112: {  // set_score: the owner, the objective, the value
+        case 112: {  // set_score: the owner, the objective, the value, optional display component, optional number format
             const std::string owner = r.string();
             const std::string objective = r.string();
             const long value = r.varint();
@@ -1795,6 +1843,36 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             ScoreEntry& score = objectives_[objective].scores[owner];
             score.owner = owner;
             score.value = value;
+            score.hasDisplay = false;
+            score.display.clear();
+            score.numberFormat = ScoreNumberFormat{};
+            if (r.left() > 0) {
+                const bool hasDisplay = r.boolean();
+                if (hasDisplay && r.ok) {
+                    score.display = readComponent(r);
+                    score.hasDisplay = true;
+                }
+                if (r.ok && r.left() > 0 && r.boolean()) {
+                    const int fmtType = r.varint();
+                    if (fmtType == 0) {
+                        score.numberFormat.kind = ScoreNumberFormat::Kind::Blank;
+                    } else if (fmtType == 1) {
+                        score.numberFormat.kind = ScoreNumberFormat::Kind::Styled;
+                        NbtTag styleTag = readNetworkNbt(r);
+                        if (styleTag.type == NbtTag::Type::Compound) {
+                            NbtTag dummy;
+                            dummy.type = NbtTag::Type::String;
+                            dummy.text = "0";
+                            styleTag.fields.emplace_back("text", std::move(dummy));
+                            const StyledText styled = componentToStyled(styleTag);
+                            if (!styled.empty()) score.numberFormat.style = styled.front();
+                        }
+                    } else if (fmtType == 2) {
+                        score.numberFormat.kind = ScoreNumberFormat::Kind::Fixed;
+                        score.numberFormat.fixed = readComponent(r);
+                    }
+                }
+            }
             break;
         }
         case 80: {  // reset_score: the owner, then one objective or (no objective) all of them

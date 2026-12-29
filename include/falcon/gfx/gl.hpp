@@ -281,6 +281,8 @@ void requestOpenGl31(bool on);
 [[nodiscard]] bool openGl31Mode();
 // The GLSL dialect ShaderProgram compiles: 330 on 3.3 and newer, 140 on 3.1.
 [[nodiscard]] int glslVersion();
+// Maximum layers supported by GL_TEXTURE_2D_ARRAY on the current context (queried in load()).
+[[nodiscard]] int maxArrayTextureLayers();
 
 // Resolves every entry point. Throws std::runtime_error listing any that are missing.
 void load();

@@ -98,11 +98,20 @@ int ParticleSystem::randomInt(int bound) {
 // Particle(ClientLevel, x, y, z, xSpeed, ySpeed, zSpeed): the scatter every particle the 26.3 bytecode makes through that constructor gets. The speed asked for is
 // jittered by up to 0.4 a tick on each axis (a float), made into a unit vector, given a speed of (nextFloat + nextFloat + 1) * 0.15 * 0.4 and 0.1 up.
 void ParticleSystem::scatterVelocity(double xs, double ys, double zs, double& vx, double& vy, double& vz) {
+    if (!std::isfinite(xs)) xs = 0.0;
+    if (!std::isfinite(ys)) ys = 0.0;
+    if (!std::isfinite(zs)) zs = 0.0;
     double xd = xs + static_cast<double>((random() * 2.0f - 1.0f) * 0.4f);
     double yd = ys + static_cast<double>((random() * 2.0f - 1.0f) * 0.4f);
     double zd = zs + static_cast<double>((random() * 2.0f - 1.0f) * 0.4f);
     const double speed = static_cast<double>((random() + random() + 1.0f) * 0.15f);
     const double length = std::sqrt(xd * xd + yd * yd + zd * zd);
+    if (!std::isfinite(length) || length < 1.0e-7) {
+        vx = 0.0;
+        vy = static_cast<double>(0.1f);
+        vz = 0.0;
+        return;
+    }
     vx = xd / length * speed * static_cast<double>(0.4f);
     vy = yd / length * speed * static_cast<double>(0.4f) + static_cast<double>(0.1f);
     vz = zd / length * speed * static_cast<double>(0.4f);
@@ -215,6 +224,18 @@ void ParticleSystem::refreshLight(Particle& particle) const {
 
 void ParticleSystem::push(Particle particle) {
     if (particle.sheet < 0 && particle.layer < 0) return;  // nothing to draw it with: not worth a place in the pool
+    if (!std::isfinite(particle.x) || !std::isfinite(particle.y) || !std::isfinite(particle.z) ||
+        !std::isfinite(particle.px) || !std::isfinite(particle.py) || !std::isfinite(particle.pz) ||
+        !std::isfinite(particle.vx) || !std::isfinite(particle.vy) || !std::isfinite(particle.vz) ||
+        !std::isfinite(particle.size)) {
+        static int logged = 0;
+        if (logged < 5) {
+            ++logged;
+            falcon::log::line("particles: dropped non-finite particle (pos=%.3f,%.3f,%.3f vel=%.3f,%.3f,%.3f)\n",
+                              particle.x, particle.y, particle.z, particle.vx, particle.vy, particle.vz);
+        }
+        return;
+    }
     if (particle.sheet >= 0) {
         const ParticleSprites& sheet = *sheets_[static_cast<std::size_t>(particle.sheet)];
         particle.frameCount = std::max<int>(1, static_cast<int>(sheet.frames.size()));
@@ -596,8 +617,12 @@ void ParticleSystem::tick(const Level* level) {
             p.color[1] *= 0.96f;
             p.color[2] *= 0.9f;
         }
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) ||
+            !std::isfinite(p.vx) || !std::isfinite(p.vy) || !std::isfinite(p.vz)) {
+            p.age = p.lifetime;
+        }
     }
-    std::erase_if(particles_, [](const Particle& p) { return !p.alive(); });
+    std::erase_if(particles_, [](const Particle& p) { return !p.alive() || !std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z); });
     // (What the particles put out this tick: not ticked until the next one.)
     std::vector<Child> born;
     born.swap(children_);
@@ -618,7 +643,7 @@ void ParticleSystem::tick(const Level* level) {
 void ParticleSystem::beginFrame(const Matrix4f& viewProj, const std::array<double, 3>& cameraPosition, float partialTick) {
     // The frustum the game uses to put a particle out of the picture: the camera's, pulled back three blocks (ParticleEngine.extract).
     // The lists of the last frame are finished first; a frame that never called render() leaves nothing running into the next one.
-    if (cullPending_) {
+    if (cullPending_ || cullWorker_.busy()) {
         cullWorker_.wait();
         cullPending_ = false;
     }
@@ -638,29 +663,48 @@ void ParticleSystem::beginFrame(const Matrix4f& viewProj, const std::array<doubl
 void ParticleSystem::buildOrder(const Frustum& frustum, const std::array<double, 3>& cameraPosition, float partialTick, std::vector<std::uint32_t>& alpha,
                                 std::vector<std::uint32_t>& additive) {
     const std::size_t n = particles_.size();
-    pendingOrder_.resize(n);
-    distances_.resize(n);
-    for (std::size_t i = 0; i < n; ++i) pendingOrder_[i] = static_cast<std::uint32_t>(i);
-    for (std::size_t i = 0; i < n; ++i) {
-        const Particle& p = particles_[i];
-        const double dx = p.x - cameraPosition[0], dy = p.y - cameraPosition[1], dz = p.z - cameraPosition[2];
-        distances_[i] = static_cast<float>(dx * dx + dy * dy + dz * dz);
-    }
-    std::sort(pendingOrder_.begin(), pendingOrder_.end(), [this](std::uint32_t a, std::uint32_t b) { return distances_[a] > distances_[b]; });
-    static const bool cull = std::getenv("FALCON_NO_PARTICLE_CULL") == nullptr;
     alpha.clear();
     additive.clear();
+    if (n == 0) return;
+
+    const double camX = std::isfinite(cameraPosition[0]) ? cameraPosition[0] : 0.0;
+    const double camY = std::isfinite(cameraPosition[1]) ? cameraPosition[1] : 0.0;
+    const double camZ = std::isfinite(cameraPosition[2]) ? cameraPosition[2] : 0.0;
+
+    // Sort self-contained (finite dist2, index) entries with a strict total order so NaN/non-finite
+    // values can never violate strict weak ordering in libc++ std::sort or cause out-of-bounds walks.
+    sortScratch_.resize(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        const Particle& p = particles_[i];
+        float d = 0.0f;
+        if (std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z)) {
+            const double dx = p.x - camX, dy = p.y - camY, dz = p.z - camZ;
+            const double d2 = dx * dx + dy * dy + dz * dz;
+            if (std::isfinite(d2) && d2 >= 0.0) d = static_cast<float>(std::min(d2, 1.0e30));
+        }
+        sortScratch_[i] = SortEntry{d, static_cast<std::uint32_t>(i)};
+    }
+    std::sort(sortScratch_.begin(), sortScratch_.end(), [](const SortEntry& a, const SortEntry& b) {
+        return a.dist2 != b.dist2 ? a.dist2 > b.dist2 : a.index < b.index;
+    });
+
+    static const bool cull = std::getenv("FALCON_NO_PARTICLE_CULL") == nullptr;
     alpha.reserve(n);
     additive.reserve(n);
     const float partial = std::clamp(partialTick, 0.0f, 1.0f);
-    for (const std::uint32_t index : pendingOrder_) {
+    for (const SortEntry& entry : sortScratch_) {
+        const std::uint32_t index = entry.index;
         const Particle& p = particles_[index];
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) ||
+            !std::isfinite(p.px) || !std::isfinite(p.py) || !std::isfinite(p.pz) || !std::isfinite(p.size)) {
+            continue;
+        }
         if (cull) {
             // Where it is drawn, relative to the camera, and a sphere round its quad (the billboard corners reach sqrt(2) * size from
             // its middle; the curves only ever shrink it). Particles whose quad cannot touch the view are not drawn at all.
-            const float cx = static_cast<float>(p.px + (p.x - p.px) * static_cast<double>(partial) - cameraPosition[0]);
-            const float cy = static_cast<float>(p.py + (p.y - p.py) * static_cast<double>(partial) - cameraPosition[1]);
-            const float cz = static_cast<float>(p.pz + (p.z - p.pz) * static_cast<double>(partial) - cameraPosition[2]);
+            const float cx = static_cast<float>(p.px + (p.x - p.px) * static_cast<double>(partial) - camX);
+            const float cy = static_cast<float>(p.py + (p.y - p.py) * static_cast<double>(partial) - camY);
+            const float cz = static_cast<float>(p.pz + (p.z - p.pz) * static_cast<double>(partial) - camZ);
             const float radius = p.size * 1.5f + 0.5f;
             if (!frustumContainsSphere(frustum, cx, cy, cz, radius)) continue;
         }

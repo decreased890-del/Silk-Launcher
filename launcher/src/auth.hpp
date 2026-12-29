@@ -24,6 +24,17 @@ struct MinecraftAccount {
     std::string skinUrl;      // the active skin's texture on textures.minecraft.net, empty when there is none
 };
 
+// An Ely.by Yggdrasil account (https://authserver.ely.by).
+struct ElyByAccount {
+    std::string accessToken;
+    std::string clientToken;
+    std::string uuid;     // 32 hex digits, no dashes
+    std::string name;
+    std::string skinUrl;  // from skinsystem.ely.by/textures/{name}, empty if none
+};
+
+inline constexpr const char* kElyBySessionServer = "https://authserver.ely.by/session";
+
 // The Minecraft launcher's own public client id. Microsoft knows this id as "Minecraft" and lets any program that uses it sign a player in
 // with the same page and the same redirect the official launcher uses (no Azure registration, no secret). It is the id every third-party
 // launcher without an app of its own uses; see launcher/README.md for what that does and does not mean.
@@ -63,6 +74,15 @@ public:
     [[nodiscard]] Result<MicrosoftTokens> refresh(const std::string& refreshToken);
     // Steps 2 and 3. Succeeds for an account that owns nothing too (ownsGame is false): the UI explains that, it is not a failure.
     [[nodiscard]] Result<MinecraftAccount> minecraftAccount(const std::string& microsoftAccessToken);
+
+    // Ely.by Yggdrasil auth (https://authserver.ely.by).
+    // Returns error code "elyby_2fa_required" when the account has 2FA enabled and no TOTP code was provided.
+    [[nodiscard]] Result<ElyByAccount> authenticateElyBy(const std::string& usernameOrEmail, const std::string& password,
+                                                         const std::string& totpCode, const std::string& clientToken);
+    [[nodiscard]] Result<ElyByAccount> refreshElyBy(const std::string& accessToken, const std::string& clientToken);
+    [[nodiscard]] bool validateElyBy(const std::string& accessToken, const std::string& clientToken);
+    void invalidateElyBy(const std::string& accessToken, const std::string& clientToken);
+    [[nodiscard]] std::string fetchElyBySkinUrl(const std::string& username);
 
     // Exposed for tests: what the services say when something is wrong with the Xbox account (XSTS "XErr" codes).
     [[nodiscard]] static Error describeXstsError(long long xerr);

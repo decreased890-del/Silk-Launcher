@@ -280,7 +280,12 @@ private:
     Texture2D atlas_;                             // the pictures of every particle name used so far, side by side
     int atlasX_ = 0, atlasY_ = 0, atlasRowHeight_ = 0;
     const ResourceManager* resources_ = nullptr;
+    struct SortEntry {
+        float dist2 = 0.0f;
+        std::uint32_t index = 0;
+    };
     std::vector<Particle> particles_;
+    std::vector<SortEntry> sortScratch_;          // scratch (distance, index) pairs used while the list is sorted
     std::vector<std::uint32_t> pendingOrder_;     // scratch order used while the list is sorted
     std::vector<std::uint32_t> alphaOrder_;       // the visible alpha particles, back to front
     std::vector<std::uint32_t> additiveOrder_;    // the visible additive ones

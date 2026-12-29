@@ -420,11 +420,37 @@ void createFoliage(Tree& tree, const Attachment& attachment, int foliageHeight, 
                                         cornerHoleChance);
         return;
     }
-    // poplar_foliage_placer is not ported (PoplarFoliagePlacer's rhombus rows with their cut corners and logs); the
-    // dappled forest's poplars are drawn as a round crown of the same size. No other type reaches here.
-    for (int y = offset; y >= offset - (foliageHeight + attachHeight); --y) {
-        const int r = radius + attachRadius - 1 - y;
-        placeLeavesRow(tree, Foliage::Blob, px, py, pz, r, y, doubleTrunk);
+    // minecraft:poplar_foliage_placer (Dappled Forest poplars / autumn trees): tall, slender tapered rhombus canopy
+    // with cut corners so every leaf stays well within log-support distance (<= 5 blocks) instead of flattening into a
+    // giant wide disc whose outer leaves decay into floating saplings.
+    const int totalHeight = std::max(4, foliageHeight + attachHeight);
+    const int maxR = std::clamp(radius + attachRadius, 1, 3);
+    const int topY = offset;
+    const int bottomY = offset - totalHeight + 1;
+    for (int ly = topY; ly >= bottomY; --ly) {
+        const int fromTop = topY - ly;
+        const int fromBottom = ly - bottomY;
+        int r = maxR;
+        if (fromTop == 0) {
+            r = 0;
+        } else if (fromTop == 1) {
+            r = std::min(1, maxR);
+        } else if (fromTop == 2 && totalHeight >= 6) {
+            r = std::min(2, maxR);
+        } else if (fromBottom == 0 && totalHeight >= 5) {
+            r = std::max(1, maxR - 1);
+        }
+        const int extra = doubleTrunk ? 1 : 0;
+        for (int dx = -r; dx <= r + extra; ++dx) {
+            for (int dz = -r; dz <= r + extra; ++dz) {
+                const int adx = doubleTrunk ? std::min(std::abs(dx), std::abs(dx - 1)) : std::abs(dx);
+                const int adz = doubleTrunk ? std::min(std::abs(dz), std::abs(dz - 1)) : std::abs(dz);
+                // Rhombus silhouette: trim outer corners on wider layers and give subtle natural variation.
+                if (r >= 2 && adx + adz > r + 1) continue;
+                if (r >= 1 && adx == r && adz == r && (fromTop <= 1 || fromBottom == 0 || tree.random().nextInt(3) != 0)) continue;
+                tree.tryPlaceLeaf(px + dx, py + ly, pz + dz);
+            }
+        }
     }
 }
 
@@ -913,7 +939,9 @@ bool placeTree(Context& context, const nlohmann::json& config, int x, int y, int
             int x, y, z, base;
         };
         std::vector<Limb> limbs;
-        limbs.push_back({x, y + trunkTo - 5, z, topOffset});  // (the crown on the trunk itself, added first)
+        // Vanilla FancyTrunkPlacer stores the branch base in world Y (topY = y + topOffset), not the relative offset;
+        // passing topOffset made `limb.base - y` negative and dropped the main canopy on every fancy oak tree.
+        limbs.push_back({x, y + trunkTo - 5, z, topY});  // (the crown on the trunk itself, added first)
         for (int depth = trunkTo - 5; depth >= 0; --depth) {
             const float shape = fancyTreeShape(trunkTo, depth);
             if (shape < 0.0f) continue;
@@ -1149,8 +1177,35 @@ bool placeTree(Context& context, const nlohmann::json& config, int x, int y, int
             if (tree.placeLog(fx, y + k, fz)) lastLog = y + k + 1;
         }
         if (lastLog >= 0) attachments.push_back({fx, lastLog, fz, 0, 0, false});
+    } else if (trunkType == "minecraft:poplar_trunk_placer") {
+        // PoplarTrunkPlacer: tall slender trunk with short lateral branches in the upper canopy so the tall autumn
+        // poplar crown stays fully supported by logs (never decaying into floating saplings).
+        placeBelowTrunk(context, config, x, y - 1, z, tree.logs);
+        for (int k = 0; k < free; ++k) tree.placeLog(x, y + k, z);
+        if (free >= 6) {
+            const int branchLow = std::max(3, free / 2);
+            const int branchHigh = free - 2;
+            const int branchCount = 2 + context.random.nextInt(3);
+            int dir = randomDirection(context.random);
+            for (int b = 0; b < branchCount && branchLow <= branchHigh; ++b) {
+                const int by = branchLow + context.random.nextInt(branchHigh - branchLow + 1);
+                dir = (dir + 1 + context.random.nextInt(2)) & 3;
+                const LogAxis axis = kHorizontal[dir][0] != 0 ? LogAxis::X : LogAxis::Z;
+                const int bx = x + kHorizontal[dir][0];
+                const int bz = z + kHorizontal[dir][1];
+                if (tree.valid(bx, y + by, bz)) {
+                    tree.placeLogAxis(bx, y + by, bz, axis);
+                    if (free >= 9 && context.random.nextInt(3) == 0) {
+                        const int bx2 = bx + kHorizontal[dir][0];
+                        const int bz2 = bz + kHorizontal[dir][1];
+                        if (tree.valid(bx2, y + by + 1, bz2)) tree.placeLogAxis(bx2, y + by + 1, bz2, axis);
+                    }
+                }
+            }
+        }
+        attachments.push_back({x, y + free, z, 0, 0, false});
     } else {
-        // StraightTrunkPlacer, and poplar_trunk_placer's trunks (its branches and its Rhombus leaves are not ported).
+        // StraightTrunkPlacer.
         placeBelowTrunk(context, config, x, y - 1, z, tree.logs);
         for (int k = 0; k < free; ++k) tree.placeLog(x, y + k, z);
         attachments.push_back({x, y + free, z, 0, 0, false});

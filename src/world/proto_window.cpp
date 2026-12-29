@@ -229,15 +229,12 @@ struct ProtoWindow::Impl {
             centre->finishing = true;
         }
         std::shared_ptr<Chunk> chunk = build(window, ix, iz);
-        std::shared_ptr<Chunk> result;
         {
             std::lock_guard<std::mutex> lock(centre->mutex);
-            centre->result = std::move(chunk);
             centre->finishing = false;
             centre->finished = true;
-            result = centre->result;
         }
-        out.push_back(Finished{centre->pos, std::move(result)});
+        out.push_back(Finished{centre->pos, std::move(chunk)});
         std::lock_guard<std::mutex> stats(statsMutex);
         ++finishedChunks;
     }

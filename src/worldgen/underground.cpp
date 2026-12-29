@@ -34,16 +34,16 @@ constexpr int kMaskHeight = kMaskMaxY - kMaskMinY + 1;
 // Mth.sin / Mth.cos: the game's 65536-entry table (SIN[i] = (float)Math.sin(i / 10430.378350470453)), not libm - the
 // tunnel walks add these up step by step, and the positions the mask holds are the ones the table's values gave.
 const std::array<float, 65536>& sineTable() {
-    static const std::array<float, 65536> table = [] {
-        std::array<float, 65536> values{};
-        for (std::size_t i = 0; i < values.size(); ++i) values[i] = static_cast<float>(std::sin(static_cast<double>(i) / 10430.378350470453));
+    static const std::array<float, 65536>* table = [] {
+        auto* values = new std::array<float, 65536>();
+        for (std::size_t i = 0; i < values->size(); ++i) (*values)[i] = static_cast<float>(std::sin(static_cast<double>(i) / 10430.378350470453));
         // The game's table is Math.sin, and MinGW's libm rounds the one entry at pi differently (0x1.1a6264p-53 in the game,
         // 0x1.1a6000p-53 here): keep the game's bits, so every angle that lands on that index gives the game's sine.
         const std::uint32_t pi = 0x250D3132u;
-        std::memcpy(&values[32768], &pi, sizeof pi);
+        std::memcpy(&(*values)[32768], &pi, sizeof pi);
         return values;
     }();
-    return table;
+    return *table;
 }
 float mthSin(double d) { return sineTable()[static_cast<std::uint32_t>(static_cast<std::int64_t>(d * 10430.378350470453)) & 65535u]; }
 float mthCos(double d) { return sineTable()[static_cast<std::uint32_t>(static_cast<std::int64_t>(d * 10430.378350470453 + 16384.0)) & 65535u]; }

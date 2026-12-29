@@ -9,6 +9,7 @@
 #include "falcon/game/menu_background.hpp"
 #include "falcon/version.hpp"
 #include "falcon/platform/memory.hpp"
+#include "falcon/util/log.hpp"
 #include "falcon/util/text_util.hpp"
 #include "falcon/world/recipes.hpp"
 #include "falcon/world/water_fog.hpp"
@@ -25,6 +26,7 @@
 #include <cstdlib>
 #include <numeric>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
 
 #include <GLFW/glfw3.h>
@@ -128,8 +130,8 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         pose.position = {m.xo + (m.x - m.xo) * partialTick_, m.yo + (m.y - m.yo) * partialTick_, m.zo + (m.z - m.zo) * partialTick_};
         if (services_.options.entityShadows) renderer_.addEntityShadow(pose.position[0], pose.position[1], pose.position[2], 0.45);
         pose.bodyYaw = m.yawo + wrap(m.yaw - m.yawo) * partial;
-        pose.headYaw = m.headYaw;
-        pose.headPitch = m.headPitch;
+        pose.headYaw = m.headYawO + wrap(m.headYaw - m.headYawO) * partial;
+        pose.headPitch = m.headPitchO + (m.headPitch - m.headPitchO) * partial;
         pose.walkPosition = m.limbPos - m.limbSpeed * (1.0f - partial);
         pose.walkSpeed = std::min(1.0f, m.limbSpeedO + (m.limbSpeed - m.limbSpeedO) * partial);
         pose.ageTicks = static_cast<double>(m.age) + partialTick_;
@@ -156,6 +158,31 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         if (m.dead() && !dragon) pose.hurt = 1.0f;
         pose.death = m.dead() ? static_cast<float>(m.deathTime) + partial + 1.0f : 0.0f;
         pose.action = m.action;
+        if (std::string_view(m.species->id) == "sheep" && m.stateTicks > 0) {
+            // Smooth vanilla SheepModel grazing head-dip curve across the 40-tick EatBlockGoal.
+            const float t = static_cast<float>(m.stateTicks) - partial;
+            if (t >= 4.0f && t <= 36.0f) pose.action = 1.0f;
+            else if (t < 4.0f) pose.action = std::max(0.0f, t / 4.0f);
+            else pose.action = std::max(0.0f, (40.0f - t) / 4.0f);
+        }
+        if (std::string_view(m.species->id) == "villager" || std::string_view(m.species->id) == "zombie_villager") {
+            std::string bname;
+            if (modWorld().biomeAt(static_cast<int>(std::floor(m.x)), static_cast<int>(std::floor(m.y)), static_cast<int>(std::floor(m.z)), bname)) {
+                if (bname.find("desert") != std::string::npos || bname.find("badlands") != std::string::npos) pose.villagerBiome = "desert";
+                else if (bname.find("jungle") != std::string::npos || bname.find("bamboo") != std::string::npos) pose.villagerBiome = "jungle";
+                else if (bname.find("savanna") != std::string::npos) pose.villagerBiome = "savanna";
+                else if (bname.find("snow") != std::string::npos || bname.find("ice") != std::string::npos || bname.find("frozen") != std::string::npos || bname.find("grove") != std::string::npos || bname.find("peaks") != std::string::npos) pose.villagerBiome = "snow";
+                else if (bname.find("swamp") != std::string::npos || bname.find("mangrove") != std::string::npos) pose.villagerBiome = "swamp";
+                else if (bname.find("taiga") != std::string::npos || bname.find("spruce") != std::string::npos) pose.villagerBiome = "taiga";
+                else pose.villagerBiome = "plains";
+            } else {
+                pose.villagerBiome = "plains";
+            }
+            if (m.trader) {
+                pose.villagerProfession = m.trader->profession;
+                pose.villagerLevel = m.trader->level;
+            }
+        }
         pose.flapTime = m.oFlapTime + (m.flapTime - m.oFlapTime) * partial;
         pose.swell = m.fuse > 0 ? (static_cast<float>(m.fuse) + (m.fuseDir > 0 ? partial : -partial)) / 28.0f : 0.0f;
         int sky = 15, block = 0;
@@ -368,6 +395,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
         // (a pack can turn the beams off in shaders.properties: "beacon=off")
         if (renderer_.iris() == nullptr || renderer_.iris()->packSwitch("beacon")) renderBeaconBeams(camPos);  // the columns of light of the beacons of this world, under the terrain drawn after them
         if (physics_) hand_.renderBlockEntities(renderer_, renderer_.viewProjection(), physics_->fallingBlocks(), physics_->primedTnt(), camPos, partialTick_);
+        if (!animatedChests_.empty()) hand_.renderAnimatedChests(renderer_, renderer_.viewProjection(), animatedChests_, camPos, partialTick_);
         if (perspective_ != 0 && body_ && info_.gameType != 3) {  // F5: the player seen from outside
             const float t = static_cast<float>(partialTick_);
             const auto wrap = [](float degrees) {
@@ -484,6 +512,13 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
         if (handWithWorld) drawHand();
     };
     renderer_.render(cam, framebufferWidth, framebufferHeight, renderDistance(), drawEntities);
+#ifdef __ANDROID__
+    static bool sLoggedFirstReadyRender = false;
+    if (ready_ && !sLoggedFirstReadyRender) {
+        sLoggedFirstReadyRender = true;
+        falcon::log::info("android", "first ready world render done (RSS %.1f MB)", megabytes(processWorkingSetBytes()));
+    }
+#endif
     // The particles over the finished world and under the hand, where the game draws its ParticleEngine: the frame is drawn between the tick it is on and the
     // next one (partialTick_), sorted back to front and blended over the water and glass as well as the stone (they are drawn after every layer of the world).
     if (ready_) {
@@ -524,7 +559,7 @@ std::vector<std::string> GameSession::debugLines() const {
     const RenderStats s = renderer_.stats();
     const auto eye = player_.eye();
     std::vector<std::string> lines;
-    lines.push_back(format("Falcon " FALCON_VERSION_STRING " (Minecraft 26.4) - %s", info_.name.c_str()));
+    lines.push_back(format("Silk " FALCON_VERSION_STRING " (Minecraft 26.4) - %s", info_.name.c_str()));
     lines.push_back(format("%.0f fps (%.1f ms)  cpu %.1f  gpu %.1f", fps_, frameMillis_, cpuMillis_, renderer_.gpuMillis()));
     lines.push_back("");
     const int bx = static_cast<int>(std::floor(player_.x));
@@ -572,7 +607,7 @@ std::vector<std::string> GameSession::debugLines() const {
 void GameSession::refreshSystemLines() {
     if (systemMemory_.total == 0) systemMemory_ = systemMemory();
     if (!gpuLines_.empty()) return;
-    const auto glString = [](GLenum name) {
+    const auto glString = [](gl::GLenum name) {
         const char* text = reinterpret_cast<const char*>(gl::GetString(name));
         return std::string(text != nullptr ? text : "");
     };
@@ -697,7 +732,9 @@ void GameSession::renderLoading(GuiGraphics& g, int guiWidth, int guiHeight, flo
     }
 
     // The text sits above the map (map radius * 2 + three lines up from the middle); the bar right under the text.
-    const std::string text = services_.language.get("multiplayer.downloadingTerrain");
+    const std::string rawText = services_.language.get("multiplayer.downloadingTerrain");
+    const bool blankText = std::all_of(rawText.begin(), rawText.end(), [](unsigned char c) { return std::isspace(c) != 0; });
+    const std::string text = (blankText || rawText == "multiplayer.downloadingTerrain") ? "Loading terrain..." : rawText;
     const int textY = cy - kMapRadius * 2 - kLineHeight * 3;
     g.text(text, static_cast<float>(cx - g.textWidth(text) / 2), static_cast<float>(textY), kWhite);
     const int barX = cx - kBarWidth / 2, barY = textY + kLineHeight + 3;

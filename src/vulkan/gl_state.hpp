@@ -41,6 +41,12 @@ struct BufferBacking {
 
 // A buffer object. What the game fills again every frame (STREAM_DRAW) lives in the frame's host-visible memory and is made again by every glBufferData; the rest (STATIC_DRAW,
 // DYNAMIC_DRAW) is a device-local buffer, written through the frame's staging memory.
+struct WidenedVertexBuffer {
+    std::uint64_t layoutHash = 0;
+    std::uint64_t version = 0;
+    DeviceBuffer device;
+};
+
 struct GlBuffer {
     bool exists = false;
     GLsizeiptr size = 0;
@@ -49,7 +55,9 @@ struct GlBuffer {
     HostSlice slice;                     // !onDevice: this frame's piece of host memory...
     std::uint64_t sliceFrame = 0;        // ...made in this frame (a frame later the data is put again from the shadow)
     bool sliceUsed = false;              // a draw of this frame has read the slice (a later change gets a new one)
-    std::vector<unsigned char> shadow;   // !onDevice: the contents
+    std::vector<unsigned char> shadow;   // !onDevice (or onDevice when GPU lacks SSCALED vertex formats): CPU mirror
+    std::uint64_t version = 1;           // incremented on data change to invalidate widened caches
+    std::vector<WidenedVertexBuffer> widened;
 };
 
 struct VertexAttrib {

@@ -55,6 +55,7 @@ struct ScreenServices {
     std::string playerName = "Player";
     std::string playerUuid;
     std::string accessToken;  // the account's Minecraft access token, for servers in online mode (empty when Falcon was not started by the launcher)
+    std::string sessionServer;  // optional Yggdrasil session server base URL (e.g. https://authserver.ely.by/session for Ely.by; empty = Mojang)
     // Joins the server at this address ("host" or "host:port"): the main loop starts the session between frames.
     std::function<void(const std::string& address)> joinServer;
     // The folder the Mods screen lists (the launcher's Mods tab puts the mods it installs in Falcon's own folder, mods/).
@@ -76,6 +77,11 @@ struct ScreenServices {
     std::shared_ptr<wasm::ModHost> wasmMods;
     // A plain text file of the resources ("minecraft:texts/end.txt"), empty when it is not there: the end credits read it.
     std::function<std::string(const std::string&)> assetText;
+    // Silk Launcher v1.7.0+: active game version and local custom skin/cape overrides (works on Offline, Ely.by, and Microsoft accounts).
+    std::string gameVersion = "26.3";
+    std::filesystem::path customSkinPath;
+    bool customSkinSlim = false;
+    std::filesystem::path customCapePath;
 };
 
 // A button handler that opens screen T on top of the current one (T's constructor takes the

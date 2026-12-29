@@ -126,7 +126,7 @@ struct CommandRunner {
     void unsupported(const std::string& what) {
         std::string name = what.rfind("/", 0) == 0 ? what.substr(1) : what;
         if (const std::size_t space = name.find(' '); space != std::string::npos) name.erase(space);
-        const char* needs = "a part of the game Falcon does not have";
+        const char* needs = "a part of the game Silk does not have";
         if (name == "scoreboard" || name == "team" || name == "teammsg" || name == "trigger" || name == "execute") needs = "that part of the scoreboard";
         else if (name == "datapack" || name == "function" || name == "reload" || name == "schedule" || name == "return" || name == "debug" || name == "jfr" ||
                  name == "perf" || name == "test") needs = "data packs and functions";
@@ -143,7 +143,7 @@ struct CommandRunner {
 
         else if (name == "data" || name == "compute") needs = "the NBT of blocks and entities";
         else if (name == "fetchprofile" || name == "version" || name == "posteffect") needs = "what only a server knows";
-        fail("Falcon cannot run " + what + " yet: it needs " + needs);
+        fail("Silk cannot run " + what + " yet: it needs " + needs);
     }
 
     // ---- arguments ----

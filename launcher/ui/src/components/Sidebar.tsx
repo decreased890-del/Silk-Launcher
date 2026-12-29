@@ -51,7 +51,7 @@ function AccountMenu({ account }: { account: Account }) {
             <Avatar name={account.name} avatar={account.avatar} size={40} />
             <div className="popover-who">
               <strong>{account.name}</strong>
-              <span>Minecraft: Java Edition</span>
+              <span>{account.offline ? 'Offline account' : 'Minecraft: Java Edition'}</span>
             </div>
           </div>
           <button
@@ -86,12 +86,12 @@ export function Sidebar({ page, onPage, account, running }: { page: Page; onPage
     <nav className="sidebar" aria-label="Main">
       <div className="sidebar-mark">
         <img src={falconLogo} alt="" width={30} height={30} draggable={false} />
-        <span>Falcon</span>
+        <span>Silk</span>
       </div>
       <div className="sidebar-group">
         <NavButton label={running ? 'Playing' : 'Home'} active={page === 'home'} onClick={() => onPage('home')}>
           <HomeIcon size={18} />
-          {running && <span className="nav-live" aria-label="Falcon is running" />}
+          {running && <span className="nav-live" aria-label="Silk Launcher is running" />}
         </NavButton>
         <NavButton label="Mods" active={page === 'mods'} onClick={() => onPage('mods')}>
           <Box size={18} />

@@ -132,6 +132,7 @@ private:
     std::shared_ptr<const RawModel> loadModel(const std::string& name) const;
     QuadList bakeModel(const std::string& name, int x, int y, bool uvlock) const;
     bool matchesWhen(const nlohmann::json& when, Block block) const;
+    QuadList chestQuads(Block block) const;
     bool matchesKey(const std::string& key, Block block) const;
 
     // The manager itself, not a copy: the resource packs a player selects are set on it while the game runs, and the

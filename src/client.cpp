@@ -1,6 +1,7 @@
 #include "falcon/platform/system_info.hpp"
 #include "falcon/game/options_video_screens.hpp"
 #include "falcon/client.hpp"
+#include "falcon/net/server_pinger.hpp"
 #include "falcon/util/log.hpp"
 #include "client_internal.hpp"
 
@@ -25,6 +26,9 @@
 #include "falcon/platform/dirs.hpp"
 #include "falcon/platform/memory.hpp"
 #include "falcon/platform/window.hpp"
+#ifdef __ANDROID__
+#include "falcon/platform/android_bridge.hpp"
+#endif
 #include "falcon/resource_reloader.hpp"
 #include "falcon/text/font.hpp"
 #include "falcon/text/language.hpp"
@@ -277,7 +281,7 @@ private:
 
 Client::Client(ClientOptions options) : options_(std::move(options)) {}
 
-std::string_view Client::name() const noexcept { return "Falcon"; }
+std::string_view Client::name() const noexcept { return "Silk"; }
 std::string_view Client::version() const noexcept { return FALCON_VERSION_STRING; }
 
 int Client::run() {
@@ -296,7 +300,7 @@ int Client::run() {
         if (options_.capturePath || options_.recordPath || options_.background) {  // scripted runs never open a dialog
             std::fprintf(stderr, "[falcon] fatal: %s\n", message.c_str());
         } else {
-            showErrorDialog("Falcon - assets not found", message);
+            showErrorDialog("Silk - assets not found", message);
         }
         return 2;
     }
@@ -368,11 +372,56 @@ int Client::run() {
     GameOptions gameOptions;
     gameOptions.load(optionsFile);
     // The first start on a modest PC begins with the Fast preset. Settings that were saved are never touched, and neither are automated runs.
+#ifdef __ANDROID__
+    // One-time mobile RAM tuning (also migrates devices that ran an earlier build where desktop
+    // isModestPc() forced renderDistance=8 on 3-4 GB phones). Future user edits are always preserved.
+    if (persistOptions && !options_.capturePath && optionsFile.getInt("androidRamTuned", 0) < 2) {
+        const int prevTuned = optionsFile.getInt("androidRamTuned", 0);
+        optionsFile.set("androidRamTuned", 2);
+        const std::uint64_t ramBytes = systemInfo().totalMemory;
+        const bool lowRamPhone = ramBytes > 0 && ramBytes <= 4800ULL * 1024ULL * 1024ULL;
+        if (lowRamPhone) {
+            if (prevTuned == 0) {
+                gameOptions.graphicsPreset = GraphicsPreset::Fast;
+                gameOptions.renderDistance = std::min(gameOptions.renderDistance, 5);
+                gameOptions.simulationDistance = std::min(gameOptions.simulationDistance, 5);
+                gameOptions.biomeBlendRadius = 0;
+                gameOptions.ambientOcclusion = true;
+                gameOptions.cloudStatus = CloudStatus::Fast;
+                gameOptions.cloudRange = 32;
+                gameOptions.particles = ParticleStatus::Decreased;
+                gameOptions.mipmapLevels = 2;
+                gameOptions.entityShadows = false;
+                gameOptions.cutoutLeaves = false;
+            }
+            gameOptions.lodsEnabled = true;
+            gameOptions.lodChunkRadius = std::min(gameOptions.lodChunkRadius, 64);
+            gameOptions.lodDetail = 0;
+            gameOptions.lodRealRadius = 0;
+            falcon::log::line("Android low-RAM tuning (%.1f GB): render distance %d, simulation %d, LODs on (64 chunks, low detail)\n",
+                              static_cast<double>(ramBytes) / (1024.0 * 1024.0 * 1024.0),
+                              gameOptions.renderDistance, gameOptions.simulationDistance);
+        } else {
+            if (prevTuned == 0 && !optionsFile.contains("renderDistance")) {
+                gameOptions.renderDistance = 8;
+                gameOptions.simulationDistance = 6;
+            }
+            gameOptions.lodsEnabled = true;
+            gameOptions.lodChunkRadius = std::max(gameOptions.lodChunkRadius, 96);
+            gameOptions.lodDetail = std::max(gameOptions.lodDetail, 1);
+            if (!optionsFile.contains("lodRealRadius")) gameOptions.lodRealRadius = 0;
+            falcon::log::line("Android mobile defaults (%.1f GB): render distance %d, LODs on (%d chunks, detail %d, real %d)\n",
+                              static_cast<double>(ramBytes) / (1024.0 * 1024.0 * 1024.0),
+                              gameOptions.renderDistance, gameOptions.lodChunkRadius, gameOptions.lodDetail, gameOptions.lodRealRadius);
+        }
+    }
+#else
     if (persistOptions && !options_.capturePath && !optionsFile.contains("renderDistance") &&
         isModestPc(systemInfo().logicalProcessors, systemInfo().totalMemory)) {
         VideoSettingsScreen::applyPreset(gameOptions, GraphicsPreset::Fast);
         falcon::log::line("first start on a modest PC: using the Fast graphics preset (change it in Video Settings)\n");
     }
+#endif
     if (options_.language) gameOptions.language = *options_.language;
     std::string savedOptionsText = optionsFile.toString();
     const auto saveOptions = [&] {
@@ -453,7 +502,15 @@ int Client::run() {
     // whatever the person is doing. --background does the same for any other run. A normal run starts
     // hidden too and is shown with its first finished frame, so nothing blank is ever on screen.
     const bool background = options_.background || options_.capturePath.has_value() || options_.recordPath.has_value();
-    Window window(options_.width, options_.height, "Falcon", background, /*startHidden=*/true, options_.borderless, options_.graphicsApi.value_or(gameOptions.graphicsApi));
+    GraphicsApi desiredApi = options_.graphicsApi.value_or(gameOptions.graphicsApi);
+#ifdef __ANDROID__
+    // If the player has an active shader pack and did not explicitly pass --graphics-api on the CLI,
+    // automatically start OpenGL ES 3.00 so Iris/OptiFine shader packs run immediately.
+    if (!options_.graphicsApi.has_value() && !gameOptions.shaderPack.empty() && desiredApi == GraphicsApi::Vulkan) {
+        desiredApi = GraphicsApi::OpenGL;
+    }
+#endif
+    Window window(options_.width, options_.height, "Silk", background, /*startHidden=*/true, options_.borderless, desiredApi);
     memStage("window + GL context");
     window.setIconFromExecutable();  // the Falcon icon linked into the exe
     memStage("window icon");
@@ -658,7 +715,8 @@ int Client::run() {
     titleOptions.splash = splashes.pick(today->tm_mon + 1, today->tm_mday, rng);
     titleOptions.fadeIn = true;
     titleOptions.easterEggLogo = std::uniform_real_distribution<float>(0.0f, 1.0f)(rng) < 1.0e-4f;
-    titleOptions.versionText = std::string("Minecraft ") + kGameVersion;
+    const std::string activeVer = (options_.gameVersion && !options_.gameVersion->empty()) ? *options_.gameVersion : std::string(kGameVersion);
+    titleOptions.versionText = std::string("Minecraft ") + activeVer;
 
     // ---- sound -----------------------------------------------------------------------------
     // Captures are silent by default so automated runs never play through your speakers. The output
@@ -813,6 +871,18 @@ int Client::run() {
     if (options_.username && !options_.username->empty()) services.playerName = *options_.username;
     if (options_.uuid) services.playerUuid = *options_.uuid;
     services.accessToken = options_.accessToken;
+    if (options_.sessionServer) services.sessionServer = *options_.sessionServer;
+    if (options_.gameVersion && !options_.gameVersion->empty()) services.gameVersion = *options_.gameVersion;
+    if (options_.protocolVersion && *options_.protocolVersion > 0) {
+        setActiveProtocolVersion(*options_.protocolVersion);
+    } else if (services.gameVersion == "1.21.11") {
+        setActiveProtocolVersion(774);
+    } else {
+        setActiveProtocolVersion(777);
+    }
+    if (options_.skinPath && !options_.skinPath->empty()) services.customSkinPath = *options_.skinPath;
+    services.customSkinSlim = options_.skinSlim;
+    if (options_.capePath && !options_.capePath->empty()) services.customCapePath = *options_.capePath;
     services.assetText = [&resources](const std::string& id) {
         const ResourceLocation loc = ResourceLocation::parse(id);
         return resources.readText(loc).value_or(std::string());
@@ -1448,6 +1518,106 @@ int Client::run() {
         // manager closes what another screen was opened over or what belongs to a mod that is gone.
         modScreens.testScreenIfRequested(guiWidth, guiHeight, session != nullptr && session->ready());
         modScreens.frame(screens.back().get());
+#ifdef __ANDROID__
+        {
+            std::vector<falcon::android::OverlayAction> overlayActions;
+            falcon::android::drainOverlayActions(overlayActions);
+            for (const auto& act : overlayActions) {
+                if (act.kind == "apply_shader") {
+                    shaderPacks.refresh();
+                    std::string resolvedId = act.arg1;
+                    if (!resolvedId.empty() && shaderPacks.find(resolvedId) == nullptr) {
+                        for (const ShaderPackInfo& p : shaderPacks.packs()) {
+                            if (p.id == resolvedId || p.name == resolvedId || p.path.filename().string() == resolvedId || p.path.stem().string() == resolvedId) {
+                                resolvedId = p.id;
+                                break;
+                            }
+                        }
+                    }
+                    gameOptions.shaderPack = resolvedId;
+                    applyShaderPack();
+                    saveOptions();
+                    if (resolvedId.empty()) {
+                        overlayMessage = "Shaders turned OFF";
+                    } else if (shaderPipeline.active()) {
+                        overlayMessage = "Shader active: " + resolvedId;
+                    } else if (!gfxCaps().shaderPacks) {
+                        overlayMessage = "Switch Renderer to OpenGL ES (Auto) to run shaders";
+                    } else {
+                        overlayMessage = "Shader failed to load: " + resolvedId;
+                    }
+                    overlayUntilMillis = millis + 4000.0;
+                } else if (act.kind == "apply_resource_pack") {
+                    const std::string id = act.arg1.rfind("file/", 0) == 0 ? act.arg1 : ("file/" + act.arg1);
+                    auto& packs = gameOptions.resourcePacks;
+                    if (packs.empty() || packs.front() != "vanilla") {
+                        packs.erase(std::remove(packs.begin(), packs.end(), "vanilla"), packs.end());
+                        packs.insert(packs.begin(), "vanilla");
+                    }
+                    packs.erase(std::remove(packs.begin(), packs.end(), id), packs.end());
+                    packs.push_back(id);
+                    if (services.packsChanged != nullptr) services.packsChanged();
+                    saveOptions();
+                    overlayMessage = "Resource pack applied: " + act.arg1;
+                    overlayUntilMillis = millis + 4000.0;
+                } else if (act.kind == "disable_resource_pack") {
+                    const std::string id = act.arg1.rfind("file/", 0) == 0 ? act.arg1 : ("file/" + act.arg1);
+                    auto& packs = gameOptions.resourcePacks;
+                    packs.erase(std::remove(packs.begin(), packs.end(), id), packs.end());
+                    if (services.packsChanged != nullptr) services.packsChanged();
+                    saveOptions();
+                    overlayMessage = "Resource pack disabled: " + act.arg1;
+                    overlayUntilMillis = millis + 3000.0;
+                } else if (act.kind == "open_world") {
+                    if (!act.arg1.empty() && services.startWorld != nullptr) {
+                        if (session != nullptr) session->save(false);
+                        services.startWorld(act.arg1);
+                        overlayMessage = "Opening world: " + act.arg1;
+                        overlayUntilMillis = millis + 3500.0;
+                    }
+                } else if (act.kind == "world_command") {
+                    if (session != nullptr && session->ready() && !act.arg1.empty()) {
+                        session->executeOverlayCommand(act.arg1);
+                        overlayMessage = "Executed: /" + act.arg1;
+                        overlayUntilMillis = millis + 2500.0;
+                    }
+                } else if (act.kind == "set_sensitivity") {
+                    try {
+                        const double val = std::clamp(std::stod(act.arg1), 0.05, 3.0);
+                        gameOptions.mouseSensitivity = val;
+                        saveOptions();
+                    } catch (...) {}
+                } else if (act.kind == "qol_toggle") {
+                    const bool on = (act.arg2 == "1" || act.arg2 == "true");
+                    if (act.arg1 == "fullbright") {
+                        gameOptions.gamma = on ? 10.0 : 0.5;
+                    } else if (act.arg1 == "lods") {
+                        gameOptions.lodsEnabled = on;
+                    } else if (act.arg1 == "entity_shadows") {
+                        gameOptions.entityShadows = on;
+                    } else if (act.arg1 == "auto_jump") {
+                        gameOptions.autoJump = on;
+                    } else if (act.arg1 == "vignette") {
+                        gameOptions.vignette = on;
+                    } else if (act.arg1 == "clouds") {
+                        gameOptions.cloudStatus = on ? CloudStatus::Fancy : CloudStatus::Off;
+                    } else if (act.arg1 == "vsync") {
+                        gameOptions.enableVsync = on;
+                    } else if (act.arg1 == "zoom_reach") {
+                        gameOptions.zoomReach = on ? 64 : 24;
+                    } else if (act.arg1 == "lod_overlay") {
+                        gameOptions.lodOverlay = on;
+                    }
+                    saveOptions();
+                    overlayMessage = "QoL " + act.arg1 + (on ? ": ON" : ": OFF");
+                    overlayUntilMillis = millis + 2500.0;
+                } else if (act.kind == "flush_save") {
+                    if (session != nullptr && session->ready()) session->save(false);
+                    saveOptions();
+                }
+            }
+        }
+#endif
         const bool activeSteering = session != nullptr && dynamic_cast<InGameScreen*>(screens.back().get()) != nullptr;
         window.setCursorCaptured(activeSteering);
         // How the frame is spent, for the Developer page of the video settings: the world's update, its drawing, the HUD and the menus; whatever is left of the frame

@@ -20,8 +20,9 @@ struct ChatKeys {
 };
 
 // Tells the session server that this account is joining the server whose login hash this is (POST /session/minecraft/join); the server then asks the session server whether the
-// player really did. `profileId` is the account's id (with or without dashes). False and `error` (in words for the player) when it is refused or cannot be reached.
-[[nodiscard]] bool joinSession(const std::string& accessToken, const std::string& profileId, const std::string& serverHash, std::string& error);
+// player really did. `profileId` is the account's id (with or without dashes). `sessionServer` may override Mojang's default (e.g. https://authserver.ely.by/session for Ely.by).
+[[nodiscard]] bool joinSession(const std::string& accessToken, const std::string& profileId, const std::string& serverHash, std::string& error,
+                               const std::string& sessionServer = {});
 
 // The id (without dashes) and the name of the account's Java Edition profile (GET /minecraft/profile).
 [[nodiscard]] bool fetchProfile(const std::string& accessToken, std::string& id, std::string& name, std::string& error);

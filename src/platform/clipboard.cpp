@@ -44,6 +44,18 @@ void setClipboardText(const std::string& utf8) {
 
 }  // namespace falcon
 
+#elif defined(__ANDROID__)
+
+#include "falcon/platform/android_bridge.hpp"
+
+namespace falcon {
+
+std::string clipboardText() { return falcon::android::getClipboardText(); }
+
+void setClipboardText(const std::string& utf8) { falcon::android::setClipboardText(utf8); }
+
+}  // namespace falcon
+
 #else
 
 // X11 and Wayland both: GLFW owns the selection. It is read and written on the thread that made the window (the game's own), which is where the text boxes call this from.

@@ -316,19 +316,9 @@ void SelectWorldScreen::joinSelected() {
         falcon::log::line("cannot open world '%s': level.dat cannot be read\n", folder.c_str());
         return;
     }
-    if (info->madeByFalcon) {
-        services_.startWorld(folder);
-        return;
-    }
-    // A world made by Minecraft keeps its blocks in region files, which Falcon cannot read yet. Say so, and offer
-    // a generated world with the same seed instead (the folder itself is never touched).
-    navigator_.push(std::make_unique<ConfirmScreen>(
-        navigator_, "This world was made by Minecraft",
-        "Falcon cannot read its blocks yet. It can open a generated world with the same seed instead; "
-        "nothing in the world's folder is changed, and changes you make are not saved.",
-        "Play generated world", services_.language.get("gui.cancel"), [this, folder](bool yes) {
-            if (yes) services_.startWorld(folder);
-        }));
+    // Full Anvil (.mca) + level.dat compatibility: worlds from Silk, Vanilla/Mojang, PojavLauncher,
+    // Zalith, Prism, Modrinth, and Fold Craft open directly with real saved blocks and full save persistence.
+    services_.startWorld(folder);
 }
 
 void SelectWorldScreen::editSelected() {

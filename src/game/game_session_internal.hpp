@@ -3,6 +3,7 @@
 // The small things the parts of GameSession share (game_session*.cpp): the length of a tick, a printf into a string, a little statistics, the light a held item gives.
 #include "falcon/game/fps_test.hpp"
 #include "falcon/game/game_session.hpp"
+#include "falcon/platform/system_info.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -50,24 +51,53 @@ inline unsigned everyCore() { return std::max(2u, logicalCores()); }
 // needs it. The cap only keeps a very wide PC from oversubscribing memory bandwidth.
 inline unsigned workerCount() {
     const unsigned cores = logicalCores();
+#ifdef __ANDROID__
+    // Scale workers with both core count and RAM: modern 6–16 GB 8-core phones can safely run
+    // 4–6 workers for fast worldgen & chunk streaming, while <=4 GB phones stay conservative.
+    const std::uint64_t ram = systemInfo().totalMemory;
+    const unsigned cap = (ram > 0 && ram <= 3500ULL * 1024ULL * 1024ULL) ? 2u
+                       : (ram > 0 && ram <= 4800ULL * 1024ULL * 1024ULL) ? 3u
+                                                                         : 6u;
+    const unsigned want = cores >= 6 ? cores - 2u : (cores >= 3 ? cores - 1u : 1u);
+    return std::clamp(want, 2u, cap);
+#else
     if (fps_test::useAllCores()) return std::clamp(cores, 3u, 32u);
     const unsigned leave = cores >= 6 ? 2u : (cores >= 2 ? 1u : 0u);
     return std::clamp(cores - leave, 1u, 24u);
+#endif
 }
 // ... and while the world loads (the loading screen: nothing else is going on) every processor but one,
 // at below-normal priority.
 inline unsigned loadWorkerCount() {
     const unsigned cores = logicalCores();
+#ifdef __ANDROID__
+    const std::uint64_t ram = systemInfo().totalMemory;
+    const unsigned cap = (ram > 0 && ram <= 3500ULL * 1024ULL * 1024ULL) ? 2u
+                       : (ram > 0 && ram <= 4800ULL * 1024ULL * 1024ULL) ? 4u
+                                                                         : 7u;
+    const unsigned want = cores > 1 ? cores - 1u : 1u;
+    return std::clamp(want, workerCount(), cap);
+#else
     if (fps_test::useAllCores()) return std::clamp(cores, 3u, 32u);
     return std::clamp(std::max(cores > 1 ? cores - 1 : 1u, std::min(cores, 2u)), workerCount(), 32u);
+#endif
 }
 // ... and while LOD tiles are being made (just arrived, or flying fast): the same, until the tiles are there. One tile is shared out over those
 // threads (render/lod_renderer.cpp hands each a band of its rows), so the horizon fills in at the rate of the slowest band rather than of one tile. The threads run at
 // below-normal priority.
 inline unsigned lodWorkerCount() {
     const unsigned cores = logicalCores();
+#ifdef __ANDROID__
+    const std::uint64_t ram = systemInfo().totalMemory;
+    const unsigned cap = (ram > 0 && ram <= 3500ULL * 1024ULL * 1024ULL) ? 2u
+                       : (ram > 0 && ram <= 4800ULL * 1024ULL * 1024ULL) ? 4u
+                                                                         : 6u;
+    const unsigned want = cores > 1 ? cores - 1u : 1u;
+    return std::clamp(want, workerCount(), cap);
+#else
     if (fps_test::useAllCores()) return std::clamp(cores, 3u, 32u);
     return std::clamp(cores > 1 ? cores - 1 : 1u, workerCount(), 32u);
+#endif
 }
 
 // A body that glides with elytra: the body leans over as it picks up speed (in the first 10 ticks), turns toward where it

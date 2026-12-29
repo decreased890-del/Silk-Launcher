@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "falcon/net/connection.hpp"
 #include "falcon/net/last_seen.hpp"
@@ -41,6 +41,7 @@ struct Account {
     std::string accessToken;  // Minecraft's, for Mojang's servers (the launcher hands it over)
     std::string profileId;    // the account's id, with or without dashes
     std::string name;
+    std::string sessionServer;  // optional Yggdrasil session server URL (empty = Mojang, or https://authserver.ely.by/session for Ely.by)
 };
 
 // One line of the player list (Tab).
@@ -154,16 +155,27 @@ struct PaintingVariantInfo {
     int height = 1;
 };
 
-// One score of an objective (PlayerScoreEntry): whose it is and what it is worth. A score that carries a display name or a number format of its own
-// is shown by the name and the plain number anyway.
+// How a scoreboard score's number column is formatted (NumberFormatTypes: Blank hides the number, Styled recolours it, Fixed replaces it with a component).
+struct ScoreNumberFormat {
+    enum class Kind : std::uint8_t { Default, Blank, Styled, Fixed };
+    Kind kind = Kind::Default;
+    TextSpan style;      // used when kind == Styled
+    StyledText fixed;    // used when kind == Fixed
+};
+
+// One score of an objective (PlayerScoreEntry): whose it is, what it is worth, and any per-entry display component or number format.
 struct ScoreEntry {
     std::string owner;
     long value = 0;
+    bool hasDisplay = false;
+    StyledText display;
+    ScoreNumberFormat numberFormat;
 };
 
-// An objective of the server's scoreboard: what its name is shown as and the scores in it, by owner.
+// An objective of the server's scoreboard: what its name is shown as, its default number format, and the scores in it, by owner.
 struct ObjectiveInfo {
     StyledText display;
+    ScoreNumberFormat numberFormat;
     std::map<std::string, ScoreEntry> scores;
 };
 

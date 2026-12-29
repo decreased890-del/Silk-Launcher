@@ -1,4 +1,5 @@
 #include "falcon/gfx/iris_pipeline.hpp"
+#include "falcon/gfx/shader.hpp"
 
 #include "falcon/assets/image.hpp"
 
@@ -151,6 +152,67 @@ const BufferFormat* formatNamed(const std::string& name) {
         if (name == format.name) return &format;
     }
     return nullptr;
+}
+
+bool glesSupportsHalfFloatColorBuffer() {
+    static int cached = -1;
+    if (cached != -1) return cached != 0;
+    bool ok = false;
+    if (const char* exts = reinterpret_cast<const char*>(gl::GetString(static_cast<gl::GLenum>(0x1F03)))) {
+        const std::string s(exts);
+        ok = s.find("GL_EXT_color_buffer_float") != std::string::npos ||
+             s.find("GL_EXT_color_buffer_half_float") != std::string::npos;
+    }
+    cached = ok ? 1 : 0;
+    return ok;
+}
+
+void sanitizeTargetFormatForGles(gl::GLenum& internal, gl::GLenum& format, gl::GLenum& type) {
+    if (gl::glslVersion() != 300) return;
+    if (internal == gl::RGBA8 || internal == kSRGB8_ALPHA8 || internal == gl::R8 || internal == kRG8 || internal == kRGB10_A2) {
+        return;
+    }
+    const bool floatOk = glesSupportsHalfFloatColorBuffer();
+    if (internal == kRGB8) {
+        internal = gl::RGBA8;
+        format = gl::RGBA;
+        type = gl::UNSIGNED_BYTE;
+        return;
+    }
+    if (internal == gl::RGBA16F || internal == kRGB16F || internal == kRGBA32F || internal == kRGB32F ||
+        internal == kR11F_G11F_B10F || internal == kR16F || internal == gl::RG16F || internal == kR32F || internal == kRG32F) {
+        if (floatOk) {
+            // 3-channel float textures (RGB16F/RGB32F) are not color-renderable in GLES 3.00; promote to RGBA16F.
+            if (internal == kR16F || internal == kR32F) {
+                internal = kR16F;
+                format = gl::RED;
+                type = kHALF_FLOAT;
+            } else if (internal == gl::RG16F || internal == kRG32F) {
+                internal = gl::RG16F;
+                format = gl::RG;
+                type = kHALF_FLOAT;
+            } else {
+                internal = gl::RGBA16F;
+                format = gl::RGBA;
+                type = kHALF_FLOAT;
+            }
+        } else {
+            internal = gl::RGBA8;
+            format = gl::RGBA;
+            type = gl::UNSIGNED_BYTE;
+        }
+        return;
+    }
+    // Any other desktop-only format (RGB16, RGBA16, *_SNORM, RGB9_E5, RGB10, etc.) -> safe GLES3 color-renderable format.
+    if (floatOk) {
+        internal = gl::RGBA16F;
+        format = gl::RGBA;
+        type = kHALF_FLOAT;
+    } else {
+        internal = gl::RGBA8;
+        format = gl::RGBA;
+        type = gl::UNSIGNED_BYTE;
+    }
 }
 
 // "const int colortex3Format = RGBA8;" anywhere in the program (packs keep them in a lib).
@@ -377,8 +439,9 @@ bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string
     }
 
     const auto compile = [&](gl::GLenum type, const std::string& source) -> gl::GLuint {
+        const std::string adapted = adaptShaderSourceForContext(source, type == gl::VERTEX_SHADER);
         const gl::GLuint shader = gl::CreateShader(type);
-        const char* text = source.c_str();
+        const char* text = adapted.c_str();
         gl::ShaderSource(shader, 1, &text, nullptr);
         gl::CompileShader(shader);
         gl::GLint ok = 0;
@@ -508,6 +571,7 @@ bool IrisPipeline::load(const std::vector<IrisProgram>& programs, const std::str
             target.format = format->format;
             target.type = format->type;
         }
+        sanitizeTargetFormatForGles(target.internal, target.format, target.type);
         // The pack's //sRGB: the buffer that program writes is sRGB, so GL encodes what is written
         // and decodes what is sampled. colortex0 keeps a plain format: the sky, the clouds and the
         // LODs are drawn into it by the game's own shaders, which write display-ready colour, and
@@ -543,6 +607,7 @@ bool IrisPipeline::load(const std::vector<IrisProgram>& programs, const std::str
             target.format = format->format;
             target.type = format->type;
         }
+        sanitizeTargetFormatForGles(target.internal, target.format, target.type);
     }
     std::vector<std::string> byTheGame;  // (the gbuffers drawn by the game's own shaders, listed once)
     for (const IrisProgram& program : programs) {
@@ -891,7 +956,8 @@ void IrisPipeline::ensureTargets(int width, int height) {
         gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(kLINEAR));
         gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, static_cast<gl::GLint>(kCLAMP));
         gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, static_cast<gl::GLint>(kCLAMP));
-        gl::DrawBuffers(0, nullptr);
+        const gl::GLenum noneBuf = 0;  // GL_NONE (GLES 3.00 requires n >= 1)
+        gl::DrawBuffers(1, &noneBuf);
         gl::FramebufferTexture2D(gl::FRAMEBUFFER, kDEPTH_STENCIL_ATTACHMENT, gl::TEXTURE_2D, target.texture, 0);
         gl::Clear(gl::DEPTH_BUFFER_BIT);
         gl::FramebufferTexture2D(gl::FRAMEBUFFER, kDEPTH_STENCIL_ATTACHMENT, gl::TEXTURE_2D, 0, 0);
@@ -1015,7 +1081,8 @@ void IrisPipeline::ensureAlt(Target& target) {
 void IrisPipeline::clearColortex(const std::array<bool, 16>& mask) {
     if (targetsFbo_ == 0) return;
     gl::BindFramebuffer(gl::FRAMEBUFFER, targetsFbo_);
-    gl::DrawBuffers(0, nullptr);
+    const gl::GLenum noneBuf = 0;  // GL_NONE
+    gl::DrawBuffers(1, &noneBuf);
     gl::GLenum attachments[8] = {};
     int attached = 0;
     const auto flush = [&]() {
@@ -1666,8 +1733,10 @@ void IrisPipeline::presentColortex0(int width, int height) {
     gl::Clear(gl::COLOR_BUFFER_BIT);
     if (copyPass_.program == 0) {
         const auto compile = [](gl::GLenum type, const char* source) {
+            const std::string adapted = adaptShaderSourceForContext(source, type == gl::VERTEX_SHADER);
             const gl::GLuint shader = gl::CreateShader(type);
-            gl::ShaderSource(shader, 1, &source, nullptr);
+            const char* text = adapted.c_str();
+            gl::ShaderSource(shader, 1, &text, nullptr);
             gl::CompileShader(shader);
             return shader;
         };
@@ -1927,7 +1996,8 @@ void IrisPipeline::ensureShadowFbo() {
         buffers.push_back(attachmentOf(static_cast<int>(slot)));
     }
     if (buffers.empty()) {
-        gl::DrawBuffers(0, nullptr);
+        const gl::GLenum noneBuf = 0;  // GL_NONE
+        gl::DrawBuffers(1, &noneBuf);
     } else {
         gl::DrawBuffers(static_cast<gl::GLsizei>(buffers.size()), buffers.data());
     }

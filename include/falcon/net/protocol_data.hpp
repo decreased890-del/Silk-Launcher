@@ -30,6 +30,8 @@ void setComponentTranslator(std::function<std::string(const std::string&)> trans
 // A text component (a plain string tag or a compound: text, translate, color, bold, italic, underlined, strikethrough, extra) as coloured runs of text.
 [[nodiscard]] StyledText componentToStyled(const NbtTag& component);
 [[nodiscard]] StyledText readComponent(Reader& r);  // (reads the tag first)
+// Splits a string that may contain legacy `§` formatting codes (0-9, a-f, l/o/n/m/k/r, §x§R§R§G§G§B§B) into styled runs.
+void appendLegacyStyled(const std::string& text, TextSpan style, StyledText& out);
 
 // The chunk of a level_chunk_with_light packet, from just after the chunk position: heightmaps, then the sections of blocks and biomes. `stateCount` is how many block
 // states there are (a palette of more than eight bits is the state's number as it is). `biomes` turns a number of the server's biome registry into one of Falcon's (see

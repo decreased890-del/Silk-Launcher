@@ -1,6 +1,7 @@
 // The launcher's whole state, as the native side (launcher/src/app.cpp) sends it. The UI only draws this and sends messages back.
 
 export type Phase = 'boot' | 'setup' | 'signin' | 'home';
+export type AccountType = 'microsoft' | 'elyby' | 'offline';
 
 export interface ErrorInfo {
   code: string;
@@ -15,15 +16,27 @@ export interface StepState {
 }
 
 export interface Account {
+  id?: string;
+  type?: AccountType;
   name: string;
   uuid: string;
   owns: boolean;
   hasProfile: boolean;
+  /** True when using a local offline account rather than Microsoft/Ely.by sign-in. */
+  offline?: boolean;
   /** The player's head as a data: address (a small PNG); empty when there is no skin to show. */
   avatar: string;
 }
 
-/** A file in the mods folder that is an optimization mod (or needs one): Falcon does not support those, whoever put them there. */
+export interface AccountSummary {
+  id: string;
+  type: AccountType;
+  name: string;
+  uuid: string;
+  avatar: string;
+  active: boolean;
+}
+
 export interface BlockedMod {
   file: string;
   name: string;
@@ -37,7 +50,6 @@ export interface InstalledMod {
   loader: string;
 }
 
-/** One mod of a search on Modrinth. `icon` is a data: address (empty when there is none): the page may not load pictures from the network itself. */
 export interface ModHit {
   projectId: string;
   slug: string;
@@ -47,7 +59,6 @@ export interface ModHit {
   icon: string;
   downloads: number;
   categories: string[];
-  /** An optimization mod (Sodium and the like) or one that needs one: not compatible with Falcon, never will be, so it is not installed. */
   blocked?: boolean;
   blockedReason?: string;
 }
@@ -58,11 +69,9 @@ export interface ModSearchResult {
   limit: number;
   total: number;
   query: string;
-  /** Set when a newer search replaced this one: the page ignores the answer. */
   superseded?: boolean;
 }
 
-/** One shader pack of a search on Modrinth. `icon` is a data: address (empty when there is none). */
 export interface ShaderListing {
   projectId: string;
   slug: string;
@@ -74,7 +83,6 @@ export interface ShaderListing {
   categories: string[];
 }
 
-/** Result of a shader search on Modrinth. */
 export interface ShaderSearchResult {
   hits: ShaderListing[];
   offset: number;
@@ -84,7 +92,6 @@ export interface ShaderSearchResult {
   superseded?: boolean;
 }
 
-/** An installed shader pack. */
 export interface ShaderPackInfo {
   id: string;
   name: string;
@@ -96,9 +103,138 @@ export interface ShaderPackInfo {
   native: boolean;
 }
 
+export interface AndroidSettings {
+  renderer: 'opengl' | 'vulkan' | 'software';
+  sensitivity: number;
+  buttonOpacity: number;
+  buttonScale: number;
+  virtualMouseInMenus: boolean;
+  hapticFeedback: boolean;
+  showHotbarTouch: boolean;
+  invertLookY: boolean;
+}
+
+export interface ControlLayoutSummary {
+  fileName: string;
+  name: string;
+  sourceFormat: string;
+  buttonCount: number;
+  drawerCount: number;
+  joystickCount: number;
+  active: boolean;
+}
+
+export interface AdaptiveTheme {
+  accent: string;
+  accentRgb: string;
+  accentSecondary: string;
+  accentSecondaryRgb: string;
+  surfaceTintRgb: string;
+  glowRgb: string;
+}
+
+export interface SavedWallpaper {
+  id: string;
+  title: string;
+  source: string;
+  kind: 'video' | 'image';
+  fileName: string;
+  mediaUrl: string;
+  thumbUrl?: string;
+  pageUrl?: string;
+  theme?: AdaptiveTheme;
+}
+
+export interface WallpapersState {
+  activeId: string;
+  active: SavedWallpaper | null;
+  adaptiveThemeEnabled: boolean;
+  theme: AdaptiveTheme;
+  items: SavedWallpaper[];
+}
+
+export interface RemoteWallpaper {
+  id: string;
+  title: string;
+  source: 'motionbgs' | 'moewalls';
+  pageUrl: string;
+  thumbUrl: string;
+  previewVideoUrl?: string;
+}
+
+export interface SkinEntry {
+  id: string;
+  name: string;
+  slim: boolean;
+  builtin: boolean;
+  fileName: string;
+  textureUrl: string;
+}
+
+export interface CapeEntry {
+  id: string;
+  name: string;
+  builtin: boolean;
+  fileName: string;
+  textureUrl: string;
+}
+
+export interface SkinsState {
+  activeSkinId: string;
+  activeSkinSlim: boolean;
+  activeCapeId: string;
+  skins: SkinEntry[];
+  capes: CapeEntry[];
+}
+
+export interface MojoButtonPreview {
+  id?: string;
+  name?: string;
+  xFrac?: number;
+  yFrac?: number;
+  width?: number;
+  height?: number;
+  bgColor?: number;
+  cornerRadius?: number;
+  opacity?: number;
+  displayInGame?: boolean;
+}
+
+export interface MojoDrawerPreview {
+  id?: string;
+  properties?: MojoButtonPreview;
+  orientation?: string;
+  buttonProperties?: MojoButtonPreview[];
+}
+
+export interface MojoJoystickPreview {
+  id?: string;
+  name?: string;
+  xFrac?: number;
+  yFrac?: number;
+  width?: number;
+  height?: number;
+}
+
+export interface MojoLayoutPreview {
+  name?: string;
+  silkName?: string;
+  silkSourceFormat?: string;
+  mControlDataList?: MojoButtonPreview[];
+  mDrawerDataList?: MojoDrawerPreview[];
+  mJoystickDataList?: MojoJoystickPreview[];
+}
+
 export interface LauncherState {
   phase: Phase;
-  app: { version: string; mock: boolean; gameVersion: string; clientBundled: boolean; gameDir: string; platform: 'windows' | 'linux' | 'macos' };
+  app: {
+    version: string;
+    mock: boolean;
+    gameVersion: string;
+    clientBundled: boolean;
+    gameDir: string;
+    platform: 'windows' | 'linux' | 'macos' | 'android';
+  };
   setup: { steps: StepState[]; error: ErrorInfo | null };
   auth: {
     configured: boolean;
@@ -107,6 +243,7 @@ export interface LauncherState {
     error: ErrorInfo | null;
   };
   account: Account | null;
+  accounts?: AccountSummary[];
   game: {
     status: 'unknown' | 'missing' | 'ready' | 'working' | 'running';
     phase: string;
@@ -118,7 +255,18 @@ export interface LauncherState {
     data: boolean;
   };
   settings: { keepOpen: boolean; autoUpdate: boolean };
-  mods: { dir: string; gameVersion: string; installed: Record<string, InstalledMod>; busy: Record<string, string>; blocked: BlockedMod[] };
-  shaders: { dir: string; gameVersion: string; installed: Record<string, ShaderPackInfo>; busy: Record<string, string>; enabled: string };
+  mods: {
+    dir: string;
+    gameVersion: string;
+    installed: Record<string, InstalledMod>;
+    busy: Record<string, string>;
+    blocked: BlockedMod[];
+  };
+  shaders: {
+    dir: string;
+    gameVersion: string;
+    installed: Record<string, ShaderPackInfo>;
+    busy: Record<string, string>;
+    enabled: string;
+  };
 }
-

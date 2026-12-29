@@ -42,7 +42,14 @@ std::string describeArguments(int argc, char** argv) {
 
 }  // namespace
 
+#ifdef __ANDROID__
+namespace falcon {
+int androidClientMain(int argc, char** argv);
+}
+int falcon::androidClientMain(int argc, char** argv) {
+#else
 int main(int argc, char** argv) {
+#endif
     // The exe is built for the GUI subsystem (no console window); this reconnects the log output
     // when it was launched from a terminal.
     falcon::attachParentConsole();

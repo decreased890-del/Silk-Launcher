@@ -1,5 +1,9 @@
 #include "falcon/platform/dirs.hpp"
 
+#ifdef __ANDROID__
+#include "falcon/platform/android_bridge.hpp"
+#endif
+
 #include <cstdlib>
 
 namespace falcon {
@@ -16,7 +20,10 @@ std::optional<std::filesystem::path> environmentPath(const char* name) {
 }  // namespace
 
 std::optional<std::filesystem::path> minecraftDir() {
-#ifdef _WIN32
+#ifdef __ANDROID__
+    if (const auto data = falconDataDir()) return *data / "minecraft";
+    return std::nullopt;
+#elif defined(_WIN32)
     if (const auto appData = environmentPath("APPDATA")) return *appData / ".minecraft";
     return std::nullopt;
 #elif defined(__APPLE__)
@@ -30,7 +37,12 @@ std::optional<std::filesystem::path> minecraftDir() {
 }
 
 std::optional<std::filesystem::path> falconDataDir() {
-#ifdef _WIN32
+#ifdef __ANDROID__
+    if (const auto env = environmentPath("FALCON_LAUNCHER_HOME")) return *env;
+    if (const std::string dir = falcon::android::dataDir(); !dir.empty()) return std::filesystem::path(dir);
+    if (const auto env = environmentPath("HOME")) return *env / "Falcon";
+    return std::nullopt;
+#elif defined(_WIN32)
     if (const auto local = environmentPath("LOCALAPPDATA")) return *local / "Falcon";
     // Windows XP and Server 2003 (NT 5.x) and older have no LOCALAPPDATA.
     if (const auto appData = environmentPath("APPDATA")) return *appData / "Falcon";

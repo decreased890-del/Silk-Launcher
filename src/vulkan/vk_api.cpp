@@ -1,7 +1,11 @@
 #include "vk_api.hpp"
 
+#ifdef __ANDROID__
+#include <dlfcn.h>
+#else
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
+#endif
 
 namespace falcon::vulkan::api {
 
@@ -13,6 +17,7 @@ FALCON_VK_INSTANCE_FUNCTIONS(FALCON_VK_DEFINE)
 FALCON_VK_SURFACE_FUNCTIONS(FALCON_VK_DEFINE)
 FALCON_VK_DEBUG_FUNCTIONS(FALCON_VK_DEFINE)
 FALCON_VK_DEVICE_FUNCTIONS(FALCON_VK_DEFINE)
+FALCON_VK_OPTIONAL_DEVICE_FUNCTIONS(FALCON_VK_DEFINE)
 FALCON_VK_SWAPCHAIN_FUNCTIONS(FALCON_VK_DEFINE)
 #undef FALCON_VK_DEFINE
 
@@ -22,6 +27,18 @@ VkDevice g_device = VK_NULL_HANDLE;
 
 bool loadGlobal(std::string& reason) {
     if (vkGetInstanceProcAddr != nullptr) return true;
+#ifdef __ANDROID__
+    static void* lib = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+    if (lib == nullptr) {
+        reason = "no Vulkan loader on this Android device (libvulkan.so)";
+        return false;
+    }
+    vkGetInstanceProcAddr = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(lib, "vkGetInstanceProcAddr"));
+    if (vkGetInstanceProcAddr == nullptr) {
+        reason = "libvulkan.so does not export vkGetInstanceProcAddr";
+        return false;
+    }
+#else
     if (glfwVulkanSupported() == GLFW_FALSE) {
         reason = "no Vulkan loader on this PC (vulkan-1.dll / libvulkan.so.1)";
         return false;
@@ -32,6 +49,7 @@ bool loadGlobal(std::string& reason) {
         reason = "the Vulkan loader does not give out vkGetInstanceProcAddr";
         return false;
     }
+#endif
     std::string missing;
 #define FALCON_VK_LOAD(name)                                                                            \
     name = reinterpret_cast<PFN_##name>(vkGetInstanceProcAddr(VK_NULL_HANDLE, #name));                \
@@ -70,13 +88,23 @@ bool loadDevice(VkDevice device, bool swapchain, std::string& reason) {
     std::string missing;
     g_device = device;
 #define FALCON_VK_LOAD(name)                                                                    \
-    name = reinterpret_cast<PFN_##name>(vkGetDeviceProcAddr(device, #name));                  \
+    name = reinterpret_cast<PFN_##name>(vkGetDeviceProcAddr(device, #name));                    \
+    if (name == nullptr) {                                                                      \
+        name = reinterpret_cast<PFN_##name>(vkGetDeviceProcAddr(device, #name "KHR"));          \
+    }                                                                                           \
     if (name == nullptr) missing += " " #name;
     FALCON_VK_DEVICE_FUNCTIONS(FALCON_VK_LOAD)
     if (swapchain) {
         FALCON_VK_SWAPCHAIN_FUNCTIONS(FALCON_VK_LOAD)
     }
 #undef FALCON_VK_LOAD
+#define FALCON_VK_LOAD_OPT(name)                                                                \
+    name = reinterpret_cast<PFN_##name>(vkGetDeviceProcAddr(device, #name));                    \
+    if (name == nullptr) {                                                                      \
+        name = reinterpret_cast<PFN_##name>(vkGetDeviceProcAddr(device, #name "KHR"));          \
+    }
+    FALCON_VK_OPTIONAL_DEVICE_FUNCTIONS(FALCON_VK_LOAD_OPT)
+#undef FALCON_VK_LOAD_OPT
     if (!missing.empty()) {
         reason = "the Vulkan device is missing:" + missing;
         return false;
@@ -91,6 +119,7 @@ void unload() {
     FALCON_VK_SURFACE_FUNCTIONS(FALCON_VK_CLEAR)
     FALCON_VK_DEBUG_FUNCTIONS(FALCON_VK_CLEAR)
     FALCON_VK_DEVICE_FUNCTIONS(FALCON_VK_CLEAR)
+    FALCON_VK_OPTIONAL_DEVICE_FUNCTIONS(FALCON_VK_CLEAR)
     FALCON_VK_SWAPCHAIN_FUNCTIONS(FALCON_VK_CLEAR)
 #undef FALCON_VK_CLEAR
 }

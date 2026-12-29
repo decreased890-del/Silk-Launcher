@@ -4,6 +4,7 @@
 
 #include "falcon/world/block_render.hpp"
 #include "falcon/world/components.hpp"
+#include "falcon/world/mesher.hpp"
 #include "falcon/world/recipes.hpp"
 #include "falcon/util/log.hpp"
 
@@ -223,11 +224,14 @@ void GameSession::openLocalMenu(RemoteMenuKind kind, int rows, Container* storag
     std::array<double, 3> where = {0.0, 0.0, 0.0};
     if (at != nullptr) where = {(*at)[0] + 0.5, (*at)[1] + 0.5, (*at)[2] + 0.5};
     const std::optional<std::array<int, 3>> menuAt = at != nullptr ? std::optional<std::array<int, 3>>(*at) : std::nullopt;
-    remoteMenu_->onRemoved = [this, soundBase, where, menuAt] {
+    remoteMenu_->onRemoved = [this, soundBase, where, menuAt, storageKind] {
         remoteMenuOpen_ = false;
         openStoragePos_.reset();
         // ChestBlockEntity.signalOpenCount: a trapped chest tells its neighbours that its window shut (its signal is how many are open).
         if (redstone_ && menuAt) redstone_->blockChanged((*menuAt)[0], (*menuAt)[1], (*menuAt)[2]);
+        if (menuAt && (storageKind == StorageKind::Chest || storageKind == StorageKind::EnderChest)) {
+            setChestOpenState((*menuAt)[0], (*menuAt)[1], (*menuAt)[2], false);
+        }
         if (!soundBase.empty()) playWorldSound(soundBase + ".close", SoundSource::Blocks, 0.5f, randomFloat() * 0.1f + 0.9f, &where);
     };
     remoteMenu_->experienceLevel = [this] { return vitals_.level; };
@@ -255,7 +259,82 @@ void GameSession::openLocalMenu(RemoteMenuKind kind, int rows, Container* storag
     if (at != nullptr) openStoragePos_ = *at;
     // ChestBlockEntity.signalOpenCount: a trapped chest tells its neighbours that it was opened (its signal is how many are open).
     if (redstone_ && at != nullptr) redstone_->blockChanged((*at)[0], (*at)[1], (*at)[2]);
+    if (at != nullptr && (storageKind == StorageKind::Chest || storageKind == StorageKind::EnderChest)) {
+        setChestOpenState((*at)[0], (*at)[1], (*at)[2], true);
+    }
     if (!soundBase.empty()) playWorldSound(soundBase + ".open", SoundSource::Blocks, 0.5f, randomFloat() * 0.1f + 0.9f, &where);
+}
+
+void GameSession::setChestOpenState(int x, int y, int z, bool open) {
+    auto applyOne = [&](int cx, int cy, int cz) {
+        const Block block = renderer_.level().block(cx, cy, cz);
+        const std::string& name = registry_->type(block).name;
+        const bool isChest = name == "chest" || name == "trapped_chest" || name == "ender_chest" || name.ends_with("copper_chest");
+        if (!isChest) return;
+        for (auto& ch : animatedChests_) {
+            if (ch.x == cx && ch.y == cy && ch.z == cz) {
+                ch.open = open;
+                return;
+            }
+        }
+        if (!open) return;
+        const std::string type(registry_->get(block, "type"));
+        const bool half = type == "left" || type == "right";
+        std::string picture = name == "ender_chest" ? "ender" : name == "trapped_chest" ? "trapped" : "normal";
+        if (name.ends_with("copper_chest")) {
+            picture = "copper";
+            for (const char* stage : {"exposed", "weathered", "oxidized"}) {
+                if (name.find(stage) != std::string::npos) picture += std::string("_") + stage;
+            }
+        }
+        if (half) picture += "_" + type;
+        const std::string_view facing = registry_->get(block, "facing");
+        const int turn = facing == "west" ? 90 : facing == "north" ? 180 : facing == "east" ? 270 : 0;
+        HandRenderer::AnimatedChest entry;
+        entry.x = cx;
+        entry.y = cy;
+        entry.z = cz;
+        entry.texture = picture;
+        entry.modelName = half ? ("minecraft:double_chest_" + type + "#main") : "minecraft:chest#main";
+        entry.turnDeg = turn;
+        entry.open = true;
+        entry.openness = 0.0f;
+        entry.oOpenness = 0.0f;
+        animatedChests_.push_back(std::move(entry));
+        setHiddenBlockMesh(cx, cy, cz, true);
+        renderer_.remeshSectionAt(cx, cy, cz);
+    };
+    applyOne(x, y, z);
+    // Also animate the partner half if this is a double chest!
+    const Block block = renderer_.level().block(x, y, z);
+    const std::string type(registry_->get(block, "type"));
+    if (type == "left" || type == "right") {
+        const std::string_view facing = registry_->get(block, "facing");
+        const int f = facing == "north" ? 0 : facing == "east" ? 1 : facing == "south" ? 2 : 3;
+        const int dir = type == "left" ? ((f + 1) & 3) : ((f + 3) & 3);
+        static constexpr int kDx[4] = {0, 1, 0, -1};
+        static constexpr int kDz[4] = {-1, 0, 1, 0};
+        applyOne(x + kDx[dir], y, z + kDz[dir]);
+    }
+}
+
+void GameSession::tickAnimatedChests() {
+    for (std::size_t i = 0; i < animatedChests_.size();) {
+        auto& ch = animatedChests_[i];
+        ch.oOpenness = ch.openness;
+        if (ch.open) {
+            ch.openness = std::min(1.0f, ch.openness + 0.1f);
+        } else {
+            ch.openness = std::max(0.0f, ch.openness - 0.1f);
+        }
+        if (!ch.open && ch.openness <= 0.0f && ch.oOpenness <= 0.0f) {
+            setHiddenBlockMesh(ch.x, ch.y, ch.z, false);
+            renderer_.remeshSectionAt(ch.x, ch.y, ch.z);
+            animatedChests_.erase(animatedChests_.begin() + static_cast<std::ptrdiff_t>(i));
+        } else {
+            ++i;
+        }
+    }
 }
 
 // The right click on a block that opens a window: true if it was one (the click is used up, nothing is put down).

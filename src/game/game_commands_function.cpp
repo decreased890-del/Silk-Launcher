@@ -224,7 +224,7 @@ void CommandRunner::reloadCommand() {
 
 // datapack list [available|enabled]: the packs this world has on, and those it could have. Turning one on or off needs the world reopened.
 void CommandRunner::datapackCommand() {
-    if (!has("list")) return fail("Falcon changes data packs when a world is opened: use Edit World or Create New World");
+    if (!has("list")) return fail("Silk changes data packs when a world is opened: use Edit World or Create New World");
     const std::vector<DataPack> all = findDataPacks(s.services_.gameDir, s.savePath_.parent_path());
     std::vector<std::string> on, off;
     for (const DataPack& pack : all) {

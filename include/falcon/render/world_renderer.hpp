@@ -11,6 +11,7 @@
 #include "falcon/world/day_cycle.hpp"
 #include "falcon/world/weather.hpp"
 #include "falcon/util/priority_pool.hpp"
+#include "falcon/world/anvil_region.hpp"
 #include "falcon/world/chunk.hpp"
 #include "falcon/world/chunk_cache.hpp"
 #include "falcon/world/lod_store.hpp"
@@ -307,6 +308,10 @@ public:
     // The same with the light the player carries (a held torch) counted in: what lights things drawn near the player that are not part of a mesh (dropped items).
     void lightAtWithCarried(int x, int y, int z, int& sky, int& block) const;
 
+    // External Minecraft Java Edition Anvil (.mca) region directory for 100% compatibility with worlds
+    // imported from other launchers (Mojang, PojavLauncher, Prism, Modrinth, Zalith, Fold Craft).
+    void setAnvilRegionDir(const std::filesystem::path& regionDir);
+
     // Loads and unloads chunks around the player (block coordinates) for a render distance in chunks, and uploads
     // finished meshes for at most `uploadBudgetMs`.
     void update(double playerX, double playerZ, int renderDistance, double uploadBudgetMs);
@@ -372,6 +377,7 @@ public:
 
     // Changes a block and remeshes the sections it touches at once.
     bool setBlock(int x, int y, int z, Block block);
+    void remeshSectionAt(int x, int y, int z);
     // Between these two, setBlock only records what it touched and the meshes and the light are redone once, at the end (an explosion changes hundreds of blocks).
     void beginBatch() { ++batchDepth_; }
     void endBatch();
@@ -427,6 +433,7 @@ private:
         std::array<int, kFacingGroups> opaqueGroups{}, cutoutGroups{};
         std::uint64_t visibility = kVisibilityOpen;  // how the faces of the section connect (occlusion culling)
         std::vector<std::uint16_t> entityIds;        // the pack's mc_Entity id per vertex, in the same order as vertices
+        bool skipped = false;                        // worker dropped the job as out of range: clear meshRequested_ so it can be retried
     };
     struct ChunkResult {
         ChunkPos pos;
@@ -482,6 +489,7 @@ private:
     std::function<void(Chunk&, int, int, const worldgen::ChunkExtras&)> decorate_;  // another dimension's decoration (see enterDimension)
     float envFogStart_ = 1.0e9f, envFogEnd_ = 2.0e9f;
     bool lodsAllowed_ = true;
+    bool lodRequested_ = false;
     Level level_;
     std::unique_ptr<LodRenderer> lod_;  // (before the pool: the workers that make its tiles are joined first)
     LodSettings lodSettings_;
@@ -713,7 +721,11 @@ private:
     bool measuring_ = false;
     int statTick_ = 0;
     // Chunks that were let go of, kept compressed (a few KB each) for when the player comes back or raises the Render Distance.
+#ifdef __ANDROID__
+    ChunkCache chunkCache_{16u * 1024u * 1024u};
+#else
     ChunkCache chunkCache_{128u * 1024u * 1024u};
+#endif
     std::vector<VisibleSection> visible_;  // reused every frame
     std::vector<VisibleSection> visibleScratch_;  // working space of sortByDistance
     std::array<double, 3> lastCameraPos_{};
@@ -793,6 +805,8 @@ private:
     int packMoonSlot_ = -1;
     void ensurePackCelestial();
     void updateLightmap();
+
+    std::shared_ptr<AnvilRegionStore> anvilRegions_;
 
     // Last so the workers stop (and are joined) before anything above them is destroyed.
     PriorityPool pool_;
