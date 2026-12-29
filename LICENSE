@@ -1,3 +1,160 @@
+================================================================================
+SILK LAUNCHER LICENSE: APACHE LICENSE 2.0 + POLYFORM SHIELD 1.0.0
+================================================================================
+
+Copyright (c) 2026 Silk Launcher (https://github.com/decreased890-del/Silk-Launcher)
+Upstream Falcon Engine: Copyright (c) itarqos5 (https://github.com/itarqos5/Falcon)
+
+--------------------------------------------------------------------------------
+FORK & REDISTRIBUTION PERMISSION NOTICE
+--------------------------------------------------------------------------------
+
+1. Silk Launcher is a fork of Falcon (https://github.com/itarqos5/Falcon) by
+   itarqos5 (https://github.com/itarqos5). All original upstream Falcon source
+   code remains licensed under the Apache License, Version 2.0 (reproduced in
+   full in Section B below).
+
+2. All original Silk Launcher additions, Android port components, launcher UI,
+   branding, assets, and modifications created in this repository are protected
+   under the PolyForm Shield License 1.0.0 (Section A below) and the repository
+   owner's distribution terms.
+
+3. MANDATORY PERMISSION FOR FORKING OR DISTRIBUTION:
+   Anyone who wishes to fork, redistribute, re-upload, publish modified builds,
+   or distribute any derivative version of Silk Launcher MUST first obtain
+   explicit written permission from the rightful owner of this repository by
+   joining the official Silk Launcher Discord server:
+
+       https://discord.gg/cNhGmbjBzX
+
+   Unauthorized forks, re-uploads, or redistributions of Silk Launcher builds,
+   branding, or original code without prior approval from the repository owner
+   are strictly prohibited.
+
+================================================================================
+SECTION A: POLYFORM SHIELD LICENSE 1.0.0 (SILK LAUNCHER ADDITIONS & BRANDING)
+================================================================================
+
+PolyForm Shield License 1.0.0
+https://polyformproject.org/licenses/shield/1.0.0
+
+Acceptance
+
+In order to get any license under these terms, you must agree to them as both
+strict obligations and conditions to all your licenses.
+
+Copyright License
+
+The licensor grants you a copyright license for the software to do everything
+you might do with the software that would otherwise infringe the licensor's
+copyright in it for any permitted purpose. However, you may only distribute
+the software according to Distribution License and make changes or new works
+based on the software according to Changes and New Works License.
+
+Distribution License
+
+The licensor grants you an additional copyright license to distribute copies
+of the software only with prior explicit permission from the rightful owner of
+this repository via https://discord.gg/cNhGmbjBzX. Your license to distribute
+covers distributing the software with changes and new works permitted under
+Changes and New Works License.
+
+Notices
+
+You must ensure that anyone who gets a copy of any part of the software from
+you also gets a copy of these terms or the URL for them above, as well as
+copies of any plain-text lines beginning with `Required Notice:` that the
+licensor provided with the software. For example:
+
+Required Notice: Copyright Silk Launcher (https://github.com/decreased890-del/Silk-Launcher).
+Forking or redistributing this project requires permission from the rightful
+owner via Discord: https://discord.gg/cNhGmbjBzX.
+
+Changes and New Works License
+
+The licensor grants you an additional copyright license to make changes and
+new works based on the software for any permitted purpose, provided that any
+public fork or redistribution of those changes or new works has received prior
+explicit permission from the rightful owner via https://discord.gg/cNhGmbjBzX.
+
+Patent License
+
+The licensor grants you a patent license for the software that covers patent
+claims the licensor can license, or becomes able to license, that you would
+infringe by using the software.
+
+Noncompete
+
+Any purpose is a permitted purpose, except for providing any product that
+competes with the software or any product the licensor or any of its
+affiliates provides using the software.
+
+Competition
+
+A product competes with another product if it provides substantially similar
+functionality, or serves substantially similar purposes, to the same or
+substantially similar users.
+
+Fair Use
+
+You may have "fair use" rights for the software under the law. These terms do
+not limit them.
+
+No Other Rights
+
+These terms do not allow you to sublicense or transfer any of your licenses to
+anyone else, or prevent the licensor from granting licenses to anyone else.
+These terms do not imply any other licenses.
+
+Patent Defense
+
+If you make any written claim that the software infringes or contributes to
+infringement of any patent, your patent license for the software granted under
+these terms ends immediately. If your company makes such a claim, your patent
+license ends immediately for work on behalf of your company.
+
+Violations
+
+The first time you are notified in writing that you have violated any of these
+terms, or done anything with the software not covered by your licenses, your
+licenses can nonetheless continue if you come into full compliance with these
+terms, and take practical steps to correct past violations, within 32 days of
+receiving notice. Otherwise, all your licenses end immediately.
+
+No Liability
+
+As far as the law allows, the software comes as is, without any warranty or
+condition, and the licensor will not be liable to you for any damages arising
+out of these terms or the use or nature of the software, under any kind of
+legal claim.
+
+Definitions
+
+The "licensor" is the rightful owner of the Silk Launcher repository
+(https://github.com/decreased890-del/Silk-Launcher), reachable via Discord at
+https://discord.gg/cNhGmbjBzX.
+
+The "software" is the Silk Launcher modifications, Android port, UI, branding,
+and additions made available under these terms.
+
+"You" refers to the individual or entity agreeing to these terms.
+
+"Your company" is any legal entity, sole proprietorship, or other kind of
+organization that you work for, plus all organizations that have control over,
+are under the control of, or are under common control with that organization.
+
+"Control" means ownership of substantially all the assets of an entity, or the
+power to direct its management and policies by vote, contract, or otherwise.
+Control can be direct or indirect.
+
+"Your licenses" are all the licenses granted to you for the software under
+these terms.
+
+"Use" means anything you do with the software requiring one of your licenses.
+
+================================================================================
+SECTION B: APACHE LICENSE, VERSION 2.0 (UPSTREAM FALCON ENGINE)
+================================================================================
 
                                  Apache License
                            Version 2.0, January 2004
@@ -55,8 +212,8 @@
       means any form of electronic, verbal, or written communication sent
       to the Licensor or its representatives, including but not limited to
       communication on electronic mailing lists, source code control systems,
-      and issue tracking systems that are managed by, or on behalf of, the
-      Licensor for the purpose of discussing and improving the Work, but
+      and issue tracking systems that are managed by the Licensor or on its
+      behalf for the purpose of discussing and improving the Work, but
       excluding communication that is conspicuously marked or otherwise
       designated in writing by the copyright owner as "Not a Contribution."
 
@@ -80,11 +237,11 @@
       by such Contributor that are necessarily infringed by their
       Contribution(s) alone or by combination of their Contribution(s)
       with the Work to which such Contribution(s) was submitted. If You
-      institute patent litigation against any entity (including a
+      institute patent litigation against any Entity (including a
       cross-claim or counterclaim in a lawsuit) alleging that the Work
       or a Contribution incorporated within the Work constitutes direct
-      or contributory patent infringement, then any patent licenses
-      granted to You under this License for that Work shall terminate
+      or indirect patent infringement, then any patent licenses granted
+      to You under this License for that Work shall terminate
       as of the date such litigation is filed.
 
    4. Redistribution. You may reproduce and distribute copies of the
@@ -104,12 +261,12 @@
           excluding those notices that do not pertain to any part of
           the Derivative Works; and
 
-      (d) If the Work includes a "NOTICE" text file as part of its
+      (d) If the Work includes a "NOTICE" file as part of its
           distribution, then any Derivative Works that You distribute must
           include a readable copy of the attribution notices contained
           within such NOTICE file, excluding those notices that do not
           pertain to any part of the Derivative Works, in at least one
-          of the following places: within a NOTICE text file distributed
+          of the following places: within a NOTICE file distributed
           as part of the Derivative Works; within the Source form or
           documentation, if provided along with the Derivative Works; or,
           within a display generated by the Derivative Works, if and
@@ -117,9 +274,9 @@
           of the NOTICE file are for informational purposes only and
           do not modify the License. You may add Your own attribution
           notices within Derivative Works that You distribute, alongside
-          or as an addendum to the NOTICE text from the Work, provided
-          that such additional attribution notices cannot be construed
-          as modifying the License.
+          or as an addendum to the NOTICE file from the Work, provided
+          that such additional notices cannot be construed as modifying
+          the License.
 
       You may add Your own copyright statement to Your modifications and
       may provide additional or different license terms and conditions
@@ -134,7 +291,7 @@
       this License, without any additional terms or conditions.
       Notwithstanding the above, nothing herein shall supersede or modify
       the terms of any separate license agreement you may have executed
-      with Licensor regarding such Contributions.
+      with Licensor with respect to such Contributions.
 
    6. Trademarks. This License does not grant permission to use the trade
       names, trademarks, service marks, or product names of the Licensor,
@@ -148,16 +305,17 @@
       implied, including, without limitation, any warranties or conditions
       of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
       PARTICULAR PURPOSE. You are solely responsible for determining the
-      appropriateness of using or redistributing the Work and assume any
-      risks associated with Your exercise of permissions under this License.
+      appropriateness of using and redistributing the Work and assume any
+      risks associated with Your exercise of permissions granted under this
+      License.
 
-   8. Limitation of Liability. In no event and under no legal theory,
+   8. Limitation of Liability. In no event and under no legal copyright,
       whether in tort (including negligence), contract, or otherwise,
       unless required by applicable law (such as deliberate and grossly
       negligent acts) or agreed to in writing, shall any Contributor be
-      liable to You for damages, including any direct, indirect, special,
-      incidental, or consequential damages of any character arising as a
-      result of this License or out of the use or inability to use the
+      liable to You for any damages, including any direct, indirect,
+      special, incidental, or consequential damages of any character arising
+      as a result of this License or out of the use or inability to use the
       Work (including but not limited to damages for loss of goodwill,
       work stoppage, computer failure or malfunction, or any and all
       other commercial damages or losses), even if such Contributor
