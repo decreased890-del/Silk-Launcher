@@ -32,6 +32,7 @@ extern char** environ;
 #include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
+#include <fstream>
 #include <vector>
 
 #ifndef FALCON_LAUNCHER_VERSION
