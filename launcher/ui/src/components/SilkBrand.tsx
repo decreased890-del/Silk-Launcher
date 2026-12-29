@@ -1,7 +1,7 @@
 import silkLogoUrl from '../assets/silk-logo.png';
 
 export function SilkLogo({ size = 'md' }: { size?: 'sm' | 'md' | 'lg' }) {
-  const px = size === 'lg' ? 54 : size === 'sm' ? 24 : 30;
+  const px = size === 'lg' ? 50 : size === 'sm' ? 20 : 26;
   return (
     <img
       src={silkLogoUrl}
@@ -15,7 +15,7 @@ export function SilkLogo({ size = 'md' }: { size?: 'sm' | 'md' | 'lg' }) {
 }
 
 export function SilkWordmark({ size = 'md' }: { size?: 'sm' | 'md' | 'lg' }) {
-  const height = size === 'lg' ? 42 : size === 'sm' ? 17 : 21;
+  const height = size === 'lg' ? 38 : size === 'sm' ? 13 : 18;
   return (
     <span className={`silk-brand-lockup silk-brand-${size}`}>
       <SilkLogo size={size} />

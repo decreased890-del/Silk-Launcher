@@ -111,13 +111,13 @@ export function InstancePage({ state, onNavigate }: { state: LauncherState; onNa
         </div>
       )}
 
-      {/* Bottom 16:9 Horizon Action Bar — matches approved mockup */}
+      {/* Bottom 16:9 Horizon Action Bar — sleek corner-tucked layout */}
       <footer className="home-footer">
         <div className="home-meta">
           <div className="home-version-row">
             <h1 className="home-version-title">MINECRAFT {game.version}</h1>
             <div className="version-switcher" role="group" aria-label="Switch Minecraft version">
-              {(['26.3', '1.21.11', '26.4'] as const).map((ver) => (
+              {(['26.3', '26.4'] as const).map((ver) => (
                 <button
                   key={ver}
                   type="button"
@@ -146,28 +146,28 @@ export function InstancePage({ state, onNavigate }: { state: LauncherState; onNa
                 onClick={cycleRenderer}
                 title="Tap to switch graphics API (GLES3 / Vulkan / CPU)"
               >
-                <Cpu size={14} />
+                <Cpu size={11} />
                 <span>{rendererLabel}</span>
               </button>
             ) : (
               <button type="button" className="pill-btn" onClick={() => void call('openDataDir')}>
-                <Folder size={14} />
+                <Folder size={11} />
                 <span>FOLDER</span>
               </button>
             )}
 
             <button type="button" className="pill-btn" onClick={() => onNavigate('controls')}>
-              <Gamepad size={14} />
+              <Gamepad size={11} />
               <span>TOUCH HUD</span>
             </button>
 
             <button type="button" className="pill-btn" onClick={() => onNavigate('skins')}>
-              <Box size={14} />
+              <Box size={11} />
               <span>SKINS</span>
             </button>
 
             <button type="button" className="pill-btn" onClick={() => onNavigate('wallpapers')}>
-              <Download size={14} />
+              <Download size={11} />
               <span>WALLPAPERS</span>
             </button>
           </div>

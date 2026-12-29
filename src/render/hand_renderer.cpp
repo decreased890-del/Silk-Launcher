@@ -389,8 +389,12 @@ HandRenderer::DisplayModel HandRenderer::buildHeldModel(const ItemStack& stack, 
         if (model.vertices.empty()) model.transform = transform(*info);
         if (!part.special.empty()) {
             std::string texture;
-            if (part.special == "shield") texture = "entity/shield/shield_base_nopattern";
-            else if (part.special == "trident") texture = "entity/trident/trident";
+            if (part.special == "shield") {
+                texture = "entity/shield/shield_base_nopattern";
+                if (!models_.resources().readBytes(ResourceLocation("minecraft", "textures/" + texture + ".png"))) {
+                    texture = "entity/shield_base_nopattern";
+                }
+            } else if (part.special == "trident") texture = "entity/trident/trident";
             else if (part.special == "chest") texture = "entity/chest/" + (part.specialTexture.empty() ? std::string("normal") : part.specialTexture);
             else continue;
 
@@ -417,7 +421,7 @@ HandRenderer::DisplayModel HandRenderer::buildHeldModel(const ItemStack& stack, 
                 }
                 if (it != entityTextures_.end()) model.texture = &it->second;
             }
-            const int layer = models_.layerFor(texture);
+            const int layer = model.texture != nullptr ? 0 : models_.layerFor(texture);
             // Chest parts use block coordinates [0,1]. Shields and tridents have entity Y and Z inverted and origin at (0,0,0),
             // so shifting them by +0.5 places them in the [0,1] model box that translate(-0.5,-0.5,-0.5) expects.
             const float sign = part.special == "chest" ? 1.0f : -1.0f;

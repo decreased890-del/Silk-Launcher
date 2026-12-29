@@ -368,6 +368,68 @@ const Texture2D* MobRenderer::entityPicture(const std::string& path, bool baby) 
     return it->second.get();
 }
 
+const Texture2D* MobRenderer::villagerTexture(const std::string& type, bool baby, const std::string& biome, const std::string& profession, int level) {
+    const std::string b = biome.empty() ? std::string("plains") : biome;
+    const std::string key = "villager_comp/" + type + (baby ? "_baby" : "") + "/" + b + "/" + profession + "/" + std::to_string(level);
+    auto it = armorTextures_.find(key);
+    if (it != armorTextures_.end()) return it->second.get();
+    std::unique_ptr<Texture2D> texture;
+    if (resources_ != nullptr) {
+        const auto loadLayer = [&](const std::string& rel) -> std::optional<Image> {
+            if (baby) {
+                if (const auto bytes = resources_->readBytes(ResourceLocation("minecraft", "textures/entity/" + type + "/" + rel + "_baby.png"))) {
+                    if (auto img = decodePng(*bytes); img && !img->empty()) return img;
+                }
+            }
+            if (const auto bytes = resources_->readBytes(ResourceLocation("minecraft", "textures/entity/" + type + "/" + rel + ".png"))) {
+                if (auto img = decodePng(*bytes); img && !img->empty()) return img;
+            }
+            return std::nullopt;
+        };
+        auto base = loadLayer(type);
+        if (base && !base->empty()) {
+            const auto compositeOver = [](Image& dst, const Image& src) {
+                if (src.width != dst.width || src.height != dst.height) return;
+                const std::size_t pixels = static_cast<std::size_t>(dst.width) * static_cast<std::size_t>(dst.height);
+                for (std::size_t i = 0; i < pixels; ++i) {
+                    const std::size_t o = i * 4;
+                    const std::uint32_t sa = src.rgba[o + 3];
+                    if (sa == 0) continue;
+                    if (sa == 255) {
+                        dst.rgba[o + 0] = src.rgba[o + 0];
+                        dst.rgba[o + 1] = src.rgba[o + 1];
+                        dst.rgba[o + 2] = src.rgba[o + 2];
+                        dst.rgba[o + 3] = 255;
+                    } else {
+                        const std::uint32_t inv = 255 - sa;
+                        dst.rgba[o + 0] = static_cast<std::uint8_t>((src.rgba[o + 0] * sa + dst.rgba[o + 0] * inv) / 255);
+                        dst.rgba[o + 1] = static_cast<std::uint8_t>((src.rgba[o + 1] * sa + dst.rgba[o + 1] * inv) / 255);
+                        dst.rgba[o + 2] = static_cast<std::uint8_t>((src.rgba[o + 2] * sa + dst.rgba[o + 2] * inv) / 255);
+                        dst.rgba[o + 3] = static_cast<std::uint8_t>(std::min<std::uint32_t>(255, sa + (dst.rgba[o + 3] * inv) / 255));
+                    }
+                }
+            };
+            // 1. Modern 1.14+ Biome outfit layer (plains, desert, jungle, savanna, snow, swamp, taiga)
+            auto biomeLayer = loadLayer("type/" + b);
+            if (!biomeLayer && b != "plains") biomeLayer = loadLayer("type/plains");
+            if (biomeLayer) compositeOver(*base, *biomeLayer);
+            // 2. Profession clothing layer (farmer, librarian, armorer, weaponsmith, etc.)
+            if (!profession.empty() && profession != "none") {
+                if (auto profLayer = loadLayer("profession/" + profession)) compositeOver(*base, *profLayer);
+            }
+            // 3. Profession level belt badge (stone / iron / gold / emerald / diamond)
+            if (level >= 1 && !profession.empty() && profession != "none" && profession != "nitwit") {
+                static constexpr const char* kLevels[5] = {"stone", "iron", "gold", "emerald", "diamond"};
+                const char* lvlName = kLevels[std::clamp(level - 1, 0, 4)];
+                if (auto lvlLayer = loadLayer(std::string("profession_level/") + lvlName)) compositeOver(*base, *lvlLayer);
+            }
+            texture = std::make_unique<Texture2D>(*base, FilterMode::Nearest);
+        }
+    }
+    it = armorTextures_.emplace(key, std::move(texture)).first;
+    return it->second.get();
+}
+
 // The model and the picture of a type, read the first time one is wanted (a type whose files are missing is remembered as not drawable). A baby has a
 // model and a picture of its own (the game's entity-model "<model>_baby" and textures "<name>_baby.png", a wolf pup's head too big for its body), and
 // is drawn at half the size.
@@ -671,8 +733,15 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         gl::DrawArrays(gl::TRIANGLES, 0, static_cast<gl::GLsizei>(list.size()));
     };
     // A tamed wolf wears the tame picture of its variant rather than the wild one.
+    // A villager / zombie_villager wears its modern 1.14+ layered biome + profession + level badge skin.
+    const Texture2D* villagerSkin = (type == "villager" || type == "zombie_villager")
+                                        ? villagerTexture(type, pose.baby, pose.villagerBiome, pose.villagerProfession, pose.villagerLevel)
+                                        : nullptr;
     const Texture2D* coat = pose.coat.empty() ? nullptr : entityPicture(pose.coat, pose.baby);
-    const Texture2D& skin = coat != nullptr ? *coat : pose.tamed && loaded.tameTexture ? *loaded.tameTexture : *loaded.texture;
+    const Texture2D& skin = villagerSkin != nullptr ? *villagerSkin
+                          : coat != nullptr         ? *coat
+                          : pose.tamed && loaded.tameTexture ? *loaded.tameTexture
+                                                             : *loaded.texture;
     draw(vertices, skin, 1.0f, 1.0f, 1.0f);
     if (!pose.markings.empty()) {  // HorseMarkingLayer
         if (const Texture2D* markings = entityPicture(pose.markings, pose.baby)) draw(vertices, *markings, 1.0f, 1.0f, 1.0f);

@@ -167,6 +167,35 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
     } else if (type == "breeze") {  // BreezeModel: the rods turn about it (the wind is a layer of its own)
         std::erase_if(model.children, [](const EntityPart& part) { return part.name == "wind_body"; });
         turn("rods", 1, age * 0.35f);
+    } else if (type == "sheep") {  // SheepModel.setupAnim: smooth grazing head-dip when eating grass
+        if (pose.action > 0.001f) {
+            if (EntityPart* head = model.find("head")) {
+                head->offset[1] += 4.5f * pose.action;
+                head->rotation[0] = (0.62831855f + 0.2199115f * std::sin(age * 0.7f)) * pose.action + head->rotation[0] * (1.0f - pose.action);
+            }
+        }
+    } else if (type == "villager" || type == "wandering_trader" || type == "witch") {  // VillagerModel.setupAnim: calm vanilla 0.5x leg stride & steady crossed arms
+        const float vSwing = std::cos(pose.walkPosition * 0.6662f) * 1.4f * pose.walkSpeed * 0.5f;
+        turn("right_leg", 0, vSwing);
+        turn("left_leg", 0, -vSwing);
+    } else if (type == "rabbit") {  // RabbitModel.setupAnim: hop legs and twitch ears
+        const float hop = std::sin(pose.walkPosition * 0.6662f) * pose.walkSpeed;
+        turn("left_haunch", 0, hop * 0.85f);
+        turn("right_haunch", 0, hop * 0.85f);
+        turn("left_hind_foot", 0, hop * 0.85f);
+        turn("right_hind_foot", 0, hop * 0.85f);
+        turn("left_front_leg", 0, -hop * 0.7f);
+        turn("right_front_leg", 0, -hop * 0.7f);
+        const float ear = std::sin(age * 0.14f) * 0.05f;
+        turn("left_ear", 0, pose.headPitch * 0.0174533f + ear);
+        turn("right_ear", 0, pose.headPitch * 0.0174533f - ear);
+        turn("left_ear", 1, pose.headYaw * 0.0174533f);
+        turn("right_ear", 1, pose.headYaw * 0.0174533f);
+    } else if (type == "wolf" || type == "cat" || type == "ocelot" || type == "fox") {
+        // Gentle tail wag / sway and natural head tilt
+        const float tailWag = std::cos(pose.walkPosition * 0.6662f) * 0.35f * pose.walkSpeed + std::sin(age * 0.12f) * 0.08f;
+        turn("tail", 1, tailWag);
+        turn("tail1", 1, tailWag);
     } else if (type == "tadpole") {  // TadpoleModel: the tail wags
         turn("tail", 1, -0.25f * std::sin(age * 0.3f));
     }

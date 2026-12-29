@@ -157,8 +157,10 @@ struct Mob {
     double vx = 0.0, vy = 0.0, vz = 0.0;
     double xo = 0.0, yo = 0.0, zo = 0.0;
     float yaw = 0.0f, yawo = 0.0f;  // the body, degrees (0 faces south, +z)
-    float headYaw = 0.0f;           // the head against the body
-    float headPitch = 0.0f;
+    float headYaw = 0.0f, headYawO = 0.0f;     // the head against the body (interpolated smoothly)
+    float headPitch = 0.0f, headPitchO = 0.0f;
+    int idleLookTimer = 0;                     // RandomLookAroundGoal hold timer
+    float idleLookTarget = 0.0f;               // RandomLookAroundGoal target yaw offset
     float health = 20.0f;
     bool onGround = false, inWater = false, inLava = false, horizontalCollision = false;
     double fallDistance = 0.0;

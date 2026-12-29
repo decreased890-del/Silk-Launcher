@@ -26,6 +26,7 @@
 #include <cstdlib>
 #include <numeric>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
 
 #include <GLFW/glfw3.h>
@@ -129,8 +130,8 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         pose.position = {m.xo + (m.x - m.xo) * partialTick_, m.yo + (m.y - m.yo) * partialTick_, m.zo + (m.z - m.zo) * partialTick_};
         if (services_.options.entityShadows) renderer_.addEntityShadow(pose.position[0], pose.position[1], pose.position[2], 0.45);
         pose.bodyYaw = m.yawo + wrap(m.yaw - m.yawo) * partial;
-        pose.headYaw = m.headYaw;
-        pose.headPitch = m.headPitch;
+        pose.headYaw = m.headYawO + wrap(m.headYaw - m.headYawO) * partial;
+        pose.headPitch = m.headPitchO + (m.headPitch - m.headPitchO) * partial;
         pose.walkPosition = m.limbPos - m.limbSpeed * (1.0f - partial);
         pose.walkSpeed = std::min(1.0f, m.limbSpeedO + (m.limbSpeed - m.limbSpeedO) * partial);
         pose.ageTicks = static_cast<double>(m.age) + partialTick_;
@@ -157,6 +158,31 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         if (m.dead() && !dragon) pose.hurt = 1.0f;
         pose.death = m.dead() ? static_cast<float>(m.deathTime) + partial + 1.0f : 0.0f;
         pose.action = m.action;
+        if (std::string_view(m.species->id) == "sheep" && m.eatTimer > 0) {
+            // Smooth vanilla SheepModel grazing head-dip curve across the 40-tick EatBlockGoal.
+            const float t = static_cast<float>(m.eatTimer) - partial;
+            if (t >= 4.0f && t <= 36.0f) pose.action = 1.0f;
+            else if (t < 4.0f) pose.action = std::max(0.0f, t / 4.0f);
+            else pose.action = std::max(0.0f, (40.0f - t) / 4.0f);
+        }
+        if (std::string_view(m.species->id) == "villager" || std::string_view(m.species->id) == "zombie_villager") {
+            std::string bname;
+            if (modWorld().biomeAt(static_cast<int>(std::floor(m.x)), static_cast<int>(std::floor(m.y)), static_cast<int>(std::floor(m.z)), bname)) {
+                if (bname.find("desert") != std::string::npos || bname.find("badlands") != std::string::npos) pose.villagerBiome = "desert";
+                else if (bname.find("jungle") != std::string::npos || bname.find("bamboo") != std::string::npos) pose.villagerBiome = "jungle";
+                else if (bname.find("savanna") != std::string::npos) pose.villagerBiome = "savanna";
+                else if (bname.find("snow") != std::string::npos || bname.find("ice") != std::string::npos || bname.find("frozen") != std::string::npos || bname.find("grove") != std::string::npos || bname.find("peaks") != std::string::npos) pose.villagerBiome = "snow";
+                else if (bname.find("swamp") != std::string::npos || bname.find("mangrove") != std::string::npos) pose.villagerBiome = "swamp";
+                else if (bname.find("taiga") != std::string::npos || bname.find("spruce") != std::string::npos) pose.villagerBiome = "taiga";
+                else pose.villagerBiome = "plains";
+            } else {
+                pose.villagerBiome = "plains";
+            }
+            if (m.trader) {
+                pose.villagerProfession = m.trader->profession;
+                pose.villagerLevel = m.trader->level;
+            }
+        }
         pose.flapTime = m.oFlapTime + (m.flapTime - m.oFlapTime) * partial;
         pose.swell = m.fuse > 0 ? (static_cast<float>(m.fuse) + (m.fuseDir > 0 ? partial : -partial)) / 28.0f : 0.0f;
         int sky = 15, block = 0;

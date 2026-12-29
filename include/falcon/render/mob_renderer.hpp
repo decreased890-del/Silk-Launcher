@@ -64,6 +64,10 @@ struct MobPose {
     // What it holds in its main hand (the item's name, "" for nothing): a skeleton's bow, a zombie's sword, an armored stand's item. The renderer
     // reports where the main arm is (MobHands) and the caller draws the item there with HandRenderer::renderItemInHand.
     std::string mainHand;
+    // Modern 1.14+ Villager & Zombie Villager layered clothing (biome outfit + profession outfit + level badge).
+    std::string villagerBiome;
+    std::string villagerProfession;
+    int villagerLevel = 0;
 };
 
 // Where a mob's arms are this frame (the same 4x4 column-major form BodyHands carries), so a held item can be put in the hand.
@@ -168,6 +172,8 @@ private:
     const Texture2D* armorTexture(const std::string& layer, const std::string& material);
     // A picture under textures/entity/ by its path, read once; a foal's if it has one. Null when there is none.
     const Texture2D* entityPicture(const std::string& path, bool baby);
+    // Modern 1.14+ layered Villager / Zombie Villager texture (base + biome type + profession + level badge), cached by composite key.
+    const Texture2D* villagerTexture(const std::string& type, bool baby, const std::string& biome, const std::string& profession, int level);
 
     const ResourceManager* resources_ = nullptr;
     std::filesystem::path dataDir_;

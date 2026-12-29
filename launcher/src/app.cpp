@@ -489,12 +489,18 @@ App::App(HttpClient& http, AppOptions options, AppHooks hooks, Blob bundledClien
     : http_(http), options_(std::move(options)), hooks_(std::move(hooks)), client_(bundledClient), auth_(http, options_.clientId), files_(http, dataRoot() / "game", options_.tables), modrinth_(http) {
     const bool mock = options_.mock || !options_.mockState.empty();
     if (!mock) {
-        // Restore persisted Minecraft version selection (26.3, 1.21.11, or 26.4).
+        // Restore persisted Minecraft version selection (26.3 or 26.4; migrate any legacy selection to 26.3).
         std::ifstream vf(dataRoot() / "game_version.txt");
         std::string savedVer;
         if (vf && std::getline(vf, savedVer)) {
             while (!savedVer.empty() && (savedVer.back() == '\r' || savedVer.back() == '\n' || savedVer.back() == ' ')) savedVer.pop_back();
-            if (savedVer == "26.3" || savedVer == "1.21.11" || savedVer == "26.4") options_.gameVersion = savedVer;
+            if (savedVer == "26.3" || savedVer == "26.4") {
+                options_.gameVersion = savedVer;
+            } else {
+                options_.gameVersion = "26.3";
+                std::ofstream resetVf(dataRoot() / "game_version.txt", std::ios::trunc);
+                if (resetVf) resetVf << "26.3\n";
+            }
         }
     }
     // The shader pack the client last had on (it keeps the choice in falcon_options.txt). Read now so the
@@ -1059,8 +1065,8 @@ std::string App::handleMessage(const std::string& message) {
     }
     if (method == "setGameVersion") {
         const std::string ver = stringParam(params, "version");
-        if (ver != "26.3" && ver != "1.21.11" && ver != "26.4") {
-            return fail("bad_version", "Supported versions are 26.3, 1.21.11, and 26.4.");
+        if (ver != "26.3" && ver != "26.4") {
+            return fail("bad_version", "Supported versions are 26.3 and 26.4.");
         }
         {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -1866,7 +1872,7 @@ void App::launchJob() {
     // (Falcon's data tables were downloaded into the game folder with the game's files, which is where the client looks. While
     // this version's tables have not been exported, an older version's complete data folder stands in beside its assets.)
     const std::optional<fs::path> exportedData = usableGameData();
-    const int proto = options_.gameVersion == "1.21.11" ? 774 : 777;
+    const int proto = 777;
 #ifdef _WIN32
     std::wstring command = quoteArg(exe->wstring()) + L" --assets " + quoteArg(files_.assetsDir(options_.gameVersion).wstring()) + L" --username " + quoteArg(widen(account.name)) + L" --uuid " +
                            quoteArg(widen(account.uuid)) + L" --game-version " + quoteArg(widen(options_.gameVersion)) + L" --protocol " + std::to_wstring(proto);

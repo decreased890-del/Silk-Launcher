@@ -853,7 +853,8 @@ ItemIcons::Rendered ItemIcons::renderPart(const IconPart& part, int size, int st
                 if (k == "piglin") head("piglin_head", "piglin/piglin");
                 if (k == "dragon") head("dragon_skull", "enderdragon/dragon");
             } else if (part.special == "shield") {
-                pieces.push_back({"shield", "shield/shield_base_nopattern", ""});
+                const bool hasNested = models_.resources().readBytes(ResourceLocation("minecraft", "textures/entity/shield/shield_base_nopattern.png")).has_value();
+                pieces.push_back({"shield", hasNested ? "shield/shield_base_nopattern" : "shield_base_nopattern", ""});
             } else if (part.special == "conduit") {
                 pieces.push_back({"conduit#shell", "conduit/base", ""});
                 move = {0.5f, 0.5f, 0.5f};
@@ -926,7 +927,9 @@ ItemIcons::Rendered ItemIcons::renderPart(const IconPart& part, int size, int st
         }
         if (part.special == "shield") {
             Image front;  // the shield's front face: pixels [1,13) x [1,23) of the 64x64 shield texture (iron rim + wood grain)
-            if (const auto bytes = models_.resources().readBytes(ResourceLocation("minecraft", "textures/entity/shield/shield_base_nopattern.png"))) {
+            auto bytes = models_.resources().readBytes(ResourceLocation("minecraft", "textures/entity/shield/shield_base_nopattern.png"));
+            if (!bytes) bytes = models_.resources().readBytes(ResourceLocation("minecraft", "textures/entity/shield_base_nopattern.png"));
+            if (bytes) {
                 if (auto decoded = decodePng(*bytes); decoded && !decoded->empty()) front = cropImage(*decoded, 1, 1, 12, 22);
             }
             r.image = shieldStandIn(size, front);

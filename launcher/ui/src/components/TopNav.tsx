@@ -83,7 +83,7 @@ export function TopNav({ page, onPage, account, accounts, running, platform, min
           onClick={() => !minimal && onPage('home')}
           aria-label="Silk Home"
         >
-          <SilkWordmark size="md" />
+          <SilkWordmark size="sm" />
           {running && <span className="live-dot" title="Game running" />}
         </button>
 
@@ -140,12 +140,12 @@ export function TopNav({ page, onPage, account, accounts, running, platform, min
               onClick={() => setMenuOpen((o) => !o)}
               aria-expanded={menuOpen}
             >
-              <Avatar name={account.name} avatar={account.avatar} size={24} />
+              <Avatar name={account.name} avatar={account.avatar} size={18} />
               <span className="account-pill-name">{account.name}</span>
               <span className={accountBadgeClass(account.type, account.offline)}>
                 {accountTypeLabel(account.type, account.offline)}
               </span>
-              <ChevronDown size={13} className="account-pill-caret" />
+              <ChevronDown size={11} className="account-pill-caret" />
             </button>
 
             {menuOpen && (

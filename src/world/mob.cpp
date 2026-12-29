@@ -44,12 +44,12 @@ const std::vector<MobSpecies>& makeSpecies() {
         {"piglin_brute", MobKind::Hostile, 50.0f, 0.23f, 7.0f, 35.0f, kMobFireImmune, 5, {{{"gold_nugget", 0, 1, 1.0f}}}},
         {"drowned", MobKind::Hostile, 20.0f, 0.23f, 3.0f, 35.0f, 0, 5, {{{"rotten_flesh", 0, 2, 1.0f}, {"copper_ingot", 1, 1, 0.11f}}}},
         {"zombie_villager", MobKind::Hostile, 20.0f, 0.23f, 3.0f, 35.0f, kMobBurnsInDaylight, 5, {{{"rotten_flesh", 0, 2, 1.0f}}}},
-        {"villager", MobKind::Passive, 20.0f, 0.5f, 0.0f, 16.0f, 0, 1, {{}}},
-        {"wandering_trader", MobKind::Passive, 20.0f, 0.5f, 0.0f, 16.0f, 0, 1, {{}}},
-        {"pillager", MobKind::Hostile, 24.0f, 0.35f, 5.0f, 35.0f, kMobArcher, 5, {{{"arrow", 0, 2, 1.0f}, {"emerald", 0, 1, 1.0f}}}},
-        {"vindicator", MobKind::Hostile, 24.0f, 0.35f, 5.0f, 35.0f, 0, 5, {{{"emerald", 0, 1, 1.0f}}}},
-        {"evoker", MobKind::Hostile, 24.0f, 0.5f, 5.0f, 35.0f, kMobFangs, 10, {{{"emerald", 0, 1, 1.0f}}}},
-        {"illusioner", MobKind::Hostile, 32.0f, 0.5f, 5.0f, 35.0f, 0, 5, {{}}},
+        {"villager", MobKind::Passive, 20.0f, 0.24f, 0.0f, 16.0f, 0, 1, {{}}},
+        {"wandering_trader", MobKind::Passive, 20.0f, 0.24f, 0.0f, 16.0f, 0, 1, {{}}},
+        {"pillager", MobKind::Hostile, 24.0f, 0.27f, 5.0f, 35.0f, kMobArcher, 5, {{{"arrow", 0, 2, 1.0f}, {"emerald", 0, 1, 1.0f}}}},
+        {"vindicator", MobKind::Hostile, 24.0f, 0.27f, 5.0f, 35.0f, 0, 5, {{{"emerald", 0, 1, 1.0f}}}},
+        {"evoker", MobKind::Hostile, 24.0f, 0.26f, 5.0f, 35.0f, kMobFangs, 10, {{{"emerald", 0, 1, 1.0f}}}},
+        {"illusioner", MobKind::Hostile, 32.0f, 0.26f, 5.0f, 35.0f, 0, 5, {{}}},
         {"witch", MobKind::Hostile, 26.0f, 0.25f, 0.0f, 35.0f, 0, 5, {{{"glowstone_dust", 0, 1, 0.5f}, {"redstone", 0, 1, 0.5f}}}},
         {"mooshroom", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"beef", 1, 3, 1.0f}, {"leather", 0, 2, 1.0f}}}},
         {"wolf", MobKind::Neutral, 8.0f, 0.3f, 3.0f, 16.0f, kMobAngryWhenHurt, 1, {{}}},
@@ -89,8 +89,8 @@ const std::vector<MobSpecies>& makeSpecies() {
         {"armadillo", MobKind::Passive, 12.0f, 0.14f, 0.0f, 16.0f, 0, 1, {{}}},
         {"sniffer", MobKind::Passive, 14.0f, 0.1f, 0.0f, 16.0f, 0, 1, {{}}},
         {"allay", MobKind::Passive, 20.0f, 0.1f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 0, {{}}},
-        {"breeze", MobKind::Hostile, 30.0f, 0.63f, 3.0f, 24.0f, kMobNoFallDamage, 10, {{{"breeze_rod", 1, 2, 1.0f}}}},
-        {"creaking", MobKind::Hostile, 1.0f, 0.4f, 3.0f, 32.0f, 0, 0, {{}}},
+        {"breeze", MobKind::Hostile, 30.0f, 0.30f, 3.0f, 24.0f, kMobNoFallDamage, 10, {{{"breeze_rod", 1, 2, 1.0f}}}},
+        {"creaking", MobKind::Hostile, 1.0f, 0.28f, 3.0f, 32.0f, 0, 0, {{}}},
         {"tadpole", MobKind::Passive, 6.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 0, {{}}},
         {"turtle", MobKind::Passive, 30.0f, 0.1f, 0.0f, 16.0f, 0, 1, {{{"seagrass", 0, 2, 1.0f}}}},
         {"parrot", MobKind::Passive, 6.0f, 0.3f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 1, {{{"feather", 1, 2, 1.0f}}}},
@@ -1443,17 +1443,26 @@ struct MobBrain final : MobActs {
                 }
             }
         }
-        // LookAtPlayerGoal (works in Creative too, matching vanilla) & RandomLookAroundGoal when idle.
-        if (distSq < 64.0 && mobs.randomInt(45) < 3) m.flyTimer = 45;
+        // LookAtPlayerGoal (works in Creative too, matching vanilla) & calm vanilla RandomLookAroundGoal when idle.
+        if (distSq < 64.0 && mobs.randomInt(60) < 2) m.flyTimer = 45;
         if (m.flyTimer > 0) {
             --m.flyTimer;
             lookAt(in.player[0], in.playerEyeY, in.player[2]);
         } else if (m.pathIndex >= m.path.size()) {
-            // Subtle idle glance left/right while standing still (RandomLookAroundGoal).
-            const float glance = std::sin(static_cast<float>(m.age + m.id * 37) * 0.035f) * 28.0f;
-            m.headYaw += std::clamp(glance - m.headYaw, -6.0f, 6.0f);
+            // Vanilla RandomLookAroundGoal: stand calm, occasionally pick a random glance angle and hold it steady.
+            if (m.idleLookTimer > 0) {
+                --m.idleLookTimer;
+            } else if (mobs.randomInt(70) == 0) {
+                m.idleLookTimer = 25 + mobs.randomInt(35);
+                m.idleLookTarget = (mobs.random() * 2.0f - 1.0f) * 42.0f;
+            } else {
+                m.idleLookTarget *= 0.9f;
+            }
+            m.headYaw += std::clamp(m.idleLookTarget - m.headYaw, -5.0f, 5.0f);
             m.headPitch *= 0.85f;
         } else {
+            m.idleLookTimer = 0;
+            m.idleLookTarget = 0.0f;
             lookAhead();
         }
     }
@@ -1946,6 +1955,8 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
     m.yo = m.y;
     m.zo = m.z;
     m.yawo = m.yaw;
+    m.headYawO = m.headYaw;
+    m.headPitchO = m.headPitch;
     ++m.age;
     if (m.hurtTime > 0) --m.hurtTime;
     if (m.invulnerable > 0) --m.invulnerable;
@@ -2253,12 +2264,13 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         if ((sp.traits & kMobClimbs) != 0 && m.horizontalCollision && m.target != 0) m.vy = std::max(m.vy, 0.2);  // a spider climbs a wall
         // (and Strider.setSuffocating: a strider out of the lava shivers along at two thirds of its pace)
         const bool cold = std::string_view(sp.id) == "strider" && !m.inLava && !striderStands(level, m);
-        const float speed = m.speedValue() * m.moveSpeed * (monster && m.baby() ? 1.5f : 1.0f) * (cold ? 0.66f : 1.0f);  // (Zombie's baby speed modifier: half as fast again)
+        const bool reins = m.mount.ridden && m.mount.steered && !m.dead();
+        float speed = m.speedValue() * m.moveSpeed * (monster && m.baby() ? 1.35f : 1.0f) * (cold ? 0.66f : 1.0f);
+        if (!reins) speed = std::min(speed, 0.34f);  // Keep every unmounted mob within authentic vanilla walk/flee speed bounds
         // What a walking mob pushes itself with: Mob.setSpeed makes its forward input its speed too, and the input is 0.98 of that, so it speeds up by its speed times itself (a player's
         // input is 1, so a player speeds up by the speed alone): a zombie (0.23) walks at about 2.3 blocks a second, a panicking pig at about 4.
         const double input = static_cast<double>(speed) * 0.98;
         // Which way the push goes: straight ahead, or (LivingEntity.travelRidden) as the rider's keys say, sideways and back as well.
-        const bool reins = m.mount.ridden && m.mount.steered && !m.dead();
         const double ahead = reins ? static_cast<double>(m.mount.ahead) : input, aside = reins ? static_cast<double>(m.mount.sideways) : 0.0;
         const double px = fx * ahead + fz * aside, pz = fz * ahead - fx * aside;
         if (reins && m.mount.jumpPending > 0.0f && m.onGround) {  // AbstractHorse.executeRidersJump

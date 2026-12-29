@@ -343,9 +343,9 @@ export function SettingsPage({ state }: { state: LauncherState }) {
         {tab === 'about' && (
           <>
             <h2 className="panel-heading">ABOUT SILK LAUNCHER</h2>
-            <SettingRow title="GAME VERSION" description="Switch between Minecraft 26.3, 1.21.11 (proto 774), and 26.4">
+            <SettingRow title="GAME VERSION" description="Switch between Minecraft 26.3 and 26.4">
               <div className="seg-group">
-                {(['26.3', '1.21.11', '26.4'] as const).map((ver) => (
+                {(['26.3', '26.4'] as const).map((ver) => (
                   <button
                     key={ver}
                     type="button"
@@ -359,7 +359,7 @@ export function SettingsPage({ state }: { state: LauncherState }) {
               </div>
             </SettingRow>
             <SettingRow title="VERSION" description="Silk Launcher · Native C++20 Minecraft: Java Edition">
-              <span className="pill-tag">v1.7.1</span>
+              <span className="pill-tag">v1.7.2</span>
             </SettingRow>
             <SettingRow title="PLATFORM" description="Hardware-accelerated Liquid Glass UI + MJLauncher v8 Controls">
               <span className="pill-tag">{state.app.platform.toUpperCase()}</span>
