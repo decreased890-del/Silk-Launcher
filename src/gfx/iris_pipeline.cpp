@@ -158,7 +158,7 @@ bool glesSupportsHalfFloatColorBuffer() {
     static int cached = -1;
     if (cached != -1) return cached != 0;
     bool ok = false;
-    if (const char* exts = reinterpret_cast<const char*>(gl::GetString(gl::EXTENSIONS))) {
+    if (const char* exts = reinterpret_cast<const char*>(gl::GetString(static_cast<gl::GLenum>(0x1F03)))) {
         const std::string s(exts);
         ok = s.find("GL_EXT_color_buffer_float") != std::string::npos ||
              s.find("GL_EXT_color_buffer_half_float") != std::string::npos;
@@ -180,15 +180,15 @@ void sanitizeTargetFormatForGles(gl::GLenum& internal, gl::GLenum& format, gl::G
         return;
     }
     if (internal == gl::RGBA16F || internal == kRGB16F || internal == kRGBA32F || internal == kRGB32F ||
-        internal == kR11F_G11F_B10F || internal == kR16F || internal == kRG16F || internal == kR32F || internal == kRG32F) {
+        internal == kR11F_G11F_B10F || internal == kR16F || internal == gl::RG16F || internal == kR32F || internal == kRG32F) {
         if (floatOk) {
             // 3-channel float textures (RGB16F/RGB32F) are not color-renderable in GLES 3.00; promote to RGBA16F.
             if (internal == kR16F || internal == kR32F) {
                 internal = kR16F;
                 format = gl::RED;
                 type = kHALF_FLOAT;
-            } else if (internal == kRG16F || internal == kRG32F) {
-                internal = kRG16F;
+            } else if (internal == gl::RG16F || internal == kRG32F) {
+                internal = gl::RG16F;
                 format = gl::RG;
                 type = kHALF_FLOAT;
             } else {

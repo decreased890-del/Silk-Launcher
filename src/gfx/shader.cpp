@@ -250,9 +250,9 @@ std::string adaptShaderPackTo300Es(const std::string& source, bool isVertex) {
 }  // namespace
 
 std::string adaptShaderSourceForContext(const std::string& source, bool isVertex) {
-    const int ver = gl::glslVersion();
-    const bool isOpenGl = gl::backend() == gl::Backend::OpenGL || gl::backend() == gl::Backend::OpenGL31;
-    if (ver == 300 && isOpenGl) {
+    const GraphicsApi activeApi = gfxActiveApi();
+    const bool isOpenGl = (activeApi == GraphicsApi::OpenGL || activeApi == GraphicsApi::OpenGL31);
+    if (gl::glslVersion() == 300 && isOpenGl) {
         return adaptShaderPackTo300Es(source, isVertex);
     }
     return source;
