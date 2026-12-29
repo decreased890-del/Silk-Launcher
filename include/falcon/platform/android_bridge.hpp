@@ -81,6 +81,15 @@ void takeCursorDelta(double& dx, double& dy);
 [[nodiscard]] bool isMouseButtonDown(int glfwButton);
 [[nodiscard]] bool isShiftDown();
 
+// Live in-game Silk Overlay actions (hot-apply shaders, resource packs, worlds, commands, sensitivity, QoL without restart)
+struct OverlayAction {
+    std::string kind;
+    std::string arg1;
+    std::string arg2;
+};
+void pushOverlayAction(const std::string& kind, const std::string& arg1, const std::string& arg2 = "");
+void drainOverlayActions(std::vector<OverlayAction>& out);
+
 // Game -> Android UI notifications
 void notifyCursorCaptured(bool captured);
 void notifySoftKeyboard(bool show);

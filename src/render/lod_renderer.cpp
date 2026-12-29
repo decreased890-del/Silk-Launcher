@@ -2559,9 +2559,9 @@ void LodRenderer::update(double camX, double camZ, int nearChunks, double upload
                 // the dropped one, which was a lock and a walk of the tile's chunks a tile a frame.)
                 if (it->second.staleReal && !it->second.building && it->second.state == State::Uploaded) {
                     const int zone = zoneOf(w.distance);
-                    const double zoneBase = zone == 0 ? 0.0 : (zone == 1 ? 2.0e7 : 4.0e7);
+                    const double zoneBase = zone == 0 ? 0.0 : (zone == 1 ? 5.0e4 : 2.0e5);
                     it->second.staleReal = false;
-                    request(w.key, zoneBase + 2.0e6 + w.priority, modeFor(w.distance, w.key.level), true);
+                    request(w.key, zoneBase + 400.0 + w.priority, modeFor(w.distance, w.key.level), true);
                 }
                 continue;
             }
@@ -2570,11 +2570,10 @@ void LodRenderer::update(double camX, double camZ, int nearChunks, double upload
                 wantedTiles_.push_back(nullptr);
                 continue;
             }
-            // Request the selected leaf itself. Coverage changes atomically when this exact tile
-            // uploads; a coarse stand-in would overlap finer children and produce z-fighting.
+            // Request the selected leaf itself with competitive priority so LOD tiles stream in immediately alongside chunks.
             const int zone = zoneOf(w.distance);
-            const double zoneBase = zone == 0 ? 0.0 : (zone == 1 ? 2.0e7 : 4.0e7);
-            wantedTiles_.push_back(request(w.key, zoneBase + 2.0e6 + w.priority, modeFor(w.distance, w.key.level)));
+            const double zoneBase = zone == 0 ? 0.0 : (zone == 1 ? 5.0e4 : 2.0e5);
+            wantedTiles_.push_back(request(w.key, zoneBase + 250.0 + w.priority, modeFor(w.distance, w.key.level)));
         }
     }
 

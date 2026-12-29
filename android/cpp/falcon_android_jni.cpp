@@ -479,4 +479,12 @@ JNIEXPORT void JNICALL Java_com_falcon_launcher_NativeBridge_nativeInputHeldMous
     falcon::android::setHeldMouseButton(static_cast<int>(glfwButton), down == JNI_TRUE);
 }
 
+JNIEXPORT void JNICALL Java_com_falcon_launcher_NativeBridge_nativeOverlayAction(
+    JNIEnv* env, jclass, jstring jKind, jstring jArg1, jstring jArg2) {
+    falcon::android::pushOverlayAction(
+        fromJString(env, jKind),
+        fromJString(env, jArg1),
+        fromJString(env, jArg2));
+}
+
 }  // extern "C"

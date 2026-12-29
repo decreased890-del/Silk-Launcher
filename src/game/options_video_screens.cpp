@@ -854,7 +854,11 @@ void VideoSettingsScreen::applyShaderPack(const std::string& id) {
     // A pack can compile and still not draw (the Vulkan renderer has no packs; a pack with no usable
     // passes is cleared): say that instead of claiming it shapes the world.
     if (services_.shaderActive != nullptr && !services_.shaderActive()) {
-        shaderNote_ = name + " is not drawing the world (this renderer cannot run it).";
+        if (gl::backend() == gl::Backend::Vulkan) {
+            shaderNote_ = name + " requires OpenGL ES renderer (switch Renderer from Vulkan to OpenGL ES / Auto in Silk Settings).";
+        } else {
+            shaderNote_ = name + " did not activate on this device (check shader log or try a lighter shader pack).";
+        }
         return;
     }
     shaderNote_ = name + " is now shaping the world.";

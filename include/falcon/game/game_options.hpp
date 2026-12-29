@@ -157,12 +157,12 @@ struct GameOptions {
     int weatherRadius = 10;
     // Levels of detail beyond the loaded chunks (render/lod_renderer.hpp). The detail is "LOD View Strength": 0 Low Detail, 1 Medium Detail, 2 Full Detail.
 #ifdef __ANDROID__
-    // Mobile-tuned LOD defaults: enabled out of the box with a RAM-safe radius and medium detail
-    // so distant terrain renders smoothly without exceeding Android's LMK budget.
+    // Mobile-tuned LOD defaults: enabled out of the box with predicted + loaded-chunk LODs
+    // (lodRealRadius = 0 prevents ~1,000 background full-chunk jobs from starving LOD tile builds on mobile).
     bool lodsEnabled = true;
     int lodChunkRadius = 96;
     int lodDetail = 1;
-    int lodRealRadius = 16;
+    int lodRealRadius = 0;
 #else
     bool lodsEnabled = true;              // (the Fancy preset, which is the default, has them)
     int lodChunkRadius = 128;             // kLodMinChunks..kLodMaxChunks (64 chunks to the whole world)

@@ -142,7 +142,121 @@ std::string adaptTo300Es(const char* source) {
     return out;
 }
 
+std::string adaptShaderPackTo300Es(const std::string& source, bool isVertex) {
+    // Line-by-line sanitization for GLSL ES 3.00:
+    //  - Promote `#version ...` to `#version 300 es` with full highp precision defaults
+    //  - Strip desktop `#extension GL_ARB_*` / `GL_EXT_gpu_shader4` / `GL_NV_*` directives
+    //  - Strip `noperspective` qualifier (invalid in GLSL ES 3.00)
+    //  - Strip `binding = N` inside layout(...) qualifiers (GLSL ES 3.00 lacks explicit uniform bindings; uniforms are set via glUniform1i)
+    std::string out;
+    out.reserve(source.size() + 320);
+    out += "#version 300 es\n"
+           "precision highp float;\n"
+           "precision highp int;\n"
+           "precision highp sampler2D;\n"
+           "precision highp sampler2DArray;\n"
+           "precision highp sampler3D;\n"
+           "precision highp samplerCube;\n"
+           "precision highp sampler2DShadow;\n"
+           "precision highp isampler2D;\n"
+           "precision highp usampler2D;\n";
+
+    std::size_t pos = 0;
+    while (pos < source.size()) {
+        const std::size_t end = source.find('\n', pos);
+        const std::size_t lineEnd = end == std::string::npos ? source.size() : end;
+        std::string line = source.substr(pos, lineEnd - pos);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+
+        // Find first non-whitespace
+        std::size_t first = 0;
+        while (first < line.size() && (line[first] == ' ' || line[first] == '\t')) ++first;
+
+        bool skipLine = false;
+        if (first < line.size() && line[first] == '#') {
+            std::size_t d = first + 1;
+            while (d < line.size() && (line[d] == ' ' || line[d] == '\t')) ++d;
+            if (line.compare(d, 7, "version") == 0) {
+                skipLine = true;
+            } else if (line.compare(d, 9, "extension") == 0) {
+                // Keep only GLES-valid OES/EXT extensions; drop desktop ARB/NV/ATI/gpu_shader4 extensions
+                if (line.find("GL_ARB_") != std::string::npos ||
+                    line.find("GL_EXT_gpu_shader4") != std::string::npos ||
+                    line.find("GL_EXT_shader_texture_lod") != std::string::npos ||
+                    line.find("GL_NV_") != std::string::npos ||
+                    line.find("GL_ATI_") != std::string::npos ||
+                    line.find("GL_KHR_") != std::string::npos) {
+                    skipLine = true;
+                }
+            }
+        }
+
+        if (!skipLine) {
+            // Strip `noperspective` qualifier (not in GLSL ES 3.00)
+            for (std::size_t np = line.find("noperspective"); np != std::string::npos; np = line.find("noperspective", np)) {
+                const bool leftOk = np == 0 || (!std::isalnum(static_cast<unsigned char>(line[np - 1])) && line[np - 1] != '_');
+                const std::size_t after = np + 13;
+                const bool rightOk = after >= line.size() || (!std::isalnum(static_cast<unsigned char>(line[after])) && line[after] != '_');
+                if (leftOk && rightOk) {
+                    line.erase(np, 13);
+                } else {
+                    np = after;
+                }
+            }
+
+            // Strip `binding = N` from `layout(...)` qualifiers (unsupported in GLSL ES 3.00)
+            if (line.find("layout") != std::string::npos && line.find("binding") != std::string::npos) {
+                const std::size_t lp = line.find("layout");
+                const std::size_t open = line.find('(', lp);
+                const std::size_t close = open != std::string::npos ? line.find(')', open) : std::string::npos;
+                if (open != std::string::npos && close != std::string::npos) {
+                    std::string inner = line.substr(open + 1, close - open - 1);
+                    const std::size_t bp = inner.find("binding");
+                    if (bp != std::string::npos) {
+                        std::size_t bEnd = bp + 7;
+                        while (bEnd < inner.size() && inner[bEnd] != ',') ++bEnd;
+                        if (bEnd < inner.size() && inner[bEnd] == ',') ++bEnd;
+                        std::size_t bStart = bp;
+                        while (bStart > 0 && (inner[bStart - 1] == ' ' || inner[bStart - 1] == '\t' || inner[bStart - 1] == ',')) --bStart;
+                        inner.erase(bStart, bEnd - bStart);
+                        // Trim whitespace/commas
+                        while (!inner.empty() && (inner.front() == ' ' || inner.front() == '\t' || inner.front() == ',')) inner.erase(inner.begin());
+                        while (!inner.empty() && (inner.back() == ' ' || inner.back() == '\t' || inner.back() == ',')) inner.pop_back();
+                        if (inner.empty()) {
+                            line.erase(lp, close - lp + 1);
+                        } else {
+                            line.replace(open + 1, close - open - 1, inner);
+                        }
+                    }
+                }
+            }
+
+            // Replace desktop `gl_ClipDistance` assignments in vertex shaders if present
+            if (isVertex && line.find("gl_ClipDistance") != std::string::npos) {
+                out += "// stripped gl_ClipDistance for GLES3\n";
+                pos = end == std::string::npos ? source.size() : end + 1;
+                continue;
+            }
+
+            out += line;
+            out += '\n';
+        }
+
+        pos = end == std::string::npos ? source.size() : end + 1;
+    }
+    return out;
+}
+
 }  // namespace
+
+std::string adaptShaderSourceForContext(const std::string& source, bool isVertex) {
+    const int ver = gl::glslVersion();
+    const bool isOpenGl = gl::backend() == gl::Backend::OpenGL || gl::backend() == gl::Backend::OpenGL31;
+    if (ver == 300 && isOpenGl) {
+        return adaptShaderPackTo300Es(source, isVertex);
+    }
+    return source;
+}
 
 ShaderProgram::ShaderProgram(const char* name, const char* vertexSource,
                              const char* fragmentSource) {

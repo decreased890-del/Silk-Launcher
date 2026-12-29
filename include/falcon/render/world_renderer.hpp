@@ -11,6 +11,7 @@
 #include "falcon/world/day_cycle.hpp"
 #include "falcon/world/weather.hpp"
 #include "falcon/util/priority_pool.hpp"
+#include "falcon/world/anvil_region.hpp"
 #include "falcon/world/chunk.hpp"
 #include "falcon/world/chunk_cache.hpp"
 #include "falcon/world/lod_store.hpp"
@@ -306,6 +307,10 @@ public:
     void lightAt(int x, int y, int z, int& sky, int& block) const;
     // The same with the light the player carries (a held torch) counted in: what lights things drawn near the player that are not part of a mesh (dropped items).
     void lightAtWithCarried(int x, int y, int z, int& sky, int& block) const;
+
+    // External Minecraft Java Edition Anvil (.mca) region directory for 100% compatibility with worlds
+    // imported from other launchers (Mojang, PojavLauncher, Prism, Modrinth, Zalith, Fold Craft).
+    void setAnvilRegionDir(const std::filesystem::path& regionDir);
 
     // Loads and unloads chunks around the player (block coordinates) for a render distance in chunks, and uploads
     // finished meshes for at most `uploadBudgetMs`.
@@ -799,6 +804,8 @@ private:
     int packMoonSlot_ = -1;
     void ensurePackCelestial();
     void updateLightmap();
+
+    std::shared_ptr<AnvilRegionStore> anvilRegions_;
 
     // Last so the workers stop (and are joined) before anything above them is destroyed.
     PriorityPool pool_;

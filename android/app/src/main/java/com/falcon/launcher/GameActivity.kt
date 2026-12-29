@@ -3,8 +3,13 @@ package com.falcon.launcher
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
+import androidx.core.content.ContextCompat
+import java.io.File
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
@@ -51,6 +56,12 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private lateinit var surfaceView: SurfaceView
     private lateinit var touchOverlay: TouchControlsOverlayView
     private lateinit var softKeyboardInput: EditText
+    private lateinit var silkOverlay: SilkInGameOverlay
+
+    private var pendingRecWidth = 1280
+    private var pendingRecHeight = 720
+    private var pendingRecFps = 30
+    private var pendingRecAudio = false
 
     private val clientStarted = AtomicBoolean(false)
     private var gameThread: Thread? = null
@@ -68,6 +79,32 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private val editorLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         touchOverlay.setLayoutConfig(TouchLayoutConfig.load(this))
         touchOverlay.setAndroidSettings(AndroidSettings.load(this))
+        applyImmersiveMode()
+    }
+
+    private val screenCaptureLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == RESULT_OK && res.data != null) {
+            val svc = Intent(this, GameRecorderService::class.java).apply {
+                action = GameRecorderService.ACTION_START
+                putExtra(GameRecorderService.EXTRA_RESULT_CODE, res.resultCode)
+                putExtra(GameRecorderService.EXTRA_RESULT_DATA, res.data)
+                putExtra(GameRecorderService.EXTRA_WIDTH, pendingRecWidth)
+                putExtra(GameRecorderService.EXTRA_HEIGHT, pendingRecHeight)
+                putExtra(GameRecorderService.EXTRA_DPI, resources.displayMetrics.densityDpi)
+                putExtra(GameRecorderService.EXTRA_FPS, pendingRecFps)
+                putExtra(GameRecorderService.EXTRA_AUDIO, pendingRecAudio)
+            }
+            ContextCompat.startForegroundService(this, svc)
+        } else {
+            Toast.makeText(this, "Screen recording permission cancelled", Toast.LENGTH_SHORT).show()
+        }
+        applyImmersiveMode()
+    }
+
+    private val importWorldZipPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null && ::silkOverlay.isInitialized) {
+            silkOverlay.onWorldZipImported(uri)
+        }
         applyImmersiveMode()
     }
 
@@ -129,11 +166,54 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
         root.addView(touchOverlay, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
+        // Silk In-Game Overlay Hub (works identically in Minecraft 26.3 and 26.4!)
+        val launchArgs = intent.getStringArrayExtra(EXTRA_ARGS) ?: emptyArray()
+        val activeGameVersion = detectActiveGameVersion(launchArgs)
+        val activeGameDir = detectActiveGameDir(launchArgs, dataDir)
+        silkOverlay = SilkInGameOverlay(this, activeGameVersion, activeGameDir, object : SilkInGameOverlay.OverlayHost {
+            override fun onApplyTouchSensitivity(sensitivity: Float) {
+                touchOverlay.setAndroidSettings(AndroidSettings.load(this@GameActivity).copy(sensitivity = sensitivity))
+            }
+
+            override fun onRequestStartRecording(width: Int, height: Int, fps: Int, withAudio: Boolean) {
+                pendingRecWidth = width
+                pendingRecHeight = height
+                pendingRecFps = fps
+                pendingRecAudio = withAudio
+                val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
+            }
+
+            override fun onRequestStopRecording() {
+                startService(Intent(this@GameActivity, GameRecorderService::class.java).apply {
+                    action = GameRecorderService.ACTION_STOP
+                })
+            }
+
+            override fun onRequestImportWorldZip() {
+                importWorldZipPicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*"))
+            }
+
+            override fun onOverlayVisibilityChanged(open: Boolean) {
+                if (open) {
+                    touchOverlay.releaseAllInputs()
+                } else {
+                    applyImmersiveMode()
+                }
+            }
+        })
+        root.addView(silkOverlay.triggerContainer)
+        root.addView(silkOverlay.modalBackdrop, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+
         setContentView(root)
 
-        // Android Back button sends Escape (pause menu / close inventory) just like desktop!
+        // Android Back button closes Silk Overlay first, else soft keyboard, else sends Escape to Minecraft!
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (::silkOverlay.isInitialized && silkOverlay.isOpen()) {
+                    silkOverlay.closeModal()
+                    return
+                }
                 if (softKeyboardOpen) {
                     setSoftKeyboardVisible(false)
                     return
@@ -142,6 +222,30 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 NativeBridge.nativeInputKey(GlfwKeys.KEY_ESCAPE, GlfwKeys.RELEASE, 0)
             }
         })
+    }
+
+    private fun detectActiveGameVersion(args: Array<String>): String {
+        for (i in args.indices) {
+            val a = args[i]
+            if ((a == "--version" || a == "--mc-version" || a == "--game-version") && i + 1 < args.size) {
+                val v = args[i + 1]
+                if (v.contains("26.4")) return "26.4"
+                if (v.contains("26.3")) return "26.3"
+            }
+            if (a.contains("26.4")) return "26.4"
+            if (a.contains("26.3")) return "26.3"
+        }
+        return "26.3"
+    }
+
+    private fun detectActiveGameDir(args: Array<String>, fallbackDataDir: String): File {
+        for (i in args.indices) {
+            if ((args[i] == "--game-dir" || args[i] == "--gameDir") && i + 1 < args.size) {
+                val f = File(args[i + 1])
+                if (f.exists() || f.mkdirs()) return f
+            }
+        }
+        return File(fallbackDataDir).apply { mkdirs() }
     }
 
     private fun applyImmersiveMode() {
@@ -500,12 +604,22 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     override fun onPause() {
         touchOverlay.releaseAllInputs()
+        NativeBridge.nativeOverlayAction("flush_save", "", "")
         NativeBridge.nativeGameSetPaused(true)
         super.onPause()
     }
 
     override fun onDestroy() {
+        if (GameRecorderService.isRecording) {
+            runCatching {
+                startService(Intent(this, GameRecorderService::class.java).apply {
+                    action = GameRecorderService.ACTION_STOP
+                })
+            }
+        }
+        if (::silkOverlay.isInitialized) silkOverlay.shutdown()
         touchOverlay.releaseAllInputs()
+        NativeBridge.nativeOverlayAction("flush_save", "", "")
         NativeBridge.nativeGameRequestClose()
         runCatching { gameThread?.join(2500) }
         super.onDestroy()

@@ -458,8 +458,29 @@ HandRenderer::DisplayModel HandRenderer::buildHeldModel(const ItemStack& stack, 
             constexpr float z0 = 7.5f / 16.0f, z1 = 8.5f / 16.0f;
             constexpr float kFace = 1.0f, kEdge = 0.4f;
             for (std::size_t li = 0; li < info->layers.size(); ++li) {
-                const int layer = models_.layerFor(info->layers[li]);
-                const Image tile = models_.layerImage(static_cast<std::uint16_t>(layer));
+                int layer = models_.layerFor(info->layers[li]);
+                Image tile = models_.layerImage(static_cast<std::uint16_t>(layer));
+                // Preserve full native resolution for >16x16 held item textures (e.g. 32x32 *_spear_in_hand.png in 26.3 & 26.4
+                // and HD resource packs) instead of downsampling through the 16x16 block atlas.
+                if (resolved.parts.size() == 1 && info->layers.size() == 1) {
+                    const ResourceLocation loc = ResourceLocation::parse(info->layers[li]);
+                    const std::string key = loc.ns + ":textures/" + loc.path + ".png";
+                    const auto bytes = models_.resources().readBytes(ResourceLocation(loc.ns, "textures/" + loc.path + ".png"));
+                    if (const auto hires = bytes ? decodePng(*bytes) : std::nullopt;
+                        hires && !hires->empty() && hires->width == hires->height && hires->width > tile.width) {
+                        auto it = entityTextures_.find(key);
+                        if (it == entityTextures_.end()) {
+                            it = entityTextures_.try_emplace(key, hires->width, 1).first;
+                            it->second.setLayer(0, *hires);
+                            it->second.finish();
+                        }
+                        if (it != entityTextures_.end()) {
+                            model.texture = &it->second;
+                            layer = 0;
+                            tile = *hires;
+                        }
+                    }
+                }
                 const std::uint32_t rgb = li < tints.size() ? tints[li] : 0xFFFFFFu;
                 const int n = tile.width;
                 const float step = 1.0f / static_cast<float>(n);

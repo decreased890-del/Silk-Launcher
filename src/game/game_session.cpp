@@ -309,19 +309,39 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
         DeferredLoads* d = deferred_.get();
         const std::filesystem::path root = dataRoot_;
         d->advancementsThread = std::thread([d, root] {
-            d->advancements = AdvancementTree::load(root);
+            try {
+                d->advancements = AdvancementTree::load(root);
+            } catch (const std::exception& e) {
+                falcon::log::line("advancements load failed (non-fatal): %s\n", e.what());
+            } catch (...) {
+                falcon::log::line("advancements load failed (non-fatal)\n");
+            }
             d->advancementsDone.store(true, std::memory_order_release);
         });
         std::shared_ptr<const ItemRegistry> items = currentItemRegistry();
         d->tradesThread = std::thread([d, root, items] {
-            d->trades = TradeData::loadFromGameData(root, *items, d->tradeError);
+            try {
+                d->trades = TradeData::loadFromGameData(root, *items, d->tradeError);
+            } catch (const std::exception& e) {
+                d->tradeError = e.what();
+                falcon::log::line("trades load failed (non-fatal): %s\n", e.what());
+            } catch (...) {
+                falcon::log::line("trades load failed (non-fatal)\n");
+            }
             d->tradesDone.store(true, std::memory_order_release);
         });
         if (overworld_) {  // the search for the world's spawn is a few dozen chunks of the generator: on a thread of its own, while this one finishes setting up
             std::shared_ptr<const worldgen::OverworldGenerator> generator = overworld_;
             d->spawnThread = std::thread([d, generator] {
-                const worldgen::OverworldGenerator::Spawn s = generator->findSpawn();
-                d->spawnX = s.x; d->spawnY = s.y; d->spawnZ = s.z;
+                try {
+                    const worldgen::OverworldGenerator::Spawn s = generator->findSpawn();
+                    d->spawnX = s.x; d->spawnY = s.y; d->spawnZ = s.z;
+                } catch (const std::exception& e) {
+                    falcon::log::line("spawn search failed (fallback 0,80,0): %s\n", e.what());
+                    d->spawnX = 0; d->spawnY = 80; d->spawnZ = 0;
+                } catch (...) {
+                    d->spawnX = 0; d->spawnY = 80; d->spawnZ = 0;
+                }
                 d->spawnDone.store(true, std::memory_order_release);
             });
         }
@@ -743,7 +763,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
     }
     dims_[0].edits = edits_;
     dims_[0].visited = true;
-    if (info_.madeByFalcon) loadSave();
+    if (!info_.remote && !savePath_.empty()) loadSave();
     if (const char* start = std::getenv("FALCON_START_DIMENSION"); start != nullptr && !remote_) {  // (a test aid: begin in the Nether (1) or the End (2))
         const int d = std::atoi(start);
         if (d == 1) travelTo(1, spawn_[0] / 8.0, 70.0, spawn_[2] / 8.0, false);
@@ -773,11 +793,42 @@ void GameSession::loadSave() {
         applyGameRule(rule, value);
     }
     loadCommandData();
+    // Enable Anvil (.mca) region loading for worlds created by other launchers (Vanilla/Mojang/Pojav/Zalith/Prism/Modrinth).
+    if (!info_.remote && !savePath_.empty()) {
+        renderer_.setAnvilRegionDir(savePath_.parent_path() / "region");
+    }
     WorldSave saved;
     std::string error;
     finishSaving();
     if (!readWorldSave(savePath_, saved, *edits_, *registry_, error)) {
         if (!error.empty()) falcon::log::line("%s: starting from the spawn\n", error.c_str());
+        // If opening an imported Java world for the first time, restore player position/gamemode/vitals from level.dat / playerdata.
+        if (!info_.remote && !savePath_.empty()) {
+            if (const auto vanilla = readVanillaPlayerSeed(savePath_.parent_path())) {
+                if (vanilla->gameType >= 0 && vanilla->gameType != info_.gameType) setGameType(vanilla->gameType);
+                if (vanilla->hasPosition) {
+                    spawnFixupPending_ = false;
+                    player_.setPosition(vanilla->x, vanilla->y, vanilla->z);
+                    player_.yaw = player_.yawO = vanilla->yaw;
+                    player_.pitch = player_.pitchO = vanilla->pitch;
+                    player_.flying = vanilla->flying && player_.canFly;
+                }
+                vitals_.health = std::clamp(vanilla->health, 1.0f, vitals_.maxHealth);
+                vitals_.food = vanilla->food;
+                vitals_.saturation = vanilla->saturation;
+                vitals_.level = vanilla->xpLevel;
+                vitals_.progress = vanilla->xpProgress;
+                lastHealthShown_ = displayHealth_ = static_cast<int>(std::ceil(vitals_.health));
+                inventory_.setSelected(std::clamp(vanilla->selectedSlot, 0, 8));
+                dayTime_ = vanilla->dayTime;
+                gameTime_ = vanilla->gameTime;
+                if ((vanilla->dimension == 1 || vanilla->dimension == 2) && vanilla->hasPosition) {
+                    travelTo(vanilla->dimension, vanilla->x, vanilla->y, vanilla->z, false);
+                }
+                falcon::log::line("imported vanilla Java world state (mode=%d, dim=%d, pos=%.1f %.1f %.1f)\n",
+                                  info_.gameType, vanilla->dimension, player_.x, player_.y, player_.z);
+            }
+        }
         return;
     }
     falcon::log::line("loaded the save: %zu edited blocks in %zu chunks, %zu items and %zu experience orbs lying about\n", edits_->size(), edits_->chunkCount(),
@@ -850,8 +901,9 @@ void GameSession::loadSave() {
 
 void GameSession::save(bool inBackground) {
     static const bool forced = std::getenv("FALCON_SAVE") != nullptr;  // (test runs do not save unless asked to)
-    if (!ready_ || !info_.madeByFalcon || (!forced && (!savingEnabled_ || pinnedPose_))) return;
+    if (!ready_ || info_.remote || savePath_.empty() || (!forced && (!savingEnabled_ || pinnedPose_))) return;
     finishSaving();  // (one writer at a time)
+    updateLevelDatGameType(savePath_.parent_path(), info_.gameType);
     if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->worldSaved();  // (before the file is written: a mod may still be changing things)
     WorldSave out;
     out.hasPlayer = true;
@@ -1998,6 +2050,12 @@ std::vector<std::string> GameSession::benchmarkReport() const {
     lines.push_back(format("  LOD CPU per frame: draw avg %.2f ms, p95 %.2f; update avg %.2f ms, p95 %.2f", static_cast<double>(average(b.lodDraw)), static_cast<double>(percentile(b.lodDraw, 0.95)),
                            static_cast<double>(average(b.lodUpdate)), static_cast<double>(percentile(b.lodUpdate, 0.95))));
     lines.push_back("  " + b.finalStats);
+    if (!b.workerStats.empty()) lines.push_back("  worker time (jobs x average = total, summed over the threads): " + b.workerStats);
+    return lines;
+}
+
+}  // namespace falcon
+ " + b.finalStats);
     if (!b.workerStats.empty()) lines.push_back("  worker time (jobs x average = total, summed over the threads): " + b.workerStats);
     return lines;
 }

@@ -91,6 +91,9 @@ object NativeBridge {
     @JvmStatic
     external fun nativeInputHeldMouseButton(glfwButton: Int, down: Boolean)
 
+    @JvmStatic
+    external fun nativeOverlayAction(kind: String, arg1: String, arg2: String)
+
     fun falconDataDir(context: Context): File {
         val dir = context.getExternalFilesDir(null) ?: context.filesDir
         if (!dir.exists()) dir.mkdirs()

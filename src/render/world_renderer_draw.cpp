@@ -136,7 +136,13 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
     gl::DrawArrays(gl::TRIANGLES, 0, 3);
     }
     };
+#ifdef __ANDROID__
+    // On mobile tiled GPUs, drawing the sky quad at z=1.0 after LODs with GL_LEQUAL can overwrite
+    // distant LOD tiles quantized to 1.0 in 16/24-bit depth; draw sky cleanly first with DEPTH_TEST off.
+    const bool skyAfterLods = false;
+#else
     const bool skyAfterLods = skyVisible_ && lodsOn && iris_ == nullptr;
+#endif
     if (!deferSky && !skyAfterLods) {
         gl::Disable(gl::DEPTH_TEST);
         gl::Disable(gl::CULL_FACE);

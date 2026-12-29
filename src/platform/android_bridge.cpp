@@ -36,6 +36,9 @@ struct BridgeState {
     double cursorY = 0.0;
     double deltaX = 0.0;
     double deltaY = 0.0;
+
+    std::mutex overlayMutex;
+    std::deque<OverlayAction> overlayActions;
 };
 
 BridgeState& state() {
@@ -241,6 +244,21 @@ void clearAllInput() {
     s.buttonsDown.fill(false);
     s.deltaX = 0.0;
     s.deltaY = 0.0;
+}
+
+void pushOverlayAction(const std::string& kind, const std::string& arg1, const std::string& arg2) {
+    BridgeState& s = state();
+    std::lock_guard<std::mutex> lock(s.overlayMutex);
+    s.overlayActions.push_back(OverlayAction{kind, arg1, arg2});
+}
+
+void drainOverlayActions(std::vector<OverlayAction>& out) {
+    BridgeState& s = state();
+    std::lock_guard<std::mutex> lock(s.overlayMutex);
+    while (!s.overlayActions.empty()) {
+        out.push_back(std::move(s.overlayActions.front()));
+        s.overlayActions.pop_front();
+    }
 }
 
 void drainEvents(std::vector<InputEvent>& out) {

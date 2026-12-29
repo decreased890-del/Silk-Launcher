@@ -1108,7 +1108,17 @@ void WorldRenderer::requestChunk(ChunkPos pos, float priority, bool forTheLods) 
                 chunk = std::move(cached);  // it was here before: its blocks (and anything the player changed) come back from the small copy
                 publish(pos, std::move(chunk));
                 published = true;
-            } else if (pipeline) {
+            }
+            if (!published) {
+                if (auto anvil = anvilRegions_; anvil && anvil->hasRegions()) {
+                    auto imported = std::make_shared<Chunk>();
+                    if (anvil->loadChunk(*imported, pos.x, pos.z, models_.registry())) {
+                        publish(pos, std::move(imported));
+                        published = true;
+                    }
+                }
+            }
+            if (!published && pipeline) {
                 // The game's own model (world/proto_window.hpp): this chunk's features run once, into the eight chunks
                 // around it, and it is finished when the nine around it have run. The job hands back every chunk that became
                 // finished, which is this one and usually a few of the neighbours it needed.
@@ -1594,6 +1604,19 @@ LodRenderer::Bench WorldRenderer::lodBench(double camX, double camZ, int nearChu
     setLods({true, radiusChunks, detail, 0});  // (the bench reads these columns from wherever the chunks are: no fill)
     if (!lod_) return {};
     return lod_->bench(camX, camZ, nearChunks, radiusChunks, detail, threads);
+}
+
+void WorldRenderer::setAnvilRegionDir(const std::filesystem::path& regionDir) {
+    if (regionDir.empty()) {
+        anvilRegions_.reset();
+        return;
+    }
+    auto store = std::make_shared<AnvilRegionStore>(regionDir);
+    if (store->hasRegions()) {
+        anvilRegions_ = std::move(store);
+    } else {
+        anvilRegions_.reset();
+    }
 }
 
 void WorldRenderer::update(double playerX, double playerZ, int renderDistance, double uploadBudgetMs) {

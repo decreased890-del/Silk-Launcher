@@ -337,12 +337,38 @@ object WallpaperManager {
                 hdImageCandidates.addAll(extractHdImageUrlsFromDetailPage(pageHtml, pageUrl))
             }
         }
-        // MotionBGs direct HD MP4 convention: /media/<id>/<slug>.jpg -> /media/<id>/<slug>.mp4
+        // MotionBGs direct HD MP4 & preview MP4 conventions:
+        //   /media/<id>/<slug>.jpg  ->  /dl/hd/<id>, /media/<id>/<slug>.960x540.mp4, /media/<id>/<slug>.mp4
+        val motionIdMatch = Regex("""motionbgs\.com/(?:i/c/[^/]+/)?media/(\d+)/([^/?#]+)""", RegexOption.IGNORE_CASE)
+            .find(thumbUrl.ifBlank { pageUrl })
+        if (motionIdMatch != null) {
+            val mid = motionIdMatch.groupValues[1]
+            val baseSlug = motionIdMatch.groupValues[2].replace(Regex("""(?:\.\d+x\d+)?\.(?:jpg|jpeg|png|webp)$""", RegexOption.IGNORE_CASE), "")
+            videoCandidates.add("https://motionbgs.com/dl/hd/$mid")
+            videoCandidates.add("https://motionbgs.com/media/$mid/$baseSlug.960x540.mp4")
+            videoCandidates.add("https://motionbgs.com/media/$mid/$baseSlug.mp4")
+            videoCandidates.add("https://motionbgs.com/dl/4k/$mid")
+        }
+        val motionPageId = Regex("""motionbgs\.com/(\d+)-""", RegexOption.IGNORE_CASE).find(pageUrl)?.groupValues?.get(1)
+        if (!motionPageId.isNullOrBlank()) {
+            videoCandidates.add("https://motionbgs.com/dl/hd/$motionPageId")
+            videoCandidates.add("https://motionbgs.com/dl/4k/$motionPageId")
+        }
         for (imgU in upgradeImageUrlToFullHd(thumbUrl)) {
             hdImageCandidates.add(imgU)
             if (imgU.contains("motionbgs.com/media/", true)) {
-                val mp4Guess = imgU.replace(Regex("""\.(?:jpg|jpeg|png|webp)(?:\?.*)?$""", RegexOption.IGNORE_CASE), ".mp4")
-                if (mp4Guess.endsWith(".mp4", true)) videoCandidates.add(mp4Guess)
+                val mp4960 = imgU.replace(Regex("""\.(?:jpg|jpeg|png|webp)(?:\?.*)?$""", RegexOption.IGNORE_CASE), ".960x540.mp4")
+                val mp4Full = imgU.replace(Regex("""\.(?:jpg|jpeg|png|webp)(?:\?.*)?$""", RegexOption.IGNORE_CASE), ".mp4")
+                if (mp4960.endsWith(".mp4", true)) videoCandidates.add(mp4960)
+                if (mp4Full.endsWith(".mp4", true)) videoCandidates.add(mp4Full)
+            }
+            // MoeWalls preview MP4 convention: /wp-content/uploads/YYYY/MM/slug-thumb.jpg -> static.moewalls.com/videos/preview/YYYY/slug-preview.mp4
+            val moeMatch = Regex("""moewalls\.com/wp-content/uploads/(\d{4})/\d{2}/([^/?#]+?)(?:-thumb|-preview)?\.(?:jpg|jpeg|png|webp)""", RegexOption.IGNORE_CASE).find(imgU)
+            if (moeMatch != null) {
+                val yr = moeMatch.groupValues[1]
+                val slug = moeMatch.groupValues[2]
+                videoCandidates.add("https://static.moewalls.com/videos/preview/$yr/$slug-preview.mp4")
+                videoCandidates.add("https://static.moewalls.com/videos/$yr/$slug.mp4")
             }
         }
         onProgress(20)
@@ -538,11 +564,12 @@ object WallpaperManager {
         val patterns = listOf(
             Regex("""<source[^>]+src=["'](https?://[^"']+\.(?:mp4|webm)[^"']*)["']""", RegexOption.IGNORE_CASE),
             Regex("""<video[^>]+src=["'](https?://[^"']+\.(?:mp4|webm)[^"']*)["']""", RegexOption.IGNORE_CASE),
-            Regex("""(?:data-url|data-src|data-video|contentUrl|og:video)[^"'h]+(https?://[^"'\s\\]+\.(?:mp4|webm)[^"'\s\\]*)""", RegexOption.IGNORE_CASE),
+            Regex("""(?:data-url|data-src|data-video|data-mp4|contentUrl|og:video)[^"'h]+(https?://[^"'\s\\]+\.(?:mp4|webm)[^"'\s\\]*)""", RegexOption.IGNORE_CASE),
             Regex("""href=["'](https?://[^"']+\.(?:mp4|webm)[^"']*)["']""", RegexOption.IGNORE_CASE),
+            Regex("""href=["'](/dl/(?:hd|4k)/\d+[^"']*)["']""", RegexOption.IGNORE_CASE),
             Regex("""src=["'](/media/[^"']+\.(?:mp4|webm)[^"']*)["']""", RegexOption.IGNORE_CASE),
             Regex("""(https?://static\.moewalls\.com/[^"'\s\\]+\.(?:mp4|webm)[^"'\s\\]*)""", RegexOption.IGNORE_CASE),
-            Regex("""(https?://motionbgs\.com/media/[^"'\s\\]+\.(?:mp4|webm)[^"'\s\\]*)""", RegexOption.IGNORE_CASE),
+            Regex("""(https?://motionbgs\.com/(?:media|dl)/[^"'\s\\]+)""", RegexOption.IGNORE_CASE),
         )
         for (re in patterns) {
             for (m in re.findAll(html)) {

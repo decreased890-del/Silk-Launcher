@@ -36,4 +36,29 @@ struct LevelInfo {
 // Reads <worldDir>/level.dat; nullopt if it is missing or damaged.
 [[nodiscard]] std::optional<LevelInfo> readLevelInfo(const std::filesystem::path& worldDir);
 
+// Atomically updates Data.GameType (and Data.Player.playerGameType when present) in <worldDir>/level.dat
+// so gamemode changes persist reliably across launcher restarts for both Silk and imported worlds.
+bool updateLevelDatGameType(const std::filesystem::path& worldDir, int gameType);
+
+// Player/world state imported from standard Minecraft Java Edition level.dat (Data.Player) or playerdata/*.dat
+// when opening a world created by another launcher (Mojang/Pojav/Prism/Modrinth/Zalith/Fold Craft) for the first time.
+struct VanillaPlayerSeed {
+    bool hasPosition = false;
+    double x = 0.0, y = 80.0, z = 0.0;
+    float yaw = 0.0f, pitch = 0.0f;
+    bool flying = false;
+    float health = 20.0f;
+    int food = 20;
+    float saturation = 5.0f;
+    int xpLevel = 0;
+    float xpProgress = 0.0f;
+    int selectedSlot = 0;
+    int gameType = -1;
+    int dimension = 0;
+    std::int64_t dayTime = 1000;
+    std::int64_t gameTime = 0;
+};
+
+[[nodiscard]] std::optional<VanillaPlayerSeed> readVanillaPlayerSeed(const std::filesystem::path& worldDir);
+
 }  // namespace falcon

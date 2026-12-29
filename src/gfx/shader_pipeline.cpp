@@ -1,4 +1,5 @@
 #include "falcon/gfx/shader_pipeline.hpp"
+#include "falcon/gfx/shader.hpp"
 #include "falcon/shaderpacks/shader_packs.hpp"
 
 #include "falcon/util/log.hpp"
@@ -141,8 +142,9 @@ std::string programLog(gl::GLuint program) {
 }
 
 gl::GLuint compileShader(gl::GLenum type, const std::string& source, std::string& error) {
+    const std::string adapted = adaptShaderSourceForContext(source, type == gl::VERTEX_SHADER);
     const gl::GLuint shader = gl::CreateShader(type);
-    const char* text = source.c_str();
+    const char* text = adapted.c_str();
     gl::ShaderSource(shader, 1, &text, nullptr);
     gl::CompileShader(shader);
     gl::GLint ok = 0;

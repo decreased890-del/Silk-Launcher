@@ -536,6 +536,7 @@ add_library(falcon_core
     src/world/structure_mineshaft.cpp
     src/world/terrain.cpp
     src/world/mesher.cpp
+    src/world/anvil_region.cpp
     src/world/level_info.cpp
     src/world/player.cpp
     src/world/player_movement.cpp

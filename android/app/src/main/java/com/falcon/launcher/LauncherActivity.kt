@@ -225,7 +225,7 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
             .build()
 
         wallpaperTextureView = TextureView(this).apply {
-            visibility = View.GONE
+            visibility = View.INVISIBLE
             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                 override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
                     wallpaperSurface?.release()
@@ -358,7 +358,8 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
         if (videoFile == null) {
             activeVideoPath = null
             releaseWallpaperPlayer()
-            wallpaperTextureView.visibility = View.GONE
+            // Keep INVISIBLE (not GONE) so the SurfaceTexture stays attached and ready the instant a video wallpaper is applied!
+            wallpaperTextureView.visibility = View.INVISIBLE
             return
         }
         val path = videoFile.absolutePath
@@ -370,8 +371,23 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
             return
         }
         activeVideoPath = path
+        if (wallpaperSurface == null && wallpaperTextureView.isAvailable) {
+            wallpaperTextureView.surfaceTexture?.let { st ->
+                wallpaperSurface = Surface(st)
+            }
+        }
         if (wallpaperSurface != null && wallpaperTextureView.isAvailable) {
             startOrBindWallpaperPlayer()
+        } else {
+            // Re-try on next layout pass if TextureView was just shown
+            wallpaperTextureView.post {
+                if (wallpaperSurface == null && wallpaperTextureView.isAvailable) {
+                    wallpaperTextureView.surfaceTexture?.let { st -> wallpaperSurface = Surface(st) }
+                }
+                if (activeVideoPath != null && wallpaperSurface != null && wallpaperPlayer == null) {
+                    startOrBindWallpaperPlayer()
+                }
+            }
         }
     }
 
@@ -381,14 +397,25 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
         releaseWallpaperPlayer()
         runCatching {
             val mp = MediaPlayer()
-            mp.setDataSource(path)
+            FileInputStream(path).use { fis ->
+                mp.setDataSource(fis.fd)
+            }
             mp.setSurface(surf)
             mp.isLooping = true
             mp.setVolume(0f, 0f)
+            mp.setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING)
             mp.setOnVideoSizeChangedListener { _, _, _ -> applyWallpaperCenterCrop() }
             mp.setOnPreparedListener { player ->
+                player.isLooping = true
+                player.setVolume(0f, 0f)
                 applyWallpaperCenterCrop()
                 runCatching { player.start() }
+            }
+            mp.setOnCompletionListener { player ->
+                runCatching {
+                    player.seekTo(0)
+                    player.start()
+                }
             }
             mp.setOnErrorListener { _, _, _ ->
                 releaseWallpaperPlayer()
