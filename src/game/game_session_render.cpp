@@ -158,9 +158,9 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         if (m.dead() && !dragon) pose.hurt = 1.0f;
         pose.death = m.dead() ? static_cast<float>(m.deathTime) + partial + 1.0f : 0.0f;
         pose.action = m.action;
-        if (std::string_view(m.species->id) == "sheep" && m.eatTimer > 0) {
+        if (std::string_view(m.species->id) == "sheep" && m.stateTicks > 0) {
             // Smooth vanilla SheepModel grazing head-dip curve across the 40-tick EatBlockGoal.
-            const float t = static_cast<float>(m.eatTimer) - partial;
+            const float t = static_cast<float>(m.stateTicks) - partial;
             if (t >= 4.0f && t <= 36.0f) pose.action = 1.0f;
             else if (t < 4.0f) pose.action = std::max(0.0f, t / 4.0f);
             else pose.action = std::max(0.0f, (40.0f - t) / 4.0f);

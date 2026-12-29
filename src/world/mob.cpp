@@ -1421,12 +1421,16 @@ struct MobBrain final : MobActs {
                 }
             }
         }
-        // EatBlockGoal: sheep occasionally graze on grass blocks, dipping their head and regrowing sheared wool.
-        if (std::string_view(sp().id) == "sheep" && m.onGround && m.pathIndex >= m.path.size() && mobs.randomInt(m.baby() ? 50 : 250) == 0) {
-            const int gx = fl(m.x), gy = fl(m.y - 0.5), gz = fl(m.z);
-            if (level.isLoaded(gx, gz) && blockRegistry().type(level.block(gx, gy, gz)).name == "grass_block") {
-                m.headPitch = 40.0f;
-                if (m.sheared) m.sheared = false;
+        // EatBlockGoal: sheep occasionally graze on grass blocks, holding a smooth 40-tick head-dip and regrowing sheared wool.
+        if (std::string_view(sp().id) == "sheep") {
+            if (m.stateTicks > 0) {
+                --m.stateTicks;
+                if (m.stateTicks == 4 && m.sheared) m.sheared = false;
+            } else if (m.onGround && m.pathIndex >= m.path.size() && mobs.randomInt(m.baby() ? 60 : 280) == 0) {
+                const int gx = fl(m.x), gy = fl(m.y - 0.5), gz = fl(m.z);
+                if (level.isLoaded(gx, gz) && blockRegistry().type(level.block(gx, gy, gz)).name == "grass_block") {
+                    m.stateTicks = 40;
+                }
             }
         }
         if (m.pathIndex < m.path.size()) {
