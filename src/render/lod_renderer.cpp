@@ -131,7 +131,7 @@ void main() {
     float d = max(0.0, vDist - uFogRange.x);
     float span = max(1.0, uFogRange.y - uFogRange.x);
     float fogNorm = clamp(d / span, 0.0, 1.0);
-    float farOnly = clamp((fogNorm - 0.58) / 0.42, 0.0, 1.0);
+    float farOnly = clamp((fogNorm - 0.72) / 0.28, 0.0, 1.0);
     float fog = farOnly * farOnly;
     float env = clamp((vDist - uEnvFog.x) / max(1.0, uEnvFog.y - uEnvFog.x), 0.0, 1.0);
     fog = max(fog, env);

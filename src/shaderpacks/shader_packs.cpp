@@ -145,6 +145,32 @@ const ShaderPackInfo* ShaderPacks::find(const std::string& id) const {
     for (const ShaderPackInfo& pack : packs_) {
         if (pack.id == id) return &pack;
     }
+    const auto stripZip = [](std::string s) {
+        if (s.size() > 4) {
+            std::string tail = s.substr(s.size() - 4);
+            for (char& c : tail) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (tail == ".zip") s.erase(s.size() - 4);
+        }
+        return s;
+    };
+    const auto lower = [](std::string s) {
+        for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return s;
+    };
+    const std::string stripped = stripZip(id);
+    for (const ShaderPackInfo& pack : packs_) {
+        if (pack.name == id || pack.name == stripped || pack.id == stripped ||
+            pack.path.filename().string() == id || pack.path.stem().string() == stripped) {
+            return &pack;
+        }
+    }
+    const std::string idLower = lower(stripped);
+    for (const ShaderPackInfo& pack : packs_) {
+        if (lower(stripZip(pack.id)) == idLower || lower(stripZip(pack.name)) == idLower ||
+            lower(pack.path.stem().string()) == idLower) {
+            return &pack;
+        }
+    }
     return nullptr;
 }
 

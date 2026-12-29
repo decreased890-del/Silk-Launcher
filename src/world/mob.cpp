@@ -1504,6 +1504,7 @@ struct MobBrain final : MobActs {
         const bool sees = canSeePlayer();
         if (dist > 14.0 || !sees) {
             walkTo(in.player[0], in.player[1], in.player[2], 1.0f);
+            if (!sees || dist > 16.0) m.stateTicks = 0;  // bow lowered while target is lost
         } else {
             m.path.clear();
             // Vanilla RangedBowAttackGoal: strafe sideways around the target (and back away when close) while facing the player.
@@ -1516,22 +1517,31 @@ struct MobBrain final : MobActs {
             lookAt(in.player[0], in.playerEyeY, in.player[2]);
         }
         if (m.shootCooldown > 0) --m.shootCooldown;
-        if (sees && dist < 15.0 && m.shootCooldown <= 0) {
-            m.shootCooldown = 20;  // (RangedBowAttackGoal: one arrow a second at every difficulty; the difficulty only spoils the aim)
-            const double ax = in.player[0] - m.x, az = in.player[2] - m.z;
-            const double ay = (in.playerEyeY - 0.2) - (m.eyeY() - 0.1);
-            const double horizontal = std::sqrt(ax * ax + az * az);
-            const double inaccuracy = static_cast<double>(14 - in.difficulty * 4);
-            const double dirY = ay + horizontal * 0.2;
-            const double len = std::sqrt(ax * ax + dirY * dirY + az * az);
-            const auto gauss = [&] { return static_cast<double>(mobs.random() + mobs.random() + mobs.random() - 1.5f) * 1.15; };
-            const double speed = 1.6;
-            mobs.shoot(Projectile::Kind::Arrow, m.x, m.eyeY() - 0.1, m.z, (ax / len + gauss() * 0.0075 * inaccuracy) * speed, (dirY / len + gauss() * 0.0075 * inaccuracy) * speed,
-                       (az / len + gauss() * 0.0075 * inaccuracy) * speed, 2.0f, m.id);
-            // Stray.getArrow and Bogged.getArrow: tipped with slowness (30 s) or poison (5 s).
-            if (std::string_view(sp().id) == "stray") mobs.shots_.back().effects.push_back({"slowness", 600, 0, true, 1.0f});
-            if (std::string_view(sp().id) == "bogged") mobs.shots_.back().effects.push_back({"poison", 100, 0, true, 1.0f});
-            if (mobs.host_.sound) mobs.host_.sound("entity.skeleton.shoot", m.x, m.eyeY(), m.z, 1.0f, 1.0f / (mobs.random() * 0.4f + 0.8f), true);
+        if (sees && dist < 15.0) {
+            // Vanilla AbstractSkeleton + RangedBowAttackGoal: draw the bow for 20 ticks (1.0 s) on first sight
+            // instead of firing on tick 0, then wait attackIntervalMin (40 ticks Easy/Normal, 20 ticks Hard)
+            // plus the 20-tick draw time before the next arrow (3.0 s Easy/Normal, 2.0 s Hard).
+            if (m.stateTicks == 0) {
+                m.stateTicks = 1;
+                if (m.shootCooldown < 20) m.shootCooldown = 20;
+            }
+            if (m.shootCooldown <= 0) {
+                m.shootCooldown = (in.difficulty >= 3) ? 40 : 60;
+                const double ax = in.player[0] - m.x, az = in.player[2] - m.z;
+                const double ay = (in.playerEyeY - 0.2) - (m.eyeY() - 0.1);
+                const double horizontal = std::sqrt(ax * ax + az * az);
+                const double inaccuracy = static_cast<double>(14 - in.difficulty * 4);
+                const double dirY = ay + horizontal * 0.2;
+                const double len = std::sqrt(ax * ax + dirY * dirY + az * az);
+                const auto gauss = [&] { return static_cast<double>(mobs.random() + mobs.random() + mobs.random() - 1.5f) * 1.15; };
+                const double speed = 1.6;
+                mobs.shoot(Projectile::Kind::Arrow, m.x, m.eyeY() - 0.1, m.z, (ax / len + gauss() * 0.0075 * inaccuracy) * speed, (dirY / len + gauss() * 0.0075 * inaccuracy) * speed,
+                           (az / len + gauss() * 0.0075 * inaccuracy) * speed, 2.0f, m.id);
+                // Stray.getArrow and Bogged.getArrow: tipped with slowness (30 s) or poison (5 s).
+                if (std::string_view(sp().id) == "stray") mobs.shots_.back().effects.push_back({"slowness", 600, 0, true, 1.0f});
+                if (std::string_view(sp().id) == "bogged") mobs.shots_.back().effects.push_back({"poison", 100, 0, true, 1.0f});
+                if (mobs.host_.sound) mobs.host_.sound("entity.skeleton.shoot", m.x, m.eyeY(), m.z, 1.0f, 1.0f / (mobs.random() * 0.4f + 0.8f), true);
+            }
         }
     }
 

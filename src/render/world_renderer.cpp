@@ -1535,7 +1535,8 @@ void WorldRenderer::setLodStoreWritable(bool writable) {
 
 void WorldRenderer::setLods(const LodSettings& settings) {
     lodSettings_ = settings;
-    lodSettings_.enabled = settings.enabled && overworld_ != nullptr && !remote_ && lodsAllowed_;
+    lodRequested_ = settings.enabled && !remote_ && lodsAllowed_;
+    lodSettings_.enabled = lodRequested_ && overworld_ != nullptr;
     // The LOD fill radius (GameOptions::lodRealRadius): the chunks out from the player whose columns come from the real
     // generator. FALCON_LOD_FILL overrides it (0 turns it off), the way the other test switches work.
     {

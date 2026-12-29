@@ -489,6 +489,7 @@ private:
     std::function<void(Chunk&, int, int, const worldgen::ChunkExtras&)> decorate_;  // another dimension's decoration (see enterDimension)
     float envFogStart_ = 1.0e9f, envFogEnd_ = 2.0e9f;
     bool lodsAllowed_ = true;
+    bool lodRequested_ = false;
     Level level_;
     std::unique_ptr<LodRenderer> lod_;  // (before the pool: the workers that make its tiles are joined first)
     LodSettings lodSettings_;
