@@ -1815,6 +1815,11 @@ void GameSession::setGameType(int gameType) {
         player_.flying = false;
     }
     sneakLatched_ = sprintLatched_ = false;
+    // Immediately persist gamemode into level.dat (+ save file once ready) so launcher restarts never revert to Survival.
+    if (!info_.remote && !savePath_.empty()) {
+        updateLevelDatGameType(savePath_.parent_path(), info_.gameType);
+        if (ready_) save(true);
+    }
 }
 
 // A mouse button that goes down is a key that goes down: whatever action is bound to it starts (a side button on a hotbar slot selects it, one on the
@@ -2050,12 +2055,6 @@ std::vector<std::string> GameSession::benchmarkReport() const {
     lines.push_back(format("  LOD CPU per frame: draw avg %.2f ms, p95 %.2f; update avg %.2f ms, p95 %.2f", static_cast<double>(average(b.lodDraw)), static_cast<double>(percentile(b.lodDraw, 0.95)),
                            static_cast<double>(average(b.lodUpdate)), static_cast<double>(percentile(b.lodUpdate, 0.95))));
     lines.push_back("  " + b.finalStats);
-    if (!b.workerStats.empty()) lines.push_back("  worker time (jobs x average = total, summed over the threads): " + b.workerStats);
-    return lines;
-}
-
-}  // namespace falcon
- " + b.finalStats);
     if (!b.workerStats.empty()) lines.push_back("  worker time (jobs x average = total, summed over the threads): " + b.workerStats);
     return lines;
 }
