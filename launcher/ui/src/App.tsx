@@ -36,14 +36,14 @@ const pageFromHash = (): Page => {
   return 'home';
 };
 
-function HorizonBackdrop({ dimmed, wallpapers }: { dimmed: boolean; wallpapers: WallpapersState }) {
+function HorizonBackdrop({ dimmed, wallpapers, nativeVideo }: { dimmed: boolean; wallpapers: WallpapersState; nativeVideo: boolean }) {
   const active = wallpapers.active;
   const isCustomVideo = Boolean(active && active.kind === 'video' && active.mediaUrl);
   const isCustomImage = Boolean(active && active.kind === 'image' && active.mediaUrl);
 
   return (
-    <div className={`silk-backdrop ${dimmed ? 'dimmed' : ''}`} aria-hidden="true">
-      {isCustomVideo && active ? (
+    <div className={`silk-backdrop ${dimmed ? 'dimmed' : ''} ${nativeVideo ? 'native-video' : ''}`} aria-hidden="true">
+      {nativeVideo ? null : isCustomVideo && active ? (
         <video
           key={active.mediaUrl}
           className="silk-bg-img silk-bg-video"
@@ -116,10 +116,23 @@ export default function App() {
       : {}
   ) as CSSProperties;
 
+  const hasNativeVideo = Boolean(
+    window.falconAndroid && wallpapers.active && wallpapers.active.kind === 'video' && wallpapers.active.mediaUrl
+  );
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('has-native-video', hasNativeVideo);
+    document.body.classList.toggle('has-native-video', hasNativeVideo);
+    return () => {
+      document.documentElement.classList.remove('has-native-video');
+      document.body.classList.remove('has-native-video');
+    };
+  }, [hasNativeVideo]);
+
   if (!state || phase === 'boot') {
     return (
-      <div className="silk-app" style={adaptiveVars}>
-        <HorizonBackdrop dimmed={false} wallpapers={wallpapers} />
+      <div className={`silk-app ${hasNativeVideo ? 'has-native-video' : ''}`} style={adaptiveVars}>
+        <HorizonBackdrop dimmed={false} wallpapers={wallpapers} nativeVideo={hasNativeVideo} />
         <div className="boot-screen">
           <div className="boot-glow">
             <SilkWordmark size="lg" />
@@ -135,8 +148,8 @@ export default function App() {
 
   if (phase === 'home') {
     return (
-      <div className="silk-app" style={adaptiveVars}>
-        <HorizonBackdrop dimmed={page !== 'home'} wallpapers={wallpapers} />
+      <div className={`silk-app ${hasNativeVideo ? 'has-native-video' : ''}`} style={adaptiveVars}>
+        <HorizonBackdrop dimmed={page !== 'home'} wallpapers={wallpapers} nativeVideo={hasNativeVideo} />
         <TopNav
           page={page}
           onPage={setPage}
@@ -161,8 +174,8 @@ export default function App() {
   }
 
   return (
-    <div className="silk-app" style={adaptiveVars}>
-      <HorizonBackdrop dimmed={false} wallpapers={wallpapers} />
+    <div className={`silk-app ${hasNativeVideo ? 'has-native-video' : ''}`} style={adaptiveVars}>
+      <HorizonBackdrop dimmed={false} wallpapers={wallpapers} nativeVideo={hasNativeVideo} />
       {phase === 'setup' && (
         <header className="silk-topbar minimal-bar">
           <div className="silk-brand-static">

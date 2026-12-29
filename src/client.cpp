@@ -704,7 +704,8 @@ int Client::run() {
     titleOptions.splash = splashes.pick(today->tm_mon + 1, today->tm_mday, rng);
     titleOptions.fadeIn = true;
     titleOptions.easterEggLogo = std::uniform_real_distribution<float>(0.0f, 1.0f)(rng) < 1.0e-4f;
-    titleOptions.versionText = std::string("Minecraft ") + kGameVersion;
+    const std::string activeVer = (options_.gameVersion && !options_.gameVersion->empty()) ? *options_.gameVersion : std::string(kGameVersion);
+    titleOptions.versionText = std::string("Minecraft ") + activeVer;
 
     // ---- sound -----------------------------------------------------------------------------
     // Captures are silent by default so automated runs never play through your speakers. The output

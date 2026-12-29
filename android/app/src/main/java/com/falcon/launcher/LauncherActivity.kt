@@ -7,9 +7,14 @@ import android.app.Dialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.SurfaceTexture
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.Surface
+import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -21,6 +26,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -50,6 +56,10 @@ import java.util.concurrent.Executors
 class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks {
 
     private lateinit var webView: WebView
+    private lateinit var wallpaperTextureView: TextureView
+    private var wallpaperPlayer: MediaPlayer? = null
+    private var wallpaperSurface: Surface? = null
+    private var activeVideoPath: String? = null
     private var signInDialog: Dialog? = null
     private var activeSignInId: Long = -1L
     private val rpcExecutor = Executors.newSingleThreadExecutor()
@@ -74,9 +84,12 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
         val name = queryDisplayName(uri)
         mediaExecutor.execute {
             runCatching {
-                val stateJson = WallpaperManager.importFromUri(this, uri, name)
-                emitMediaEvent("wallpapersChanged", JSONObject(stateJson))
-                runOnUiThread { Toast.makeText(this, "Applied custom wallpaper & adaptive theme", Toast.LENGTH_SHORT).show() }
+                val importWp = WallpaperManager.importFromUri(this, uri, name)
+                emitMediaEvent("wallpapersChanged", JSONObject(importWp))
+                runOnUiThread {
+                    syncNativeVideoWallpaper()
+                    Toast.makeText(this, "Applied custom wallpaper & adaptive theme", Toast.LENGTH_SHORT).show()
+                }
             }.onFailure { err ->
                 runOnUiThread { Toast.makeText(this, "Wallpaper import failed: ${err.message}", Toast.LENGTH_LONG).show() }
             }
@@ -211,8 +224,29 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
             .build()
 
+        wallpaperTextureView = TextureView(this).apply {
+            visibility = View.GONE
+            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+                    wallpaperSurface?.release()
+                    wallpaperSurface = Surface(st)
+                    startOrBindWallpaperPlayer()
+                }
+                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {
+                    applyWallpaperCenterCrop()
+                }
+                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                    releaseWallpaperPlayer()
+                    wallpaperSurface?.release()
+                    wallpaperSurface = null
+                    return true
+                }
+                override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+            }
+        }
+
         webView = WebView(this).apply {
-            setBackgroundColor(Color.parseColor("#060A14"))
+            setBackgroundColor(Color.TRANSPARENT)
             setLayerType(View.LAYER_TYPE_HARDWARE, null)
             overScrollMode = View.OVER_SCROLL_NEVER
             isVerticalScrollBarEnabled = false
@@ -255,7 +289,25 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
             }
         }
 
-        setContentView(webView)
+        val rootContainer = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#060A14"))
+            addView(
+                wallpaperTextureView,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+            addView(
+                webView,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+        setContentView(rootContainer)
+        syncNativeVideoWallpaper()
         webView.loadUrl(LAUNCHER_ORIGIN_URL)
 
         if (intent?.action == Intent.ACTION_VIEW && intent.data != null) {
@@ -290,6 +342,95 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
         super.onResume()
         enableImmersiveFullscreen()
         if (::webView.isInitialized) webView.onResume()
+        syncNativeVideoWallpaper()
+    }
+
+    override fun onPause() {
+        runCatching {
+            if (wallpaperPlayer?.isPlaying == true) wallpaperPlayer?.pause()
+        }
+        super.onPause()
+    }
+
+    private fun syncNativeVideoWallpaper() {
+        if (!::wallpaperTextureView.isInitialized) return
+        val videoFile = WallpaperManager.getActiveVideoFile(this)
+        if (videoFile == null) {
+            activeVideoPath = null
+            releaseWallpaperPlayer()
+            wallpaperTextureView.visibility = View.GONE
+            return
+        }
+        val path = videoFile.absolutePath
+        wallpaperTextureView.visibility = View.VISIBLE
+        if (path == activeVideoPath && wallpaperPlayer != null) {
+            runCatching {
+                if (wallpaperPlayer?.isPlaying != true) wallpaperPlayer?.start()
+            }
+            return
+        }
+        activeVideoPath = path
+        if (wallpaperSurface != null && wallpaperTextureView.isAvailable) {
+            startOrBindWallpaperPlayer()
+        }
+    }
+
+    private fun startOrBindWallpaperPlayer() {
+        val path = activeVideoPath ?: return
+        val surf = wallpaperSurface ?: return
+        releaseWallpaperPlayer()
+        runCatching {
+            val mp = MediaPlayer()
+            mp.setDataSource(path)
+            mp.setSurface(surf)
+            mp.isLooping = true
+            mp.setVolume(0f, 0f)
+            mp.setOnVideoSizeChangedListener { _, _, _ -> applyWallpaperCenterCrop() }
+            mp.setOnPreparedListener { player ->
+                applyWallpaperCenterCrop()
+                runCatching { player.start() }
+            }
+            mp.setOnErrorListener { _, _, _ ->
+                releaseWallpaperPlayer()
+                true
+            }
+            mp.prepareAsync()
+            wallpaperPlayer = mp
+        }.onFailure {
+            releaseWallpaperPlayer()
+        }
+    }
+
+    private fun applyWallpaperCenterCrop() {
+        val mp = wallpaperPlayer ?: return
+        val vw = mp.videoWidth.toFloat()
+        val vh = mp.videoHeight.toFloat()
+        val tw = wallpaperTextureView.width.toFloat()
+        val th = wallpaperTextureView.height.toFloat()
+        if (vw <= 0f || vh <= 0f || tw <= 0f || th <= 0f) return
+        val viewAspect = tw / th
+        val videoAspect = vw / vh
+        val scaleX: Float
+        val scaleY: Float
+        if (videoAspect > viewAspect) {
+            scaleX = videoAspect / viewAspect
+            scaleY = 1f
+        } else {
+            scaleX = 1f
+            scaleY = viewAspect / videoAspect
+        }
+        val m = Matrix()
+        m.setScale(scaleX, scaleY, tw * 0.5f, th * 0.5f)
+        wallpaperTextureView.setTransform(m)
+    }
+
+    private fun releaseWallpaperPlayer() {
+        val mp = wallpaperPlayer
+        wallpaperPlayer = null
+        if (mp != null) {
+            runCatching { mp.stop() }
+            runCatching { mp.release() }
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -467,6 +608,7 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
                         emitMediaEvent("wallpaperProgress", JSONObject().put("id", id).put("percent", pct))
                     }
                     emitMediaEvent("wallpapersChanged", JSONObject(stateJson))
+                    runOnUiThread { syncNativeVideoWallpaper() }
                 }.onFailure { err ->
                     emitMediaEvent(
                         "wallpaperError",
@@ -480,6 +622,7 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
         fun selectWallpaper(id: String): String {
             val state = WallpaperManager.selectWallpaper(this@LauncherActivity, id)
             emitMediaEvent("wallpapersChanged", JSONObject(state))
+            runOnUiThread { syncNativeVideoWallpaper() }
             return state
         }
 
@@ -487,6 +630,7 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
         fun deleteWallpaper(id: String): String {
             val state = WallpaperManager.deleteWallpaper(this@LauncherActivity, id)
             emitMediaEvent("wallpapersChanged", JSONObject(state))
+            runOnUiThread { syncNativeVideoWallpaper() }
             return state
         }
 
@@ -602,17 +746,23 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
                     override fun close() { raf.close() }
                 }
                 val headers = mapOf(
+                    "Content-Type" to mime,
                     "Accept-Ranges" to "bytes",
                     "Content-Range" to "bytes $start-$end/$fileLen",
                     "Content-Length" to len.toString(),
+                    "Access-Control-Allow-Origin" to "*",
+                    "Cross-Origin-Resource-Policy" to "cross-origin",
                     "Cache-Control" to "no-store",
                 )
                 return WebResourceResponse(mime, null, 206, "Partial Content", headers, boundedStream)
             }
         }
         val headers = mapOf(
+            "Content-Type" to mime,
             "Accept-Ranges" to "bytes",
             "Content-Length" to fileLen.toString(),
+            "Access-Control-Allow-Origin" to "*",
+            "Cross-Origin-Resource-Policy" to "cross-origin",
             "Cache-Control" to "no-store",
         )
         return WebResourceResponse(mime, null, 200, "OK", headers, FileInputStream(file))
@@ -748,6 +898,7 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
                 putExtra(GameActivity.EXTRA_ACCESS_TOKEN, accessToken)
             }
             runOnUiThread {
+                runCatching { if (wallpaperPlayer?.isPlaying == true) wallpaperPlayer?.pause() }
                 if (::webView.isInitialized) {
                     webView.clearCache(false)
                     webView.onPause()
@@ -1005,8 +1156,12 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
     }
 
     override fun onDestroy() {
+        releaseWallpaperPlayer()
+        wallpaperSurface?.release()
+        wallpaperSurface = null
         dismissSignInDialog(cancelled = true)
         rpcExecutor.shutdownNow()
+        mediaExecutor.shutdownNow()
         NativeBridge.nativeLauncherShutdown()
         webView.destroy()
         super.onDestroy()

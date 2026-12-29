@@ -72,6 +72,63 @@ object WallpaperManager {
         return if (f.exists() && f.isFile) f else null
     }
 
+    fun getActiveVideoFile(context: Context): File? {
+        val meta = loadMeta(context)
+        val activeId = meta.optString("activeId", "default")
+        if (activeId == "default") return null
+        val items = meta.optJSONArray("items") ?: return null
+        for (i in 0 until items.length()) {
+            val item = items.optJSONObject(i) ?: continue
+            if (item.optString("id") == activeId && item.optString("kind") == "video") {
+                val fn = item.optString("fileName", "")
+                if (fn.isNotEmpty()) {
+                    val f = File(dir(context), fn)
+                    if (f.isFile && isValidVideoFile(f)) return f
+                }
+            }
+        }
+        return null
+    }
+
+    private fun isValidVideoFile(file: File): Boolean {
+        if (!file.isFile || file.length() < 16 * 1024L) return false
+        return runCatching {
+            val head = ByteArray(16)
+            file.inputStream().use { if (it.read(head) < 12) return false }
+            val box = String(head, 4, 4, Charsets.US_ASCII)
+            if (box == "ftyp" || box == "moov" || box == "mdat" || box == "wide" || box == "free") return true
+            head[0] == 0x1A.toByte() && head[1] == 0x45.toByte() && head[2] == 0xDF.toByte() && head[3] == 0xA3.toByte()
+        }.getOrDefault(false)
+    }
+
+    private fun isValidImageFile(file: File): Boolean {
+        if (!file.isFile || file.length() < 4 * 1024L) return false
+        return runCatching {
+            val head = ByteArray(12)
+            file.inputStream().use { if (it.read(head) < 12) return false }
+            val isJpeg = head[0] == 0xFF.toByte() && head[1] == 0xD8.toByte()
+            val isPng = head[0] == 0x89.toByte() && head[1] == 0x50.toByte() && head[2] == 0x4E.toByte() && head[3] == 0x47.toByte()
+            val isWebp = String(head, 0, 4, Charsets.US_ASCII) == "RIFF" && String(head, 8, 4, Charsets.US_ASCII) == "WEBP"
+            isJpeg || isPng || isWebp
+        }.getOrDefault(false)
+    }
+
+    private fun upgradeImageUrlToFullHd(url: String): List<String> {
+        val out = LinkedHashSet<String>()
+        if (!url.startsWith("https://") && !url.startsWith("http://")) return emptyList()
+        val httpsUrl = url.replaceFirst("http://", "https://")
+        // MotionBGs resize proxy: /i/c/364x205/d/media/... -> /media/...
+        val mbgFull = httpsUrl.replace(Regex("""/i/c/\d+x\d+/[a-z]/"""), "/")
+        if (mbgFull != httpsUrl) out.add(mbgFull)
+        // MoeWalls / WordPress resized thumbnails: foo-364x205.jpg -> foo.jpg
+        val wpFull = httpsUrl.replace(Regex("""-\d+x\d+(?=\.(?:jpg|jpeg|png|webp)(?:$|\?))""", RegexOption.IGNORE_CASE), "")
+        if (wpFull != httpsUrl) out.add(wpFull)
+        val noThumb = wpFull.replace(Regex("""-thumb(?=\.(?:jpg|jpeg|png|webp)(?:$|\?))""", RegexOption.IGNORE_CASE), "")
+        if (noThumb != wpFull) out.add(noThumb)
+        out.add(httpsUrl)
+        return out.toList()
+    }
+
     private fun loadMeta(context: Context): JSONObject {
         val f = File(dir(context), META_FILE)
         if (!f.exists()) {
@@ -269,34 +326,84 @@ object WallpaperManager {
         val safeId = id.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(48).ifBlank { "wp_${System.currentTimeMillis()}" }
         onProgress(8)
 
-        // Resolve the highest-quality direct MP4/WebM URL from the wallpaper detail page
-        var videoUrl = previewVideoUrl
+        // Resolve all candidate HD MP4/WebM URLs from the wallpaper detail page + direct CDN conventions
+        val videoCandidates = LinkedHashSet<String>()
+        val hdImageCandidates = LinkedHashSet<String>()
+        if (previewVideoUrl.startsWith("https://")) videoCandidates.add(previewVideoUrl)
         if (pageUrl.startsWith("https://")) {
             runCatching {
                 val pageHtml = httpGetText(pageUrl)
-                val resolved = extractVideoUrlFromDetailPage(pageHtml, pageUrl)
-                if (resolved.isNotEmpty()) videoUrl = resolved
+                videoCandidates.addAll(extractVideoUrlsFromDetailPage(pageHtml, pageUrl))
+                hdImageCandidates.addAll(extractHdImageUrlsFromDetailPage(pageHtml, pageUrl))
             }
         }
-        onProgress(18)
+        // MotionBGs direct HD MP4 convention: /media/<id>/<slug>.jpg -> /media/<id>/<slug>.mp4
+        for (imgU in upgradeImageUrlToFullHd(thumbUrl)) {
+            hdImageCandidates.add(imgU)
+            if (imgU.contains("motionbgs.com/media/", true)) {
+                val mp4Guess = imgU.replace(Regex("""\.(?:jpg|jpeg|png|webp)(?:\?.*)?$""", RegexOption.IGNORE_CASE), ".mp4")
+                if (mp4Guess.endsWith(".mp4", true)) videoCandidates.add(mp4Guess)
+            }
+        }
+        onProgress(20)
 
-        val targetUrl = if (videoUrl.startsWith("https://")) videoUrl else thumbUrl
-        if (!targetUrl.startsWith("https://")) {
-            throw IllegalStateException("No downloadable video or image URL found for $title")
+        val referer = pageUrl.ifBlank { if (source == "moewalls") "https://moewalls.com/" else "https://motionbgs.com/" }
+        var isVideo = false
+        var ext = "jpg"
+        val tmpFile = File(dir(context), "${safeId}.part")
+        var downloaded = false
+
+        // 1. Try every HD MP4/WebM video candidate first, verifying real MP4/WebM magic bytes (never saving HTML!)
+        for (cand in videoCandidates) {
+            runCatching {
+                if (tmpFile.exists()) tmpFile.delete()
+                downloadBinary(cand, referer, tmpFile) { pct -> onProgress(20 + (pct * 68) / 100) }
+                if (isValidVideoFile(tmpFile)) {
+                    isVideo = true
+                    ext = if (cand.contains(".webm", true)) "webm" else "mp4"
+                    downloaded = true
+                } else {
+                    tmpFile.delete()
+                }
+            }.onFailure { tmpFile.delete() }
+            if (downloaded) break
         }
-        val isVideo = targetUrl.contains(".mp4", true) || targetUrl.contains(".webm", true) || videoUrl.startsWith("https://")
-        val ext = when {
-            targetUrl.contains(".webm", true) -> "webm"
-            isVideo -> "mp4"
-            targetUrl.contains(".png", true) -> "png"
-            else -> "jpg"
+
+        // 2. If host blocked direct MP4, download the highest-resolution full HD image (skipping low-res thumbnails)
+        if (!downloaded) {
+            for (cand in hdImageCandidates) {
+                runCatching {
+                    if (tmpFile.exists()) tmpFile.delete()
+                    downloadBinary(cand, referer, tmpFile) { pct -> onProgress(20 + (pct * 68) / 100) }
+                    if (isValidImageFile(tmpFile)) {
+                        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeFile(tmpFile.absolutePath, opts)
+                        // Accept crisp HD images (>= 720px wide) or last-resort fallback if nothing larger exists
+                        if (opts.outWidth >= 720 || cand == hdImageCandidates.last()) {
+                            isVideo = false
+                            ext = when {
+                                cand.contains(".png", true) -> "png"
+                                cand.contains(".webp", true) -> "webp"
+                                else -> "jpg"
+                            }
+                            downloaded = true
+                        } else {
+                            tmpFile.delete()
+                        }
+                    } else {
+                        tmpFile.delete()
+                    }
+                }.onFailure { tmpFile.delete() }
+                if (downloaded) break
+            }
         }
+
+        if (!downloaded || !tmpFile.isFile) {
+            throw IllegalStateException("Could not download HD video or image for $title (try another wallpaper or Import Video)")
+        }
+
         val fileName = "${safeId}.$ext"
         val outFile = File(dir(context), fileName)
-        val tmpFile = File(dir(context), "$fileName.part")
-        downloadBinary(targetUrl, pageUrl.ifBlank { "https://motionbgs.com/" }, tmpFile) { pct ->
-            onProgress(18 + (pct * 70) / 100)
-        }
         if (outFile.exists()) outFile.delete()
         tmpFile.renameTo(outFile)
         onProgress(90)
@@ -307,7 +414,7 @@ object WallpaperManager {
             if (frame != null) {
                 thumbFileName = "${safeId}_thumb.jpg"
                 FileOutputStream(File(dir(context), thumbFileName)).use {
-                    frame.compress(Bitmap.CompressFormat.JPEG, 82, it)
+                    frame.compress(Bitmap.CompressFormat.JPEG, 92, it)
                 }
                 val t = extractAdaptiveTheme(frame)
                 frame.recycle()
@@ -358,9 +465,9 @@ object WallpaperManager {
             """<a[^>]+href="(https?://motionbgs\.com/[^"#?]+|/[^"#?:]+)"[^>]*>(.*?)</a>""",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
         )
-        val imgRegex = Regex("""(?:data-src|src)="(https?://[^"]+\.(?:jpg|jpeg|png|webp)[^"]*|"[^"]*media/[^"]+)"""", RegexOption.IGNORE_CASE)
-        val videoRegex = Regex("""(?:data-src|src)="(https?://[^"]+\.(?:mp4|webm)[^"]*)"""", RegexOption.IGNORE_CASE)
-        val altRegex = Regex("""alt="([^"]{3,120})"""", RegexOption.IGNORE_CASE)
+        val imgRegex = Regex("""(?:data-src|src)=["']((?:https?://[^"']+|/[^"']*media/[^"']+)\.(?:jpg|jpeg|png|webp)[^"']*)["']""", RegexOption.IGNORE_CASE)
+        val videoRegex = Regex("""(?:data-src|src)=["']((?:https?://[^"']+|/[^"']*media/[^"']+)\.(?:mp4|webm)[^"']*)["']""", RegexOption.IGNORE_CASE)
+        val altRegex = Regex("""alt=["']([^"']{3,120})["']""", RegexOption.IGNORE_CASE)
 
         for (m in cardRegex.findAll(html)) {
             if (out.length() >= 36) break
@@ -369,10 +476,13 @@ object WallpaperManager {
             if (href.startsWith("/")) href = "https://motionbgs.com$href"
             if (href.contains("/tag:") || href.contains("/page/") || href.endsWith("motionbgs.com/")) continue
             if (!seen.add(href)) continue
-            val thumb = imgRegex.find(inner)?.groupValues?.get(1)?.let {
+            val rawThumb = imgRegex.find(inner)?.groupValues?.get(1)?.let {
                 if (it.startsWith("/")) "https://motionbgs.com$it" else it
             } ?: continue
-            val preview = videoRegex.find(inner)?.groupValues?.get(1) ?: ""
+            val thumb = upgradeImageUrlToFullHd(rawThumb).firstOrNull() ?: rawThumb
+            val preview = videoRegex.find(inner)?.groupValues?.get(1)?.let {
+                if (it.startsWith("/")) "https://motionbgs.com$it" else it
+            } ?: ""
             val title = (altRegex.find(inner)?.groupValues?.get(1) ?: href.substringAfterLast('/').replace('-', ' '))
                 .replace("&amp;", "&").replace("&#039;", "'").trim()
             if (title.length < 3) continue
@@ -405,7 +515,8 @@ object WallpaperManager {
             val href = hrefRegex.find(block)?.groupValues?.get(1) ?: continue
             if (href.contains("/tag/") || href.contains("/category/")) continue
             if (!seen.add(href)) continue
-            val thumb = imgRegex.find(block)?.groupValues?.get(1) ?: continue
+            val rawThumb = imgRegex.find(block)?.groupValues?.get(1) ?: continue
+            val thumb = upgradeImageUrlToFullHd(rawThumb).firstOrNull() ?: rawThumb
             val preview = videoRegex.find(block)?.groupValues?.get(1) ?: ""
             val rawTitle = titleRegex.find(block)?.groupValues?.get(1) ?: href.trimEnd('/').substringAfterLast('/').replace('-', ' ')
             val title = rawTitle.replace(" Live Wallpaper", "", true).replace("&amp;", "&").replace("&#8211;", "-").trim()
@@ -421,31 +532,54 @@ object WallpaperManager {
         }
     }
 
-    private fun extractVideoUrlFromDetailPage(html: String, baseUrl: String): String {
-        val candidates = mutableListOf<String>()
+    private fun extractVideoUrlsFromDetailPage(html: String, baseUrl: String): List<String> {
+        val candidates = LinkedHashSet<String>()
+        val host = runCatching { URL(baseUrl).let { "${it.protocol}://${it.host}" } }.getOrDefault("")
         val patterns = listOf(
-            Regex("""<source[^>]+src="(https?://[^"]+\.(?:mp4|webm)[^"]*)"[^>]*>""", RegexOption.IGNORE_CASE),
-            Regex("""<video[^>]+src="(https?://[^"]+\.(?:mp4|webm)[^"]*)"[^>]*>""", RegexOption.IGNORE_CASE),
-            Regex("""href="(https?://[^"]+\.(?:mp4|webm)[^"]*)"""", RegexOption.IGNORE_CASE),
-            Regex("""(?:data-url|data-src|data-video)="(https?://[^"]+\.(?:mp4|webm)[^"]*)"""", RegexOption.IGNORE_CASE),
-            Regex("""src="(/media/[^"]+\.(?:mp4|webm)[^"]*)"""", RegexOption.IGNORE_CASE),
-            Regex("""href="(/dl/[^"]+)"""", RegexOption.IGNORE_CASE),
+            Regex("""<source[^>]+src=["'](https?://[^"']+\.(?:mp4|webm)[^"']*)["']""", RegexOption.IGNORE_CASE),
+            Regex("""<video[^>]+src=["'](https?://[^"']+\.(?:mp4|webm)[^"']*)["']""", RegexOption.IGNORE_CASE),
+            Regex("""(?:data-url|data-src|data-video|contentUrl|og:video)[^"'h]+(https?://[^"'\s\\]+\.(?:mp4|webm)[^"'\s\\]*)""", RegexOption.IGNORE_CASE),
+            Regex("""href=["'](https?://[^"']+\.(?:mp4|webm)[^"']*)["']""", RegexOption.IGNORE_CASE),
+            Regex("""src=["'](/media/[^"']+\.(?:mp4|webm)[^"']*)["']""", RegexOption.IGNORE_CASE),
+            Regex("""(https?://static\.moewalls\.com/[^"'\s\\]+\.(?:mp4|webm)[^"'\s\\]*)""", RegexOption.IGNORE_CASE),
+            Regex("""(https?://motionbgs\.com/media/[^"'\s\\]+\.(?:mp4|webm)[^"'\s\\]*)""", RegexOption.IGNORE_CASE),
         )
         for (re in patterns) {
             for (m in re.findAll(html)) {
-                var u = m.groupValues[1].replace("&amp;", "&")
-                if (u.startsWith("/")) {
-                    val host = URL(baseUrl).let { "${it.protocol}://${it.host}" }
-                    u = "$host$u"
-                }
+                var u = m.groupValues[1].replace("&amp;", "&").replace("\\/", "/")
+                if (u.startsWith("/") && host.isNotEmpty()) u = "$host$u"
+                if (u.startsWith("http://")) u = u.replaceFirst("http://", "https://")
                 if (u.startsWith("https://")) candidates.add(u)
             }
         }
-        // Prefer full HD mp4 over preview clips when both are present
-        return candidates.firstOrNull { !it.contains("preview", true) && it.contains(".mp4", true) }
-            ?: candidates.firstOrNull { it.contains(".mp4", true) }
-            ?: candidates.firstOrNull()
-            ?: ""
+        // Rank full HD .mp4 ahead of preview clips & webm
+        return candidates.sortedBy { u ->
+            when {
+                !u.contains("preview", true) && u.contains(".mp4", true) -> 0
+                u.contains(".mp4", true) -> 1
+                else -> 2
+            }
+        }
+    }
+
+    private fun extractHdImageUrlsFromDetailPage(html: String, baseUrl: String): List<String> {
+        val candidates = LinkedHashSet<String>()
+        val host = runCatching { URL(baseUrl).let { "${it.protocol}://${it.host}" } }.getOrDefault("")
+        val patterns = listOf(
+            Regex("""property=["']og:image["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE),
+            Regex("""content=["']([^"']+)["'][^>]+property=["']og:image["']""", RegexOption.IGNORE_CASE),
+            Regex("""poster=["']([^"']+\.(?:jpg|jpeg|png|webp)[^"']*)["']""", RegexOption.IGNORE_CASE),
+            Regex("""(https?://motionbgs\.com/media/[^"'\s\\]+\.(?:jpg|jpeg|png|webp))""", RegexOption.IGNORE_CASE),
+            Regex("""(https?://moewalls\.com/wp-content/uploads/[^"'\s\\]+\.(?:jpg|jpeg|png|webp))""", RegexOption.IGNORE_CASE),
+        )
+        for (re in patterns) {
+            for (m in re.findAll(html)) {
+                var u = m.groupValues[1].replace("&amp;", "&").replace("\\/", "/")
+                if (u.startsWith("/") && host.isNotEmpty()) u = "$host$u"
+                for (up in upgradeImageUrlToFullHd(u)) candidates.add(up)
+            }
+        }
+        return candidates.toList()
     }
 
     private fun appendCuratedCatalog(source: String, out: JSONArray) {

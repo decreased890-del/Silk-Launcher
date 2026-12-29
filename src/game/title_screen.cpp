@@ -92,8 +92,10 @@ void TitleScreen::init() {
     // Mods: the mods in Falcon's mods folder, listed with what they say about themselves (they are not loaded yet).
     addButton("Mods", l.mods, openScreen<ModsScreen>(navigator_, services_));
     // The three icons under Minecraft Realms open the matching Options screens. The friends icon
-    // opens Online Options, where the Friends List settings live.
-    addIconButton("friends/friends", 15, l.friends, openScreen<OnlineOptionsScreen>(navigator_, services_));
+    // is a 26.x sprite not present in 1.21.11 assets, so skip it cleanly on 1.21.11.
+    if (services_.gameVersion != "1.21.11") {
+        addIconButton("friends/friends", 15, l.friends, openScreen<OnlineOptionsScreen>(navigator_, services_));
+    }
     addIconButton("icon/language", 15, l.language, openScreen<LanguageSelectScreen>(navigator_, services_));
     addIconButton("icon/accessibility", 15, l.accessibility,
                   openScreen<AccessibilityOptionsScreen>(navigator_, services_));

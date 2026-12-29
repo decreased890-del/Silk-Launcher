@@ -871,15 +871,15 @@ void HandRenderer::drawHand(WorldRenderer& world, const HandFrame& frame, bool o
     const bool isSpear = name.size() > 6 && name.compare(name.size() - 6, 6, "_spear") == 0;
     if (isShield) {
         // Exact vanilla Java first-person Shield pose:
-        // - Idle: tucked cleanly at the lower side edge of the screen, upright with wooden board + iron rim facing slightly inward.
-        // - Blocking: raised diagonally across the lower quadrant while keeping the center crosshair clear.
+        // ShieldModel is 12x22 px (0.75 x 1.375 blocks), so vanilla scale (~0.42..0.45) keeps it crisp and
+        // tucked cleanly in the lower corner when idle, rising smoothly below the crosshair when blocking.
         if (properties.usingItem) {
-            pose = sway * translate(s * 0.24, -0.34 + static_cast<double>(equip) * -0.6, -0.72) *
-                   rotY(s * -22.0) * rotZ(s * 12.0) * rotX(-8.0) * scaleBy(0.68, 0.68, 0.68) * translate(-0.5, -0.5, -0.5);
+            pose = sway * translate(s * 0.36, -0.44 + static_cast<double>(equip) * -0.6, -0.88) *
+                   rotY(s * -28.0) * rotZ(s * 12.0) * rotX(-4.0) * scaleBy(0.45, 0.45, 0.45) * translate(-0.5, -0.5, -0.5);
         } else {
-            pose = sway * translate(s * 0.56, -0.60 + static_cast<double>(equip) * -0.6, -0.84) *
-                   translate(s * a * 0.35, b * 0.35, c * 0.35) *
-                   rotY(s * -14.0) * rotX(-5.0) * scaleBy(0.64, 0.64, 0.64) * translate(-0.5, -0.5, -0.5);
+            pose = sway * translate(s * 0.66, -0.64 + static_cast<double>(equip) * -0.6, -0.96) *
+                   translate(s * a * 0.25, b * 0.25, c * 0.25) *
+                   rotY(s * -18.0) * rotX(-6.0) * scaleBy(0.42, 0.42, 0.42) * translate(-0.5, -0.5, -0.5);
         }
     } else {
         if (!properties.usingItem || (name == "crossbow" && stack.charged)) {
@@ -1021,19 +1021,20 @@ void HandRenderer::renderItemInHand(WorldRenderer& world, const Matrix4f& viewPr
     gl::Disable(gl::BLEND);
     M4 armPlace;
     armPlace.m = arm;
-    // ItemInHandLayer: mount shield straight upright along the outer forearm (and pivoted across chest when blocking)
-    // so it matches vanilla Java 3rd-person orientation without diagonal tilt.
+    // ItemInHandLayer: after armPlace * rotX(-90) * rotY(180), local +Y points horizontally forward and -Z points straight up.
+    // Applying rotX(+90) stands the 12x22 shield straight UPRIGHT along the vertical forearm, with its wooden face (+Z) forward,
+    // then rotY turns it outward along the arm (idle) or across the chest (blocking) at exact vanilla Java 0.62 scale.
     M4 pose;
     if (isShield) {
         if (properties.usingItem) {
             pose = armPlace * rotX(-90.0) * rotY(180.0) *
-                   translate(left ? -0.06 : 0.06, 0.04, -0.62) *
-                   rotY(left ? 135.0 : -135.0) * rotX(15.0) * scaleBy(0.85, 0.85, 0.85) *
+                   translate(left ? -0.0625 : 0.0625, 0.125, -0.56) *
+                   rotX(90.0) * rotY(left ? -32.0 : 32.0) * scaleBy(0.62, 0.62, 0.62) *
                    translate(-0.5, -0.5, -0.5);
         } else {
             pose = armPlace * rotX(-90.0) * rotY(180.0) *
-                   translate(left ? -0.15 : 0.15, 0.06, -0.58) *
-                   rotY(left ? 90.0 : -90.0) * scaleBy(0.85, 0.85, 0.85) *
+                   translate(left ? -0.14 : 0.14, 0.08, -0.52) *
+                   rotX(90.0) * rotY(left ? -90.0 : 90.0) * scaleBy(0.62, 0.62, 0.62) *
                    translate(-0.5, -0.5, -0.5);
         }
     } else {

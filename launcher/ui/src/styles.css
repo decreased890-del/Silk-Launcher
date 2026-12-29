@@ -2141,19 +2141,28 @@ button {
   flex-direction: column;
   align-items: center;
   gap: 10px;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .skin-stage-top {
   width: 100%;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
 }
 
 .skin-view-toggle {
-  display: flex;
-  gap: 4px;
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.skin-view-toggle .seg-btn {
+  padding: 5px 8px;
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .skin-stage-canvas-wrap {
@@ -2315,10 +2324,81 @@ button {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .skins-shell {
-    grid-template-columns: 205px minmax(0, 1fr);
+    grid-template-columns: 215px minmax(0, 1fr);
   }
   .skin-grid {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---- v1.7.1: Account Tab Below Top Rail + Native Hardware Video Transparency ---- */
+
+html.has-native-video,
+body.has-native-video,
+body.has-native-video #root,
+.silk-app.has-native-video,
+.silk-backdrop.native-video {
+  background: transparent !important;
+}
+
+.silk-backdrop.native-video .silk-bg-vignette {
+  background:
+    radial-gradient(ellipse at 50% 45%, rgba(6, 10, 20, 0.08) 0%, rgba(6, 10, 20, 0.56) 100%),
+    linear-gradient(180deg, rgba(6, 10, 20, 0.36) 0%, rgba(6, 10, 20, 0.14) 55%, rgba(6, 10, 20, 0.62) 100%);
+}
+
+.silk-header-stack {
+  position: relative;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+
+.silk-header-stack .silk-topbar {
+  padding-bottom: 4px;
+  gap: 10px;
+}
+
+.silk-header-stack .silk-glass-pill-nav {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.silk-header-stack .silk-glass-pill-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.silk-account-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 2px 26px 4px;
+}
+
+.silk-account-subbar .account-pill {
+  padding: 4px 11px 4px 5px;
+  gap: 7px;
+  font-size: 11.5px;
+}
+
+.silk-account-subbar .account-popover {
+  right: 0;
+  top: calc(100% + 6px);
+}
+
+@media (max-height: 480px) {
+  .silk-header-stack .silk-topbar {
+    padding: 8px 18px 2px;
+  }
+  .silk-header-stack .silk-nav-item {
+    padding: 5px 10px;
+    font-size: 10px;
+  }
+  .silk-account-subbar {
+    padding: 2px 18px 3px;
+  }
+}
+
 

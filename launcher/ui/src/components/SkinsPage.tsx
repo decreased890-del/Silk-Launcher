@@ -236,17 +236,17 @@ export function SkinsPage({
       <aside className="skin-stage glass-panel">
         <div className="skin-stage-top">
           <span className="pill-tag good">ALL ACCOUNTS</span>
-          <div className="skin-view-toggle">
+          <div className="seg-group skin-view-toggle">
             <button
               type="button"
-              className={`pill-btn tiny ${view === 'front' ? 'accent-active' : ''}`}
+              className={`seg-btn ${view === 'front' ? 'active' : ''}`}
               onClick={() => setView('front')}
             >
               Front
             </button>
             <button
               type="button"
-              className={`pill-btn tiny ${view === 'back' ? 'accent-active' : ''}`}
+              className={`seg-btn ${view === 'back' ? 'active' : ''}`}
               onClick={() => setView('back')}
             >
               Back / Cape

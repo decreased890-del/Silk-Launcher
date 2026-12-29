@@ -235,20 +235,16 @@ export function WallpapersPage({
             return (
               <article key={item.id} className={`wp-card glass-panel ${active ? 'active' : ''}`}>
                 <div className="wp-thumb-wrap">
-                  {item.kind === 'video' ? (
-                    <video
-                      className="wp-thumb"
-                      src={item.mediaUrl}
-                      poster={item.thumbUrl}
-                      autoPlay
-                      loop
-                      muted
-                      playsInline
-                    />
-                  ) : (
-                    <img className="wp-thumb" src={item.mediaUrl} alt={item.title} loading="lazy" />
-                  )}
-                  <span className="wp-badge">{item.kind === 'video' ? 'LIVE MP4' : 'IMAGE'}</span>
+                  <img
+                    className="wp-thumb"
+                    src={item.kind === 'video' ? (item.thumbUrl || horizonBg) : item.mediaUrl}
+                    alt={item.title}
+                    loading="lazy"
+                    onError={(e) => {
+                      (e.currentTarget as HTMLImageElement).src = horizonBg;
+                    }}
+                  />
+                  <span className="wp-badge">{item.kind === 'video' ? 'LIVE HD VIDEO' : 'HD IMAGE'}</span>
                   {active && (
                     <span className="wp-active-badge"><Check size={12} /> ACTIVE</span>
                   )}
@@ -302,27 +298,15 @@ export function WallpapersPage({
                 return (
                   <article key={item.id} className={`wp-card glass-panel ${active ? 'active' : ''}`}>
                     <div className="wp-thumb-wrap">
-                      {saved?.kind === 'video' ? (
-                        <video
-                          className="wp-thumb"
-                          src={saved.mediaUrl}
-                          poster={item.thumbUrl}
-                          autoPlay
-                          loop
-                          muted
-                          playsInline
-                        />
-                      ) : (
-                        <img
-                          className="wp-thumb"
-                          src={item.thumbUrl || horizonBg}
-                          alt={item.title}
-                          loading="lazy"
-                          onError={(e) => {
-                            (e.currentTarget as HTMLImageElement).src = horizonBg;
-                          }}
-                        />
-                      )}
+                      <img
+                        className="wp-thumb"
+                        src={(saved?.thumbUrl) || item.thumbUrl || horizonBg}
+                        alt={item.title}
+                        loading="lazy"
+                        onError={(e) => {
+                          (e.currentTarget as HTMLImageElement).src = horizonBg;
+                        }}
+                      />
                       <span className="wp-badge">
                         {item.source === 'moewalls' ? 'MOEWALLS' : 'MOTIONBGS'}
                       </span>

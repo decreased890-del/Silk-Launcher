@@ -1,4 +1,5 @@
 #include "falcon/ui/sprite_manager.hpp"
+#include "falcon/util/log.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -70,7 +71,20 @@ const Sprite& SpriteManager::get(const std::string& id) {
     if (const auto it = cache_.find(id); it != cache_.end()) return *it->second;
 
     const auto data = decode(resources_, id);
-    if (!data) throw std::runtime_error("missing or undecodable GUI sprite " + pngOf(id).toString());
+    if (!data) {
+        // Older Minecraft asset packs (e.g. 1.21.11) lack 26.x-only sprites such as friends/friends.png.
+        // Fall back to a transparent 16x16 placeholder instead of fatal-crashing the client.
+        falcon::log::warn("ui", "missing GUI sprite %s — using transparent fallback", pngOf(id).toString().c_str());
+        Image blank;
+        blank.width = 16;
+        blank.height = 16;
+        blank.rgba.assign(16u * 16u * 4u, 0u);
+        auto sprite = std::make_unique<Sprite>();
+        sprite->texture = Texture2D(blank, FilterMode::Nearest);
+        sprite->scaling.width = 16;
+        sprite->scaling.height = 16;
+        return *cache_.emplace(id, std::move(sprite)).first->second;
+    }
 
     auto sprite = std::make_unique<Sprite>();
     sprite->texture = Texture2D(data->image, FilterMode::Nearest);

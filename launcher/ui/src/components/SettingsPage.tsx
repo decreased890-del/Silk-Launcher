@@ -359,7 +359,7 @@ export function SettingsPage({ state }: { state: LauncherState }) {
               </div>
             </SettingRow>
             <SettingRow title="VERSION" description="Silk Launcher · Native C++20 Minecraft: Java Edition">
-              <span className="pill-tag">v1.7.0</span>
+              <span className="pill-tag">v1.7.1</span>
             </SettingRow>
             <SettingRow title="PLATFORM" description="Hardware-accelerated Liquid Glass UI + MJLauncher v8 Controls">
               <span className="pill-tag">{state.app.platform.toUpperCase()}</span>

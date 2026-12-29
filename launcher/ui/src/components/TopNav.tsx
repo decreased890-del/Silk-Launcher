@@ -75,46 +75,64 @@ export function TopNav({ page, onPage, account, accounts, running, platform, min
   }, [page, minimal]);
 
   return (
-    <header className="silk-topbar">
-      <button
-        type="button"
-        className="silk-brand-btn"
-        onClick={() => !minimal && onPage('home')}
-        aria-label="Silk Home"
-      >
-        <SilkWordmark size="md" />
-        {running && <span className="live-dot" title="Game running" />}
-      </button>
+    <header className="silk-header-stack">
+      <div className="silk-topbar">
+        <button
+          type="button"
+          className="silk-brand-btn"
+          onClick={() => !minimal && onPage('home')}
+          aria-label="Silk Home"
+        >
+          <SilkWordmark size="md" />
+          {running && <span className="live-dot" title="Game running" />}
+        </button>
 
-      {!minimal && (
-        <nav className="silk-glass-pill-nav" ref={navRef} aria-label="Main navigation">
-          <span
-            className={`nav-sliding-pill ${indicator.ready ? 'ready' : ''}`}
-            style={{
-              width: `${indicator.w}px`,
-              transform: `translate3d(${indicator.x}px, 0, 0)`,
-            }}
-            aria-hidden="true"
-          />
-          {NAV_ITEMS.map((item) => (
-            <button
-              key={item.id}
-              ref={(el) => {
-                btnRefs.current[item.id] = el;
+        {!minimal && (
+          <nav className="silk-glass-pill-nav" ref={navRef} aria-label="Main navigation">
+            <span
+              className={`nav-sliding-pill ${indicator.ready ? 'ready' : ''}`}
+              style={{
+                width: `${indicator.w}px`,
+                transform: `translate3d(${indicator.x}px, 0, 0)`,
               }}
-              type="button"
-              className={`silk-nav-item ${page === item.id ? 'active' : ''}`}
-              aria-current={page === item.id ? 'page' : undefined}
-              onClick={() => onPage(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </nav>
-      )}
+              aria-hidden="true"
+            />
+            {NAV_ITEMS.map((item) => (
+              <button
+                key={item.id}
+                ref={(el) => {
+                  btnRefs.current[item.id] = el;
+                }}
+                type="button"
+                className={`silk-nav-item ${page === item.id ? 'active' : ''}`}
+                aria-current={page === item.id ? 'page' : undefined}
+                onClick={() => onPage(item.id)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </nav>
+        )}
 
-      <div className="silk-topbar-right">
-        {!minimal && account && (
+        {!isAndroid && (
+          <div className="silk-topbar-right">
+            <div className="win-controls">
+              <button type="button" className="win-btn" aria-label="Minimize" onClick={() => void call('windowAction', { action: 'minimize' })}>
+                <Minus size={14} />
+              </button>
+              <button type="button" className="win-btn" aria-label="Maximize" onClick={() => void call('windowAction', { action: 'maximize' })}>
+                <WindowIcon size={13} />
+              </button>
+              <button type="button" className="win-btn close" aria-label="Close" onClick={() => void call('windowAction', { action: 'close' })}>
+                <Cross size={14} />
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {!minimal && account && (
+        <div className="silk-account-subbar">
           <div className="account-switcher" ref={popRef}>
             <button
               type="button"
@@ -122,8 +140,11 @@ export function TopNav({ page, onPage, account, accounts, running, platform, min
               onClick={() => setMenuOpen((o) => !o)}
               aria-expanded={menuOpen}
             >
-              <Avatar name={account.name} avatar={account.avatar} size={26} />
+              <Avatar name={account.name} avatar={account.avatar} size={24} />
               <span className="account-pill-name">{account.name}</span>
+              <span className={accountBadgeClass(account.type, account.offline)}>
+                {accountTypeLabel(account.type, account.offline)}
+              </span>
               <ChevronDown size={13} className="account-pill-caret" />
             </button>
 
@@ -206,22 +227,8 @@ export function TopNav({ page, onPage, account, accounts, running, platform, min
               </div>
             )}
           </div>
-        )}
-
-        {!isAndroid && (
-          <div className="win-controls">
-            <button type="button" className="win-btn" aria-label="Minimize" onClick={() => void call('windowAction', { action: 'minimize' })}>
-              <Minus size={14} />
-            </button>
-            <button type="button" className="win-btn" aria-label="Maximize" onClick={() => void call('windowAction', { action: 'maximize' })}>
-              <WindowIcon size={13} />
-            </button>
-            <button type="button" className="win-btn close" aria-label="Close" onClick={() => void call('windowAction', { action: 'close' })}>
-              <Cross size={14} />
-            </button>
-          </div>
-        )}
-      </div>
+        </div>
+      )}
     </header>
   );
 }
