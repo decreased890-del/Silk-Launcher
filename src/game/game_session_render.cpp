@@ -807,7 +807,7 @@ void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool ch
                 } else if (mobSim_ != nullptr) {
                     const auto eye = player_.eyePosition(partialTick_);
                     const auto look = Look{viewYaw(), player_.pitch}.forward();
-                    if (mobSim_->pick(eye, look, 3.0) >= 0) {
+                    if (mobSim_->pick(eye, look, creative() ? 5.0 : 3.0) >= 0) {
                         g.blitSprite("hud/crosshair_attack_indicator_full", guiWidth / 2 - 8, guiHeight / 2 - 7 + 16, 16, 16);
                     }
                 }
@@ -836,6 +836,22 @@ void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool ch
         const float fade = t < 1.0f ? t : (t < 2.0f ? 1.0f : std::max(0.0f, 3.0f - t));
         const auto alpha = static_cast<std::uint32_t>(std::lround(std::clamp(fade, 0.0f, 1.0f) * 255.0f));
         if (alpha > 0) g.fill(0, 0, guiWidth, guiHeight, alpha << 24);
+    }
+    // GameRenderer.renderItemActivationAnimation: Totem of Undying pop-up over the screen center.
+    if (totemPopTicks_ > 0 && resources_.readBytes(TextureManager::locationOf("item/totem_of_undying.png"))) {
+        const float f = (40.0f - static_cast<float>(totemPopTicks_) + static_cast<float>(partialTick_)) / 40.0f;
+        if (f >= 0.0f && f <= 1.0f) {
+            const float f2 = std::min(1.0f, std::pow(f, 1.5f) * 2.0f);
+            const float scale = (f < 0.1f) ? (0.4f + 0.6f * (f / 0.1f)) : (1.0f - std::max(0.0f, f - 0.15f) * 0.25f);
+            const int size = std::max(16, static_cast<int>(std::min(guiWidth, guiHeight) * 0.55f * scale * (1.0f - 0.15f * f2)));
+            const float sway = std::sin(f * 3.14159265f * 4.0f) * 14.0f * (1.0f - f);
+            const float lift = std::sin(f * 3.14159265f) * 12.0f;
+            const auto alpha = static_cast<std::uint32_t>(std::clamp((1.0f - std::max(0.0f, f - 0.6f) / 0.4f) * 255.0f, 0.0f, 255.0f));
+            const Texture2D& totem = g.textures().get("item/totem_of_undying.png");
+            const int tx = (guiWidth - size) / 2 + static_cast<int>(sway);
+            const int ty = (guiHeight - size) / 2 - static_cast<int>(lift);
+            if (alpha > 0) g.blit(totem, tx, ty, 0.0f, 0.0f, size, size, totem.width(), totem.height(), totem.width(), totem.height(), (alpha << 24) | 0xFFFFFFu);
+        }
     }
 }
 

@@ -548,12 +548,22 @@ void RemoteContainerScreen::drawTrades(GuiGraphics& g, int mouseX, int mouseY) {
         const net::TradeOffer& offer = menu_.offers[static_cast<std::size_t>(index)];
         const int x = leftPos_ + 5, y = topPos_ + 18 + i * 20;
         const bool over = tradeRowAt(mouseX, mouseY) == index;
-        g.fill(x, y, x + 88, y + 20, index == selectedTrade_ ? 0x60FFFFFFu : over ? 0x40FFFFFFu : 0x18FFFFFFu);
+        g.blitSprite(offer.outOfStock ? "widget/button_disabled" : (index == selectedTrade_ || over) ? "widget/button_highlighted" : "widget/button", x, y, 88, 20);
         // the price as the game works it out: the count, a share of it by the demand, and the special price of this player (TradeOffer.getCostA)
         ItemStack cost = offer.costA;
         const int share = std::max(0, static_cast<int>(std::floor(static_cast<float>(cost.count * offer.demand) * offer.priceMultiplier)));
         cost.count = std::clamp(cost.count + share + offer.specialPriceDiff, 1, std::max(1, cost.maxStackSize()));
-        drawItemStack(g, icons, cost, x + 5, y + 2);
+        if (cost.count < offer.costA.count) {
+            // MerchantScreen: show the original price struck through beside the discounted cost.
+            const std::string base = std::to_string(offer.costA.count);
+            const int bw = g.textWidth(base);
+            drawItemStack(g, icons, offer.costA, x + 5, y + 2);
+            g.fill(x + 21 - bw, y + 12, x + 22, y + 13, 0xFF555555u);
+            g.text(base, static_cast<float>(x + 21 - bw), static_cast<float>(y + 8), 0xFF888888u, true);
+            drawItemStack(g, icons, cost, x + 15, y + 2);
+        } else {
+            drawItemStack(g, icons, cost, x + 5, y + 2);
+        }
         if (!offer.costB.isEmpty()) drawItemStack(g, icons, offer.costB, x + 28, y + 2);
         g.blitSprite(offer.outOfStock ? "container/villager/trade_arrow_out_of_stock" : "container/villager/trade_arrow", x + 52, y + 6, 10, 9);
         drawItemStack(g, icons, offer.result, x + 68, y + 2);
@@ -683,8 +693,13 @@ void RemoteContainerScreen::drawBeaconPowers(GuiGraphics& g, int mouseX, int mou
             }
             if (over) tip.push_back({text("effect.minecraft." + power.id), allowed ? 0xFFFFFFFFu : 0xFF808080u});
         }
-        g.blitSprite("container/beacon/confirm", leftPos_ + 164, topPos_ + 107, 18, 18);
-        g.blitSprite("container/beacon/cancel", leftPos_ + 190, topPos_ + 107, 18, 18);
+        const bool canConfirm = menu_.slot(0).hasItem();
+        const bool overConfirm = mouseX >= leftPos_ + 164 && mouseX < leftPos_ + 186 && mouseY >= topPos_ + 107 && mouseY < topPos_ + 129;
+        const bool overCancel = mouseX >= leftPos_ + 190 && mouseX < leftPos_ + 212 && mouseY >= topPos_ + 107 && mouseY < topPos_ + 129;
+        g.blitSprite(!canConfirm ? "container/beacon/button_disabled" : overConfirm ? "container/beacon/button_highlighted" : "container/beacon/button", leftPos_ + 164, topPos_ + 107, 22, 22);
+        g.blitSprite("container/beacon/confirm", leftPos_ + 166, topPos_ + 109, 18, 18);
+        g.blitSprite(overCancel ? "container/beacon/button_highlighted" : "container/beacon/button", leftPos_ + 190, topPos_ + 107, 22, 22);
+        g.blitSprite("container/beacon/cancel", leftPos_ + 192, topPos_ + 109, 18, 18);
     }
     if (!tip.empty()) g.setItemTooltip(tip, mouseX, mouseY);
 }

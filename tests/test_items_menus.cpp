@@ -1177,7 +1177,7 @@ void test_anvil() {
         worked.damage = 800;
         worked.workPenalty = 7;
         AnvilResult r = createAnvilResult(worked, ItemStack(), "Rock", "Diamond Pickaxe", nullptr, materials.get());
-        CHECK(r.cost == 1 + 7 && r.result.workPenalty == 15);
+        CHECK(r.cost == 1 + 7 && r.result.workPenalty == 7);  // vanilla: rename-only does not increase prior work penalty
         ItemStack sacrifice = S("diamond_pickaxe");
         sacrifice.damage = 800;
         sacrifice.workPenalty = 3;

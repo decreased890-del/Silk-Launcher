@@ -473,10 +473,10 @@ void GameSession::breakThrowable(const LocalPotion& shot) {
                 player_.vx += (dx / distance) * 0.55 * falloff;
                 player_.vz += (dz / distance) * 0.55 * falloff;
             }
-            // Launch high cleanly (vertical impulse ~1.05 yields ~7.5 block arc — true vanilla Wind Charge Mace jump!)
+            // Launch high cleanly (vertical impulse ~1.05 yields ~7.5 block arc)
             player_.vy = std::max(player_.vy * 0.25, 0.0) + 1.05 * falloff;
             player_.onGround = false;
-            player_.fallDistance = 0.0;
+            if (player_.y >= shot.y) player_.fallDistance = 0.0;
         }
         falcon::log::line("a wind charge burst at %.2f %.2f %.2f\n", shot.x, shot.y, shot.z);  // (a test aid)
         return;

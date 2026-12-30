@@ -199,6 +199,17 @@ std::string rewriteUnsizedArrayConstructors(const std::string& text) {
     std::size_t i = 0;
     const std::size_t n = text.size();
     while (i < n) {
+        if (i + 1 < n && text[i] == '/' && text[i + 1] == '/') {
+            while (i < n && text[i] != '\n') out += text[i++];
+            continue;
+        }
+        if (i + 1 < n && text[i] == '/' && text[i + 1] == '*') {
+            const std::size_t close = text.find("*/", i + 2);
+            const std::size_t stop = close == std::string::npos ? n : close + 2;
+            out.append(text, i, stop - i);
+            i = stop;
+            continue;
+        }
         // Look for `[](` preceded by an identifier (type name)
         if (i + 2 < n && text[i] == '[' && text[i + 1] == ']' && text[i + 2] == '(' &&
             !out.empty() && (std::isalnum(static_cast<unsigned char>(out.back())) || out.back() == '_')) {
@@ -239,6 +250,508 @@ std::string rewriteUnsizedArrayConstructors(const std::string& text) {
             }
         }
         out += text[i++];
+    }
+    return out;
+}
+
+bool isGlslIdentStart(char c) {
+    return std::isalpha(static_cast<unsigned char>(c)) != 0 || c == '_';
+}
+
+bool isGlslIdentChar(char c) {
+    return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_';
+}
+
+bool isGlslBuiltinType(const std::string& name) {
+    static const char* const kTypes[] = {
+        "float", "int", "uint", "bool",
+        "vec2", "vec3", "vec4",
+        "ivec2", "ivec3", "ivec4",
+        "uvec2", "uvec3", "uvec4",
+        "bvec2", "bvec3", "bvec4",
+        "mat2", "mat3", "mat4",
+        "mat2x2", "mat2x3", "mat2x4",
+        "mat3x2", "mat3x3", "mat3x4",
+        "mat4x2", "mat4x3", "mat4x4",
+    };
+    for (const char* t : kTypes) {
+        if (name == t) return true;
+    }
+    return false;
+}
+
+std::string trimGlsl(const std::string& s) {
+    const std::size_t a = s.find_first_not_of(" \t\r\n");
+    if (a == std::string::npos) return {};
+    const std::size_t b = s.find_last_not_of(" \t\r\n");
+    return s.substr(a, b - a + 1);
+}
+
+struct GlslToken {
+    enum Kind { Ident, Number, Punct };
+    Kind kind;
+    std::string text;
+    std::size_t start;
+    std::size_t end;
+};
+
+std::vector<GlslToken> tokenizeGlsl(const std::string& s) {
+    std::vector<GlslToken> tokens;
+    std::size_t i = 0;
+    const std::size_t n = s.size();
+    while (i < n) {
+        const char c = s[i];
+        if (std::isspace(static_cast<unsigned char>(c)) != 0) {
+            ++i;
+            continue;
+        }
+        if (i + 1 < n && c == '/' && s[i + 1] == '/') {
+            while (i < n && s[i] != '\n') ++i;
+            continue;
+        }
+        if (i + 1 < n && c == '/' && s[i + 1] == '*') {
+            const std::size_t close = s.find("*/", i + 2);
+            i = close == std::string::npos ? n : close + 2;
+            continue;
+        }
+        if (isGlslIdentStart(c)) {
+            const std::size_t start = i;
+            while (i < n && isGlslIdentChar(s[i])) ++i;
+            tokens.push_back({GlslToken::Ident, s.substr(start, i - start), start, i});
+            continue;
+        }
+        if (std::isdigit(static_cast<unsigned char>(c)) != 0 || (c == '.' && i + 1 < n && std::isdigit(static_cast<unsigned char>(s[i + 1])) != 0)) {
+            const std::size_t start = i;
+            if (c == '0' && i + 1 < n && (s[i + 1] == 'x' || s[i + 1] == 'X')) {
+                i += 2;
+                while (i < n && std::isxdigit(static_cast<unsigned char>(s[i])) != 0) ++i;
+            } else {
+                while (i < n && (std::isdigit(static_cast<unsigned char>(s[i])) != 0 || s[i] == '.')) ++i;
+                if (i < n && (s[i] == 'e' || s[i] == 'E')) {
+                    ++i;
+                    if (i < n && (s[i] == '+' || s[i] == '-')) ++i;
+                    while (i < n && std::isdigit(static_cast<unsigned char>(s[i])) != 0) ++i;
+                }
+            }
+            while (i < n && (s[i] == 'u' || s[i] == 'U' || s[i] == 'f' || s[i] == 'F' || s[i] == 'l' || s[i] == 'L')) ++i;
+            tokens.push_back({GlslToken::Number, s.substr(start, i - start), start, i});
+            continue;
+        }
+        tokens.push_back({GlslToken::Punct, std::string(1, c), i, i + 1});
+        ++i;
+    }
+    return tokens;
+}
+
+bool isGles3ConstantExpr(const std::string& expr, const std::vector<std::string>& constNames,
+                         const std::vector<std::string>& structTypes) {
+    const auto isKnown = [](const std::vector<std::string>& list, const std::string& name) {
+        for (const std::string& item : list) {
+            if (item == name) return true;
+        }
+        return false;
+    };
+    const std::vector<GlslToken> toks = tokenizeGlsl(expr);
+    if (toks.empty()) return false;
+    for (std::size_t i = 0; i < toks.size(); ++i) {
+        const GlslToken& t = toks[i];
+        if (t.kind != GlslToken::Ident) continue;
+        // Swizzle / struct member access (e.g. `.xyz`, `.r`)
+        if (i > 0 && toks[i - 1].kind == GlslToken::Punct && toks[i - 1].text == ".") continue;
+        if (t.text == "true" || t.text == "false") continue;
+        const bool isType = isGlslBuiltinType(t.text) || isKnown(structTypes, t.text);
+        const bool followedByParen = i + 1 < toks.size() && toks[i + 1].kind == GlslToken::Punct && toks[i + 1].text == "(";
+        bool followedByArrayCtor = false;
+        if (isType && i + 1 < toks.size() && toks[i + 1].kind == GlslToken::Punct && toks[i + 1].text == "[") {
+            int depth = 1;
+            std::size_t j = i + 2;
+            while (j < toks.size() && depth > 0) {
+                if (toks[j].kind == GlslToken::Punct && toks[j].text == "[") ++depth;
+                else if (toks[j].kind == GlslToken::Punct && toks[j].text == "]") --depth;
+                ++j;
+            }
+            if (depth == 0 && j < toks.size() && toks[j].kind == GlslToken::Punct && toks[j].text == "(") {
+                followedByArrayCtor = true;
+            }
+        }
+        if (followedByParen || followedByArrayCtor) {
+            // In GLSL ES 3.00 strict drivers (Mali), only type/array constructors are guaranteed
+            // constant expressions; built-in math functions (sin, pow, radians, normalize...) fail S0012.
+            if (!isType) return false;
+            continue;
+        }
+        if (!isKnown(constNames, t.text)) return false;
+    }
+    return true;
+}
+
+std::string hoistNonConstGlobalInitializers(const std::string& text) {
+    // GLSL ES 3.00 (notably Mali S0012) requires every global variable initializer — even non-const ones
+    // like `vec2 view = vec2(viewWidth, viewHeight);` or `const float k = pow(2.0, 2.2);` — to be a pure
+    // constant expression. Move any non-constant global initializers to the very top of `void main()`.
+    std::string out;
+    out.reserve(text.size() + 256);
+    std::string mainInits;
+    std::vector<std::string> constNames;
+    std::vector<std::string> structTypes;
+    std::size_t lastMainOpenBrace = std::string::npos;
+
+    const auto containsStr = [](const std::vector<std::string>& list, const std::string& v) {
+        for (const std::string& s : list) {
+            if (s == v) return true;
+        }
+        return false;
+    };
+    const auto isSkipQualifier = [](const std::string& w) {
+        return w == "uniform" || w == "in" || w == "out" || w == "attribute" || w == "varying" ||
+               w == "buffer" || w == "shared" || w == "precision" || w == "subroutine" ||
+               w == "struct" || w == "layout";
+    };
+    const auto isVarQualifier = [](const std::string& w) {
+        return w == "const" || w == "highp" || w == "mediump" || w == "lowp" ||
+               w == "flat" || w == "smooth" || w == "centroid" || w == "invariant";
+    };
+
+    const auto skipBalanced = [&](std::size_t pos, char openC, char closeC) -> std::size_t {
+        int depth = 0;
+        const std::size_t n = text.size();
+        while (pos < n) {
+            if (pos + 1 < n && text[pos] == '/' && text[pos + 1] == '/') {
+                while (pos < n && text[pos] != '\n') ++pos;
+                continue;
+            }
+            if (pos + 1 < n && text[pos] == '/' && text[pos + 1] == '*') {
+                const std::size_t close = text.find("*/", pos + 2);
+                pos = close == std::string::npos ? n : close + 2;
+                continue;
+            }
+            if (text[pos] == openC) ++depth;
+            else if (text[pos] == closeC) {
+                --depth;
+                if (depth == 0) return pos + 1;
+            }
+            ++pos;
+        }
+        return n;
+    };
+
+    std::size_t i = 0;
+    const std::size_t n = text.size();
+    while (i < n) {
+        const char c = text[i];
+        if (std::isspace(static_cast<unsigned char>(c)) != 0) {
+            out += c;
+            ++i;
+            continue;
+        }
+        if (i + 1 < n && c == '/' && text[i + 1] == '/') {
+            while (i < n && text[i] != '\n') out += text[i++];
+            continue;
+        }
+        if (i + 1 < n && c == '/' && text[i + 1] == '*') {
+            const std::size_t close = text.find("*/", i + 2);
+            const std::size_t stop = close == std::string::npos ? n : close + 2;
+            out.append(text, i, stop - i);
+            i = stop;
+            continue;
+        }
+        if (c == '#') {
+            while (i < n) {
+                if (text[i] == '\\' && i + 1 < n && text[i + 1] == '\n') {
+                    out += "\\\n";
+                    i += 2;
+                    continue;
+                }
+                if (text[i] == '\\' && i + 2 < n && text[i + 1] == '\r' && text[i + 2] == '\n') {
+                    out += "\\\r\n";
+                    i += 3;
+                    continue;
+                }
+                out += text[i];
+                if (text[i] == '\n') {
+                    ++i;
+                    break;
+                }
+                ++i;
+            }
+            continue;
+        }
+
+        // Top-level declaration or function definition: scan to `;` or `{` at depth 0.
+        const std::size_t start = i;
+        int parenDepth = 0, bracketDepth = 0;
+        std::size_t pos = i;
+        char term = '\0';
+        while (pos < n) {
+            if (pos + 1 < n && text[pos] == '/' && text[pos + 1] == '/') {
+                while (pos < n && text[pos] != '\n') ++pos;
+                continue;
+            }
+            if (pos + 1 < n && text[pos] == '/' && text[pos + 1] == '*') {
+                const std::size_t close = text.find("*/", pos + 2);
+                pos = close == std::string::npos ? n : close + 2;
+                continue;
+            }
+            if (text[pos] == '#') {
+                while (pos < n && text[pos] != '\n') ++pos;
+                continue;
+            }
+            const char ch = text[pos];
+            if (ch == '(') ++parenDepth;
+            else if (ch == ')' && parenDepth > 0) --parenDepth;
+            else if (ch == '[') ++bracketDepth;
+            else if (ch == ']' && bracketDepth > 0) --bracketDepth;
+            else if (parenDepth == 0 && bracketDepth == 0 && (ch == ';' || ch == '{')) {
+                term = ch;
+                break;
+            }
+            ++pos;
+        }
+
+        if (term == '{') {
+            const std::string header = text.substr(start, pos - start);
+            const std::vector<GlslToken> htoks = tokenizeGlsl(header);
+            // Record struct type names so struct constructors can be recognized.
+            if (!htoks.empty() && htoks[0].kind == GlslToken::Ident && htoks[0].text == "struct" &&
+                htoks.size() >= 2 && htoks[1].kind == GlslToken::Ident) {
+                if (!containsStr(structTypes, htoks[1].text)) structTypes.push_back(htoks[1].text);
+            }
+            const std::size_t afterBrace = skipBalanced(pos, '{', '}');
+            // Detect `void main(...) { ... }` definition.
+            bool isMainDef = false;
+            if (htoks.size() >= 4 && htoks[0].kind == GlslToken::Ident && htoks[0].text == "void" &&
+                htoks[1].kind == GlslToken::Ident && htoks[1].text == "main" &&
+                htoks[2].kind == GlslToken::Punct && htoks[2].text == "(") {
+                isMainDef = true;
+            }
+            out.append(text, start, pos - start);
+            const std::size_t openOut = out.size();
+            out.append(text, pos, afterBrace - pos);
+            if (isMainDef) lastMainOpenBrace = openOut;
+            i = afterBrace;
+            continue;
+        }
+
+        if (term == ';') {
+            const std::string stmt = text.substr(start, pos - start);
+            const std::vector<GlslToken> toks = tokenizeGlsl(stmt);
+            bool skip = toks.empty();
+            bool isConst = false;
+            bool hasTopEq = false;
+            bool hasParenBeforeEq = false;
+            int d = 0;
+            for (const GlslToken& t : toks) {
+                if (t.kind == GlslToken::Punct) {
+                    if (t.text == "(" || t.text == "[") ++d;
+                    else if ((t.text == ")" || t.text == "]") && d > 0) --d;
+                    else if (d == 0 && t.text == "=") hasTopEq = true;
+                    if (t.text == "(" && !hasTopEq) hasParenBeforeEq = true;
+                } else if (t.kind == GlslToken::Ident && d == 0 && !hasTopEq) {
+                    if (isSkipQualifier(t.text)) {
+                        skip = true;
+                        break;
+                    }
+                    if (t.text == "const") isConst = true;
+                }
+            }
+            if (skip || !hasTopEq || hasParenBeforeEq) {
+                out.append(text, start, pos + 1 - start);
+                i = pos + 1;
+                continue;
+            }
+
+            // Parse qualifiers and type name.
+            std::size_t ti = 0;
+            std::string qualsKeep, qualsNoConst;
+            while (ti < toks.size() && toks[ti].kind == GlslToken::Ident && isVarQualifier(toks[ti].text)) {
+                qualsKeep += toks[ti].text + " ";
+                if (toks[ti].text != "const") qualsNoConst += toks[ti].text + " ";
+                ++ti;
+            }
+            if (ti >= toks.size() || toks[ti].kind != GlslToken::Ident) {
+                out.append(text, start, pos + 1 - start);
+                i = pos + 1;
+                continue;
+            }
+            const std::string typeName = toks[ti].text;
+            const std::size_t typeEnd = toks[ti].end;
+            ++ti;
+            std::string typeArray;
+            if (ti < toks.size() && toks[ti].kind == GlslToken::Punct && toks[ti].text == "[") {
+                const std::size_t arrStart = toks[ti].start;
+                int bd = 1;
+                ++ti;
+                while (ti < toks.size() && bd > 0) {
+                    if (toks[ti].kind == GlslToken::Punct && toks[ti].text == "[") ++bd;
+                    else if (toks[ti].kind == GlslToken::Punct && toks[ti].text == "]") --bd;
+                    ++ti;
+                }
+                if (bd != 0) {
+                    out.append(text, start, pos + 1 - start);
+                    i = pos + 1;
+                    continue;
+                }
+                typeArray = trimGlsl(stmt.substr(arrStart, toks[ti - 1].end - arrStart));
+            }
+            (void)typeEnd;
+
+            struct Decl {
+                std::string name;
+                std::string arraySuffix;
+                bool hasInit = false;
+                std::string initExpr;
+                bool initIsConst = false;
+            };
+            std::vector<Decl> decls;
+            bool parseOk = true;
+            while (ti < toks.size()) {
+                if (toks[ti].kind != GlslToken::Ident) {
+                    parseOk = false;
+                    break;
+                }
+                Decl decl;
+                decl.name = toks[ti].text;
+                ++ti;
+                while (ti < toks.size() && toks[ti].kind == GlslToken::Punct && toks[ti].text == "[") {
+                    const std::size_t aStart = toks[ti].start;
+                    int bd = 1;
+                    ++ti;
+                    while (ti < toks.size() && bd > 0) {
+                        if (toks[ti].kind == GlslToken::Punct && toks[ti].text == "[") ++bd;
+                        else if (toks[ti].kind == GlslToken::Punct && toks[ti].text == "]") --bd;
+                        ++ti;
+                    }
+                    if (bd != 0) {
+                        parseOk = false;
+                        break;
+                    }
+                    decl.arraySuffix += trimGlsl(stmt.substr(aStart, toks[ti - 1].end - aStart));
+                }
+                if (!parseOk) break;
+                if (ti < toks.size() && toks[ti].kind == GlslToken::Punct && toks[ti].text == "=") {
+                    decl.hasInit = true;
+                    ++ti;
+                    if (ti >= toks.size()) {
+                        parseOk = false;
+                        break;
+                    }
+                    const std::size_t exprStart = toks[ti].start;
+                    int ed = 0;
+                    while (ti < toks.size()) {
+                        if (toks[ti].kind == GlslToken::Punct) {
+                            if (toks[ti].text == "(" || toks[ti].text == "[" || toks[ti].text == "{") ++ed;
+                            else if ((toks[ti].text == ")" || toks[ti].text == "]" || toks[ti].text == "}") && ed > 0) --ed;
+                            else if (ed == 0 && toks[ti].text == ",") break;
+                        }
+                        ++ti;
+                    }
+                    decl.initExpr = trimGlsl(stmt.substr(exprStart, toks[ti - 1].end - exprStart));
+                    decl.initIsConst = isGles3ConstantExpr(decl.initExpr, constNames, structTypes);
+                }
+                decls.push_back(std::move(decl));
+                if (ti < toks.size()) {
+                    if (toks[ti].kind == GlslToken::Punct && toks[ti].text == ",") {
+                        ++ti;
+                        continue;
+                    }
+                    parseOk = false;
+                    break;
+                }
+            }
+
+            if (!parseOk || decls.empty()) {
+                out.append(text, start, pos + 1 - start);
+                i = pos + 1;
+                continue;
+            }
+
+            bool anyHoisted = false;
+            for (const Decl& decl : decls) {
+                if (decl.hasInit && !decl.initIsConst) anyHoisted = true;
+            }
+            if (!anyHoisted) {
+                if (isConst) {
+                    for (const Decl& decl : decls) {
+                        if (decl.hasInit && !containsStr(constNames, decl.name)) constNames.push_back(decl.name);
+                    }
+                }
+                out.append(text, start, pos + 1 - start);
+                i = pos + 1;
+                continue;
+            }
+
+            for (const Decl& decl : decls) {
+                if (decl.hasInit && decl.initIsConst) {
+                    out += qualsKeep + typeName + typeArray + " " + decl.name + decl.arraySuffix + " = " + decl.initExpr + ";\n";
+                    if (isConst && !containsStr(constNames, decl.name)) constNames.push_back(decl.name);
+                } else if (!decl.hasInit) {
+                    out += qualsNoConst + typeName + typeArray + " " + decl.name + decl.arraySuffix + ";\n";
+                } else {
+                    std::string suffix = decl.arraySuffix;
+                    // For array constructors (`T[N](e0, e1, ...)`), emit element-wise assignments for maximum ES 3.00 portability.
+                    bool splitArray = false;
+                    std::vector<std::string> elems;
+                    std::string ctorSize;
+                    if (!typeArray.empty() || !suffix.empty()) {
+                        const std::vector<GlslToken> et = tokenizeGlsl(decl.initExpr);
+                        if (et.size() >= 5 && et[0].kind == GlslToken::Ident && et[0].text == typeName &&
+                            et[1].kind == GlslToken::Punct && et[1].text == "[") {
+                            std::size_t k = 2;
+                            int bd = 1;
+                            const std::size_t sStart = et[1].start;
+                            while (k < et.size() && bd > 0) {
+                                if (et[k].kind == GlslToken::Punct && et[k].text == "[") ++bd;
+                                else if (et[k].kind == GlslToken::Punct && et[k].text == "]") --bd;
+                                ++k;
+                            }
+                            if (bd == 0 && k < et.size() && et[k].kind == GlslToken::Punct && et[k].text == "(") {
+                                ctorSize = trimGlsl(decl.initExpr.substr(sStart, et[k - 1].end - sStart));
+                                std::size_t eStart = et[k].end;
+                                int pd = 1;
+                                ++k;
+                                while (k < et.size() && pd > 0) {
+                                    if (et[k].kind == GlslToken::Punct) {
+                                        if (et[k].text == "(" || et[k].text == "[" || et[k].text == "{") ++pd;
+                                        else if (et[k].text == ")" || et[k].text == "]" || et[k].text == "}") {
+                                            --pd;
+                                            if (pd == 0) {
+                                                const std::string item = trimGlsl(decl.initExpr.substr(eStart, et[k].start - eStart));
+                                                if (!item.empty()) elems.push_back(item);
+                                                ++k;
+                                                break;
+                                            }
+                                        } else if (pd == 1 && et[k].text == ",") {
+                                            elems.push_back(trimGlsl(decl.initExpr.substr(eStart, et[k].start - eStart)));
+                                            eStart = et[k].end;
+                                        }
+                                    }
+                                    ++k;
+                                }
+                                if (pd == 0 && k == et.size() && !elems.empty()) splitArray = true;
+                            }
+                        }
+                    }
+                    if (suffix == "[]" && !ctorSize.empty()) suffix = ctorSize;
+                    out += qualsNoConst + typeName + typeArray + " " + decl.name + suffix + ";\n";
+                    if (splitArray) {
+                        for (std::size_t idx = 0; idx < elems.size(); ++idx) {
+                            mainInits += "    " + decl.name + "[" + std::to_string(idx) + "] = " + elems[idx] + ";\n";
+                        }
+                    } else {
+                        mainInits += "    " + decl.name + " = " + decl.initExpr + ";\n";
+                    }
+                }
+            }
+            i = pos + 1;
+            continue;
+        }
+
+        out.append(text, start, n - start);
+        break;
+    }
+
+    if (!mainInits.empty() && lastMainOpenBrace != std::string::npos) {
+        out.insert(lastMainOpenBrace + 1, "\n" + mainInits);
     }
     return out;
 }
@@ -372,7 +885,7 @@ std::string adaptShaderPackTo300Es(const std::string& source, bool isVertex) {
 
             // Replace desktop `gl_ClipDistance` assignments in vertex shaders if present
             if (isVertex && line.find("gl_ClipDistance") != std::string::npos) {
-                out += "// stripped gl_ClipDistance for GLES3\n";
+                out += "; // stripped gl_ClipDistance for GLES3\n";
                 pos = end == std::string::npos ? source.size() : end + 1;
                 continue;
             }
@@ -383,7 +896,7 @@ std::string adaptShaderPackTo300Es(const std::string& source, bool isVertex) {
 
         pos = end == std::string::npos ? source.size() : end + 1;
     }
-    return rewriteUnsizedArrayConstructors(out);
+    return hoistNonConstGlobalInitializers(rewriteUnsizedArrayConstructors(out));
 }
 
 }  // namespace

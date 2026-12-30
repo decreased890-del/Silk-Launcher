@@ -3,7 +3,7 @@
 
 void test_client_identity() {
     falcon::Client client{falcon::ClientOptions{}};
-    CHECK(client.name() == "Falcon");
+    CHECK(client.name() == "Silk");
     CHECK(!client.version().empty());
 }
 

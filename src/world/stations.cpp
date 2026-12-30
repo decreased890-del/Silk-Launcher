@@ -393,12 +393,26 @@ std::string withBannerPattern(const std::string& components, const std::string& 
 }
 
 std::string withTrim(const std::string& components, const std::string& pattern, const std::string& material) {
-    const std::string trim = "{trim:{material:\"" + material + "\",pattern:\"" + pattern + "\"}}";
+    const std::string trimField = "trim:{material:\"" + material + "\",pattern:\"" + pattern + "\"}";
     std::string rest = components;
     if (!rest.empty() && rest.front() == '{') rest.erase(rest.begin());
     if (!rest.empty() && rest.back() == '}') rest.pop_back();
-    if (rest.find("trim:") != std::string::npos) return components;  // (a trim of its own is not replaced: the game keeps the first)
-    return "{" + (rest.empty() ? std::string() : rest + ",") + trim.substr(1);
+    // Vanilla 1.20+: applying a new smithing trim replaces an existing trim component.
+    if (const std::size_t pos = rest.find("trim:{"); pos != std::string::npos) {
+        int depth = 0;
+        std::size_t end = pos + 5;
+        for (; end < rest.size(); ++end) {
+            if (rest[end] == '{') ++depth;
+            else if (rest[end] == '}') {
+                if (--depth == 0) { ++end; break; }
+            }
+        }
+        std::size_t eraseFrom = pos;
+        if (end < rest.size() && rest[end] == ',') ++end;
+        else if (eraseFrom > 0 && rest[eraseFrom - 1] == ',') --eraseFrom;
+        rest.erase(eraseFrom, end - eraseFrom);
+    }
+    return "{" + (rest.empty() ? std::string() : rest + ",") + trimField + "}";
 }
 
 std::optional<LoomResult> loomResult(const ItemStack& banner, const ItemStack& dye, const BannerPattern& pattern, const ItemRegistry& items) {

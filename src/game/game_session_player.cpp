@@ -105,6 +105,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
             ItemStack& stack = inventory_.item(slot);
             if (stack.popTime > 0) --stack.popTime;
         }
+        if (totemPopTicks_ > 0) --totemPopTicks_;
         if (spectateId_ >= 0) {  // /spectate: the camera rides on the mob, as SpectatorCamera's follow does
             const Mob* watched = mobSim_ ? mobSim_->find(spectateId_) : nullptr;
             if (watched == nullptr || watched->dead()) {
@@ -782,9 +783,17 @@ bool GameSession::useTotem() {
         vitals_.health = 1.0f;
         while (!effects_.empty()) removeEffect(std::string(effects_.front().id));
         burnTicks_ = 0;
+        airSupply_ = 300;
+        player_.freezeTime = 0;
         addEffect("regeneration", 900, 1);
         addEffect("absorption", 100, 1);
         addEffect("fire_resistance", 800, 0);
+        for (int i = 0; i < 16; ++i) {
+            particles_.spawnNamed("totem_of_undying", player_.x + (randomFloat() - 0.5) * 0.8, player_.y + 1.0 + randomFloat() * 0.6,
+                                  player_.z + (randomFloat() - 0.5) * 0.8, (randomFloat() - 0.5) * 0.25, 0.1 + randomFloat() * 0.2,
+                                  (randomFloat() - 0.5) * 0.25);
+        }
+        totemPopTicks_ = 40;
         playWorldSound("item.totem.use", SoundSource::Players, 1.0f, 1.0f);
         return true;
     }
@@ -978,7 +987,7 @@ void GameSession::tickHealth() {
     if (shieldDisabled_ > 0) --shieldDisabled_;  // (Player.disableShield's five seconds, which run whether or not a shield is held)
     std::erase_if(cooldowns_, [](auto& entry) { return --entry.second.left <= 0; });  // (ItemCooldowns.tick)
     if (!survivalBars() || dead_ || remote_) return;  // (on a server the health is what it says)
-    if (exhaustion_ > 4.0f) {
+    if (exhaustion_ >= 4.0f) {
         exhaustion_ -= 4.0f;
         if (vitals_.saturation > 0.0f) vitals_.saturation = std::max(vitals_.saturation - 1.0f, 0.0f);
         else if (difficulty_ != 0) vitals_.food = std::max(vitals_.food - 1, 0);

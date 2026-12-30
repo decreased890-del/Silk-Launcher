@@ -540,6 +540,15 @@ void GameSession::drawBossBars(GuiGraphics& g, int guiWidth, int guiHeight) {
             g.blitSprite(bossBarProgressSprite(bar.color), slot.x, slot.y, slot.width, slot.height);
             g.popScissor();
         }
+        // Vanilla BossHealthOverlay notched segments (6, 10, 12, or 20 divisions).
+        const int notches = bar.style == BossBarStyle::Notched6 ? 6
+                          : bar.style == BossBarStyle::Notched10 ? 10
+                          : bar.style == BossBarStyle::Notched12 ? 12
+                          : bar.style == BossBarStyle::Notched20 ? 20 : 0;
+        for (int n = 1; n < notches; ++n) {
+            const int nx = slot.x + slot.width * n / notches;
+            g.fill(nx, slot.y, nx + 1, slot.y + slot.height, 0x99000000u);
+        }
     }
 }
 

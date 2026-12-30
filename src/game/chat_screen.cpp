@@ -386,9 +386,10 @@ void ChatScreen::render(GuiGraphics& g, int mouseX, int mouseY, const FrameTime&
         }
     }
 
-    // The input box across the bottom, with the typed text and a blinking caret.
+    // The input box across the bottom, with the typed text and a blinking caret (respects textBackgroundOpacity).
     const int boxTop = height_ - 14;
-    g.fill(2, boxTop, width_ - 2, height_ - 2, 0x80000000u);
+    const auto boxAlpha = static_cast<std::uint32_t>(std::clamp(static_cast<int>(std::lround(services_.options.textBackgroundOpacity * 255.0)), 0, 255));
+    g.fill(2, boxTop, width_ - 2, height_ - 2, boxAlpha << 24);
     const std::string before = encodeUtf8(input_.substr(0, cursor_));
     const float textY = static_cast<float>(height_ - 12);
     {  // (the colour runs of a command: arguments in turn, what is not understood in red)

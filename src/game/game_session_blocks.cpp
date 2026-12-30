@@ -81,7 +81,10 @@ GameSession::Blow GameSession::blowDamage() {
     Blow blow;
     // MobEffects.DAMAGE_BOOST puts +3 on the ATTACK_DAMAGE attribute a level (the "effect.strength" modifier): it is part of the base the cooldown scales.
     const float base = (held.isEmpty() ? 1.0f : held.type().attackDamage()) + effectAttackDamageBonus(effectAmplifier("strength"));
-    const float speed = held.isEmpty() ? 4.0f : held.type().attackSpeed();
+    const float baseSpeed = held.isEmpty() ? 4.0f : held.type().attackSpeed();
+    const float hasteMult = 1.0f + 0.1f * static_cast<float>(effectAmplifier("haste") + 1);
+    const float fatigueMult = 1.0f - 0.1f * static_cast<float>(effectAmplifier("mining_fatigue") + 1);
+    const float speed = std::max(0.1f, baseSpeed * hasteMult * fatigueMult);
     blow.strength = std::clamp((static_cast<float>(sinceAttack_) + 0.5f) / (20.0f / speed), 0.0f, 1.0f);
     blow.damage = base * (0.2f + blow.strength * blow.strength * 0.8f);
     blow.crit = blow.strength > 0.9f && player_.fallDistance > 0.0 && !player_.onGround && !player_.inWater && !player_.sprinting &&
@@ -275,7 +278,10 @@ void GameSession::attackMob(int id) {
 // The attack indicator and the damage of a hit are both this.
 float GameSession::attackStrengthScale() {
     const ItemStack& held = inventory_.selectedItem();
-    const float speed = held.isEmpty() ? 4.0f : held.type().attackSpeed();
+    const float baseSpeed = held.isEmpty() ? 4.0f : held.type().attackSpeed();
+    const float hasteMult = 1.0f + 0.1f * static_cast<float>(effectAmplifier("haste") + 1);
+    const float fatigueMult = 1.0f - 0.1f * static_cast<float>(effectAmplifier("mining_fatigue") + 1);
+    const float speed = std::max(0.1f, baseSpeed * hasteMult * fatigueMult);
     return std::clamp((static_cast<float>(sinceAttack_) + static_cast<float>(partialTick_)) / (20.0f / speed), 0.0f, 1.0f);
 }
 
@@ -574,13 +580,14 @@ void GameSession::interact(double dt, bool active) {
     if (sleeping_) return;
     const auto look = Look{player_.yaw, player_.pitch}.forward();
     const std::array<double, 3> eye = player_.eyePosition(partialTick_);
-    target_ = raycastBlocks(renderer_.level(), eye, look, kReach);
+    const double blockReach = creative() ? kReach : 4.5;
+    target_ = raycastBlocks(renderer_.level(), eye, look, blockReach);
     // End portal frames have a raised outline. If a stale or minimal outline table omitted that shape, the normal ray
     // would miss the frame and the EnderEyeItem fallback would launch the eye. A frame-specific cell probe keeps the
     // interaction reliable without changing how any other block is aimed at.
     const bool holdingEye = inventory_.selectedItem().type().name == "ender_eye" || inventory_.offhand().type().name == "ender_eye";
     if (holdingEye) {
-        const double probeLimit = target_ ? std::min(kReach, target_->distance + 0.05) : kReach;
+        const double probeLimit = target_ ? std::min(blockReach, target_->distance + 0.05) : blockReach;
         for (double distance = 0.0; distance <= probeLimit; distance += 0.025) {
             const int bx = static_cast<int>(std::floor(eye[0] + look[0] * distance));
             const int by = static_cast<int>(std::floor(eye[1] + look[1] * distance));
@@ -762,7 +769,7 @@ void GameSession::interact(double dt, bool active) {
                 const net::RemotePlayer& thing = found->second;
                 const double hx = eye[0] + look[0] * distance, hy = eye[1] + look[1] * distance, hz = eye[2] + look[2] * distance;
                 const double px = thing.xo + (thing.x - thing.xo) * partialTick_, py = thing.yo + (thing.y - thing.yo) * partialTick_, pz = thing.zo + (thing.z - thing.zo) * partialTick_;
-                remote_->sendInteract(entity, hx - px, hy - py, hz - pz, player_.sneaking);
+                remote_->sendInteract(entity, hx - px, hy - py, hz - pz, player_.sneaking, useOffHand ? 1 : 0);
                 swingArm();
                 placeCooldown_ = kPlaceDelay;
                 return;  // (the server's answer is the whole of it: no item is used on what is behind)
@@ -894,7 +901,8 @@ void GameSession::interact(double dt, bool active) {
     }
     if (usingItem_) return;  // (with something being used, nothing is dug, hit or put down)
     if (attack && freshPress && !target_ && breakCooldown_ <= 0.0) {  // a click at the air swings once and starts the attack cooldown over (a miss counts as an attack); holding the button does not swing again and again
-        breakCooldown_ = kRepeatDelay;
+        // Minecraft.startAttack: missing an attack in Survival/Adventure sets missTime to 10 ticks (0.5 s).
+        breakCooldown_ = creative() ? kRepeatDelay : 10.0 * kTickSeconds;
         swingArm();
         hand_.resetAttackStrength();
         sinceAttack_ = 0;
@@ -1155,10 +1163,10 @@ void GameSession::interact(double dt, bool active) {
         if (target_->y > kMinY) {  // the floor of the world stays
             if (remote_) remote_->sendDig(net::kActionStartDestroy, target_->x, target_->y, target_->z, target_->face);
             breakBlockAt(target_->x, target_->y, target_->z, false);
-            target_ = raycastBlocks(renderer_.level(), eye, look, kReach);
+            target_ = raycastBlocks(renderer_.level(), eye, look, blockReach);
         }
     }
-    if (attack && !creative()) target_ = raycastBlocks(renderer_.level(), eye, look, kReach);  // (a block that was dug is gone: aim past it)
+    if (attack && !creative()) target_ = raycastBlocks(renderer_.level(), eye, look, blockReach);  // (a block that was dug is gone: aim past it)
     if (use && placeCooldown_ <= 0.0 && target_) {
         placeCooldown_ = kPlaceDelay;
         if (remote_ && !useItemRemote()) return;  // (the server answers a lever, a chest ...: only a block put down is shown at once)
@@ -1349,6 +1357,7 @@ void GameSession::interact(double dt, bool active) {
         // A use press tries the main hand and then the offhand, so a stack of blocks held off hand goes down when the main hand holds nothing
         // that can be put there.
         const auto placeFrom = [&](ItemStack& placing, bool offhand) -> bool {
+            if (info_.gameType == 2) return false;  // Adventure mode: cannot freely place blocks without can_place_on
             const int heldBlock = placing.isEmpty() ? -1 : placing.type().blockIndex;
             if (heldBlock < 0 || !inWorld || !registry_->state(there).has(kStateReplaceable) || (insidePlayer && !scaffolding)) return false;
             const std::array<double, 3> cursor = {eye[0] + look[0] * target_->distance - target_->x, eye[1] + look[1] * target_->distance - target_->y, eye[2] + look[2] * target_->distance - target_->z};

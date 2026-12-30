@@ -244,7 +244,7 @@ void guardian(MobActs& a) {
         a.effectPlayer("mining_fatigue", 6000, 2);
         a.sound("entity.elder_guardian.curse", 1.0f, 1.0f);
     }
-    const bool hunting = a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < 16.0 * 16.0 && a.distSq > 9.0 && a.canSeePlayer();
+    const bool hunting = a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < 16.0 * 16.0 && a.canSeePlayer();
     m.target = hunting ? 1 : 0;
     if (!hunting) {
         m.stateTicks = 0;

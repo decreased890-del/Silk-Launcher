@@ -1003,6 +1003,7 @@ void test_real_flow() {
     AppOptions options;
     options.tables = mojang.tables;
     options.clientId = kDefaultMinecraftClientId;
+    options.gameVersion = "26.4";
     App app(http, options, hooksFor(events), Blob{reinterpret_cast<const unsigned char*>(exe.data()), exe.size()});
     (void)app.handleMessage(R"({"id":1,"method":"uiReady"})");
 
@@ -1320,6 +1321,7 @@ void test_mods_messages() {
         http.on("GET", "https://api.modrinth.com/v2/project/P7dR8mSH", {FakeHttp::reply(200, R"({"id":"P7dR8mSH","slug":"fabric-api","title":"Fabric API","categories":["fabric","library"]})")});
         Events events;
         AppOptions options;
+        options.gameVersion = "26.4";
         App app(http, options, hooksFor(events), Blob{});
         CHECK(app.handleMessage(R"({"id":20,"method":"searchMods","params":{"query":""}})").empty());
         const json found = answerOf(events, 20);

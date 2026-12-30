@@ -1336,40 +1336,14 @@ void MobRenderer::renderExperienceOrbs(const Matrix4f& viewProj, const std::arra
         falcon::log::line("xp: orb renderer: %s (%dx%d)\n", orbTexture_ ? "picture loaded" : "NO PICTURE", image ? image->width : 0, image ? image->height : 0);
     }
     if (orbTexture_ == nullptr) return;
-    std::vector<Vertex> vertices;
-    for (const XpOrb& orb : orbs) {
-        if (orb.count <= 0) continue;
-        const double x = orb.xo + (orb.x - orb.xo) * partialTick;
-        const double y = orb.yo + (orb.y - orb.yo) * partialTick;
-        const double z = orb.zo + (orb.z - orb.zo) * partialTick;
-        const double dx = x - cam[0], dy = y - cam[1], dz = z - cam[2];
-        if (dx * dx + dy * dy + dz * dz > 48.0 * 48.0) continue;  // (the game draws entities out to the render distance; an orb is a speck)
-        const Xf place = mul(translation({dx, dy + 0.1, dz}), mul(rotY(std::atan2(cam[0] - x, cam[2] - z)), scaling({0.3, 0.3, 0.3})));
-        const int icon = orb.icon();
-        const float u0 = static_cast<float>(icon % 4) / 4.0f, u1 = static_cast<float>(icon % 4 + 1) / 4.0f;
-        const float v0 = static_cast<float>(icon / 4) / 4.0f, v1 = static_cast<float>(icon / 4 + 1) / 4.0f;
-        // The game's own corners: a block across, from a quarter below its middle to three quarters above it.
-        const double corner[4][3] = {{-0.5, -0.25, 0.0}, {0.5, -0.25, 0.0}, {0.5, 0.75, 0.0}, {-0.5, 0.75, 0.0}};
-        const float us[4] = {u0, u1, u1, u0}, vs[4] = {v1, v1, v0, v0};
-        const float pulse = static_cast<float>(0.85 + 0.15 * std::sin((static_cast<double>(orb.age) + partialTick) * 0.6));
-        Vertex v[4];
-        for (int i = 0; i < 4; ++i) {
-            const V3 p = apply(place, {corner[i][0], corner[i][1], corner[i][2]});
-            v[i] = {static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z), us[i], vs[i], pulse};
-        }
-        vertices.insert(vertices.end(), {v[0], v[1], v[2], v[0], v[2], v[3]});
-    }
-    if (vertices.empty()) return;
     gl::Enable(gl::DEPTH_TEST);
     gl::Disable(gl::CULL_FACE);  // (a sprite: it is seen from one side only, and that side is always towards the camera)
-    gl::Disable(gl::BLEND);
+    gl::Enable(gl::BLEND);
+    gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
     shader_.use();
     gl::UniformMatrix4fv(uProj_, 1, 0, viewProj.m.data());
     gl::Uniform3f(uLight_, 1.0f, 1.0f, 1.0f);  // full bright, as the game draws an orb (LightTexture.FULL_BRIGHT)
     gl::Uniform1i(uSkin_, 0);
-    // The game's sheet is greyscale, and the yellow-green of an orb is the tint of its own renderer (about a third of the blue of the white);
-    // the pulse of its age is the shade of the corners.
-    gl::Uniform3f(uTint_, 1.0f, 1.0f, 0.45f);
     gl::Uniform1f(uHurt_, 0.0f);
     if (uFogColor_ >= 0) gl::Uniform3f(uFogColor_, fogColor[0], fogColor[1], fogColor[2]);
     if (uFogRange_ >= 0) gl::Uniform2f(uFogRange_, fogRange[0], fogRange[1]);
@@ -1377,8 +1351,34 @@ void MobRenderer::renderExperienceOrbs(const Matrix4f& viewProj, const std::arra
     gl::BindVertexArray(vao_);
     gl::BindBuffer(gl::ARRAY_BUFFER, vbo_);
     orbTexture_->bind(0);
-    gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(vertices.size() * sizeof(Vertex)), vertices.data(), gl::STREAM_DRAW);
-    gl::DrawArrays(gl::TRIANGLES, 0, static_cast<gl::GLsizei>(vertices.size()));
+    // Vanilla ExperienceOrbRenderer: each orb oscillates smoothly between green and yellow-red over time.
+    for (const XpOrb& orb : orbs) {
+        if (orb.count <= 0) continue;
+        const double x = orb.xo + (orb.x - orb.xo) * partialTick;
+        const double y = orb.yo + (orb.y - orb.yo) * partialTick;
+        const double z = orb.zo + (orb.z - orb.zo) * partialTick;
+        const double dx = x - cam[0], dy = y - cam[1], dz = z - cam[2];
+        if (dx * dx + dy * dy + dz * dz > 48.0 * 48.0) continue;
+        const Xf place = mul(translation({dx, dy + 0.1, dz}), mul(rotY(std::atan2(cam[0] - x, cam[2] - z)), scaling({0.3, 0.3, 0.3})));
+        const int icon = orb.icon();
+        const float u0 = static_cast<float>(icon % 4) / 4.0f, u1 = static_cast<float>(icon % 4 + 1) / 4.0f;
+        const float v0 = static_cast<float>(icon / 4) / 4.0f, v1 = static_cast<float>(icon / 4 + 1) / 4.0f;
+        const double corner[4][3] = {{-0.5, -0.25, 0.0}, {0.5, -0.25, 0.0}, {0.5, 0.75, 0.0}, {-0.5, 0.75, 0.0}};
+        const float us[4] = {u0, u1, u1, u0}, vs[4] = {v1, v1, v0, v0};
+        const float t = (static_cast<float>(orb.age) + static_cast<float>(partialTick)) * 0.5f;
+        const float r = (std::sin(t) + 1.0f) * 0.5f;
+        const float b = (std::sin(t + 4.1887903f) + 1.0f) * 0.1f;
+        gl::Uniform3f(uTint_, r, 1.0f, b);
+        Vertex v[4];
+        for (int i = 0; i < 4; ++i) {
+            const V3 p = apply(place, {corner[i][0], corner[i][1], corner[i][2]});
+            v[i] = {static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z), us[i], vs[i], 1.0f};
+        }
+        const Vertex quad[6] = {v[0], v[1], v[2], v[0], v[2], v[3]};
+        gl::BufferData(gl::ARRAY_BUFFER, sizeof(quad), quad, gl::STREAM_DRAW);
+        gl::DrawArrays(gl::TRIANGLES, 0, 6);
+    }
+    gl::Disable(gl::BLEND);
     gl::BindVertexArray(0);
 }
 

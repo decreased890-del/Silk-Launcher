@@ -429,6 +429,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                     return p;
                 };
                 host.hurtPlayer = [this](float amount) { hurt(amount, false, false, DamageKind::Explosion); };  // (what block_physics asks about is an explosion)
+                host.hurtPlayerDirect = [this](float amount) { hurt(amount, false, false, DamageKind::Generic); };  // (falling anvil / pointed dripstone)
                 host.light = [this](int lx, int ly, int lz, int& sky, int& blockLight) { renderer_.lightAt(lx, ly, lz, sky, blockLight); };
                 host.rainsAt = [this](int x, int y, int z) { return rainsAt(x, y, z); };  // (the rain waters farmland and puts fire out)
                 // What falls on a cell: the rain or the snow, or nothing (where the sky over it is closed, or the biome has no precipitation).

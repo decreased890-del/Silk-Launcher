@@ -1,5 +1,6 @@
 #include "falcon/shaderpacks/iris_programs.hpp"
 
+#include "falcon/game_version.hpp"
 #include "falcon/gfx/glsl_preprocessor.hpp"
 
 #include <algorithm>
@@ -65,7 +66,8 @@ std::string withoutNumber(const std::string& name) {
 // the dimension's, the program's name, and which stage is being read.
 std::map<std::string, std::string> environment(const ProgramSpec& spec, bool vertex) {
     std::map<std::string, std::string> macros;
-    macros["MC_VERSION"] = "260300";  // (Minecraft 26.3, as Iris numbers the game's versions now)
+    const std::string_view gv = activeGameVersionName();
+    macros["MC_VERSION"] = gv == "26.4" ? "260400" : "260300";  // (as Iris numbers Minecraft 26.x releases)
     macros["MC_GL_VERSION"] = "330";
     macros["MC_GLSL_VERSION"] = "330";
     macros["IS_IRIS"] = "1";

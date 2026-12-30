@@ -771,6 +771,9 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         switch (event) {
             case 1: weather_.raining = true; break;   // START_RAINING
             case 2: weather_.raining = false; break;  // STOP_RAINING
+            case 6:  // PLAY_ARROW_HIT_SOUND
+                playWorldSound("entity.arrow.hit_player", SoundSource::Players, 0.18f, 0.45f);
+                break;
             case 7: weather_.rainLevel = std::clamp(value, 0.0f, 1.0f); break;    // RAIN_LEVEL_CHANGE
             case 8: weather_.thunderLevel = std::clamp(value, 0.0f, 1.0f); break;  // THUNDER_LEVEL_CHANGE
             default: break;

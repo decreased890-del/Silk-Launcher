@@ -1610,6 +1610,7 @@ private:
     // player stands up (ServerPlayer.startSleepInBed, without the multiplayer wake rules).
     bool sleeping_ = false;
     int sleepTicks_ = 0;
+    int totemPopTicks_ = 0;
     bool sleepSpawnSet_ = false;
     std::array<double, 3> sleepBed_{};
     void beginSleep(int x, int y, int z);

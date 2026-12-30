@@ -115,7 +115,8 @@ void GameSession::reelInFishingRod(ItemStack& stack) {
         const double lift = std::sqrt(std::sqrt(dx * dx + dy * dy + dz * dz)) * 0.08;  // (the game's arc towards the player)
         for (const ItemStack& item : caught) {
             itemEntities_.spawn(item, hook.x, hook.y, hook.z, dx * 0.1, dy * 0.1 + lift, dz * 0.1, 10, randomFloat() * 6.2831855f);
-            addExperience(fishing::nextInt(rng_, fishing::kMinCatchExperience, fishing::kMaxCatchExperience));
+            // Spawn real XP orbs so Mending repairs the rod and worn gear from fishing catches.
+            xpOrbs_.award(fishing::nextInt(rng_, fishing::kMinCatchExperience, fishing::kMaxCatchExperience), player_.x, player_.y + 0.5, player_.z);
             falcon::log::line("caught %s x%d (%s water)\n", item.type().name.c_str(), item.count, hook.openWater ? "open" : "not open");
         }
         if (caught.empty()) falcon::log::line("caught nothing: the fishing table rolled no entry\n");

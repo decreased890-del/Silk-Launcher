@@ -1601,7 +1601,7 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             const float value = r.f32();
             if (event == 3 && h.gameMode) h.gameMode(static_cast<int>(value));
             // (a client keeps the rain levels itself and eases them; the values of 7 and 8 are the server's own, so they go straight in)
-            if ((event == 1 || event == 2 || event == 7 || event == 8) && h.weatherEvent && r.ok) h.weatherEvent(event, value);
+            if ((event == 1 || event == 2 || event == 6 || event == 7 || event == 8) && h.weatherEvent && r.ok) h.weatherEvent(event, value);
             break;
         }
         // ClientboundSetTimePacket: 26.3's world clocks. The packet carries the game time and, for every clock the server has, its own count: the map of
@@ -2608,11 +2608,11 @@ void MultiplayerClient::sendAttack(int entityId) {
     connection_.send(1, w.data);
 }
 
-void MultiplayerClient::sendInteract(int entityId, double dx, double dy, double dz, bool secondary) {
+void MultiplayerClient::sendInteract(int entityId, double dx, double dy, double dz, bool secondary, int hand) {
     if (phase_ != Phase::Play) return;
     Writer w;
     w.varint(entityId);
-    w.varint(0);  // the main hand
+    w.varint(hand == 1 ? 1 : 0);
     writeLpVec3(w, dx, dy, dz);
     w.boolean(secondary);
     connection_.send(26, w.data);

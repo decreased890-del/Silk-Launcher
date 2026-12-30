@@ -1,5 +1,6 @@
 // Client tests: options, world.
 #include "test_support.hpp"
+#include "falcon/game_version.hpp"
 
 void test_modest_pc() {
     constexpr std::uint64_t GiB = 1ull << 30;
@@ -233,7 +234,7 @@ void test_pack_repository_and_model() {
     writeBytes(assets / "minecraft" / "resourcepacks" / "high_contrast.zip",
                makeZip({{"pack.mcmeta", R"({"pack":{"description":"Contrast","min_format":29,"max_format":105}})"}}));
     writeBytes(assets / "minecraft" / "resourcepacks" / "programmer_art.zip",
-               makeZip({{"pack.mcmeta", R"({"pack":{"description":"Classic","min_format":104,"max_format":105}})"}}));
+               makeZip({{"pack.mcmeta", R"({"pack":{"description":"Classic","min_format":97,"max_format":105}})"}}));
     // A folder pack made for an older version, in <game dir>/resourcepacks.
     fs::create_directories(gameDir / "resourcepacks" / "Old Pack");
     std::ofstream(gameDir / "resourcepacks" / "Old Pack" / "pack.mcmeta")
@@ -252,6 +253,11 @@ void test_pack_repository_and_model() {
     CHECK(repo.find("high_contrast")->compatibility == falcon::PackCompatibility::Compatible);
     CHECK(repo.find("file/Old Pack")->compatibility == falcon::PackCompatibility::TooOld);
     CHECK(repo.find("file/Old Pack")->description == "Ancient");
+    falcon::setActiveGameVersion("26.3");
+    CHECK(falcon::PackRepository::checkFormat(R"({"pack":{"pack_format":97}})") == falcon::PackCompatibility::Compatible);
+    CHECK(falcon::PackRepository::checkFormat(R"({"pack":{"min_format":[97,1]}})") == falcon::PackCompatibility::Compatible);
+    CHECK(falcon::PackRepository::checkFormat(R"({"pack":{"min_format":[97,2]}})") == falcon::PackCompatibility::TooNew);
+    falcon::setActiveGameVersion("26.4");
     CHECK(falcon::PackRepository::checkFormat(R"({"pack":{"pack_format":104}})") == falcon::PackCompatibility::Compatible);
     CHECK(falcon::PackRepository::checkFormat(R"({"pack":{"min_format":105,"max_format":106}})") == falcon::PackCompatibility::TooNew);
     CHECK(falcon::PackRepository::checkFormat("{}") == falcon::PackCompatibility::Broken);
@@ -266,6 +272,7 @@ void test_pack_repository_and_model() {
     CHECK((falcon::PackRepository::overlaysOf(R"({"pack":{"pack_format":104},"overlays":{"entries":[{"formats":[104,104],"directory":"overlay_97"},{"formats":[20,30],"directory":"overlay_old"},{"formats":[[86,0],[107,3]],"directory":"overlay_wide"}]}})") ==
            std::vector<std::string>{"overlay_97", "overlay_wide"}));
     CHECK(falcon::PackRepository::overlaysOf(R"({"pack":{"pack_format":104}})").empty());
+    falcon::setActiveGameVersion("26.3");
 
     // An overlay's files are read before the pack's own, and a .zip pack's overlay is a folder inside the zip.
     {
@@ -292,16 +299,16 @@ void test_pack_repository_and_model() {
     {
         const fs::path falconFolder = base / "falcon_packs";
         fs::create_directories(falconFolder / "Falcon Pack");
-        std::ofstream(falconFolder / "Falcon Pack" / "pack.mcmeta") << R"({"pack":{"pack_format":104,"description":"From Falcon's folder"}})";
+        std::ofstream(falconFolder / "Falcon Pack" / "pack.mcmeta") << R"({"pack":{"pack_format":97,"description":"From Falcon's folder"}})";
         fs::create_directories(falconFolder / "Old Pack");  // (the same name as one in the game's folder: the game's is the one that is listed)
-        std::ofstream(falconFolder / "Old Pack" / "pack.mcmeta") << R"({"pack":{"pack_format":104,"description":"Not this one"}})";
+        std::ofstream(falconFolder / "Old Pack" / "pack.mcmeta") << R"({"pack":{"pack_format":97,"description":"Not this one"}})";
         auto two = falcon::PackRepository::load(language, assets, gameDir, {falconFolder});
         CHECK(two.find("file/Falcon Pack") != nullptr && two.find("file/Falcon Pack")->description == "From Falcon's folder");
         CHECK(two.find("file/Old Pack")->description == "Ancient");
         CHECK(!two.refresh());  // nothing has changed
-        writeBytes(gameDir / "resourcepacks" / "Late Pack.zip", makeZip({{"pack.mcmeta", R"({"pack":{"pack_format":104,"description":"Came late"}})"}}));
+        writeBytes(gameDir / "resourcepacks" / "Late Pack.zip", makeZip({{"pack.mcmeta", R"({"pack":{"pack_format":97,"description":"Came late"}})"}}));
         fs::create_directories(falconFolder / "Later Pack");
-        std::ofstream(falconFolder / "Later Pack" / "pack.mcmeta") << R"({"pack":{"pack_format":104,"description":"Came later"}})";
+        std::ofstream(falconFolder / "Later Pack" / "pack.mcmeta") << R"({"pack":{"pack_format":97,"description":"Came later"}})";
         CHECK(two.refresh());
         CHECK(two.find("file/Late Pack.zip") != nullptr && two.find("file/Late Pack.zip")->description == "Came late");
         CHECK(two.find("file/Later Pack") != nullptr && two.openSource("file/Later Pack") != nullptr && two.openSource("file/Late Pack.zip") != nullptr);
@@ -686,7 +693,7 @@ void test_new_world() {
         if (creative != nullptr && hardcore != nullptr) {
             CHECK(creative->kind == falcon::WorldKind::Normal && creative->levelName == "Creative Test");  // trimmed
             CHECK(creative->gameType == 1 && creative->allowCommands && !creative->hardcore);            // creative: cheats default on
-            CHECK(creative->lastPlayed == 5000 && creative->versionName == "26.4" && creative->compatible);
+            CHECK(creative->lastPlayed == 5000 && creative->versionName == "26.3" && creative->compatible);
             CHECK(!creative->requiresFileFixing && !creative->shouldBackup() && creative->primaryActionActive());
             CHECK(hardcore->hardcore && hardcore->gameType == 0 && !hardcore->allowCommands);
             CHECK((*worlds)[0].id == "Hardcore Test");  // newest first

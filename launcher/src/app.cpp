@@ -1442,6 +1442,10 @@ void App::silentSignInJob() {
         AccountVault updated = vault;
         updated.remove(active->id);
         writeVault(accountsFile(), updated);
+        if (updated.accounts.empty()) {
+            std::error_code ec;
+            fs::remove(accountFile(), ec);
+        }
         mutate([&](json& s) {
             s["accounts"] = vaultAccountsJson(updated);
             s["auth"]["status"] = "signedOut";
@@ -1533,10 +1537,10 @@ void App::signInJob() {
         s["auth"]["error"] = nullptr;
         s["auth"]["message"] = "";
     });
-    // Only reuse an existing legacy refresh token if the user currently has zero saved accounts;
+    // Only reuse an existing legacy refresh token when no multi-account vault exists yet;
     // when adding another account, always open the Microsoft sign-in window so they can choose any account.
-    const AccountVault existingVault = readVault(accountsFile(), accountFile(), loadConfig());
-    if (existingVault.accounts.empty()) {
+    std::error_code vaultEc;
+    if (!fs::exists(accountsFile(), vaultEc)) {
         if (const SavedSignIn saved = readSignIn(accountFile()); !saved.refresh.empty()) {
             mutate([&](json& s) {
                 s["auth"]["status"] = "working";

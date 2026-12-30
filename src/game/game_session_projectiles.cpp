@@ -228,6 +228,9 @@ bool GameSession::releaseTrident(ItemStack& trident, bool offhand, int useTicks)
         const std::array<double, 3> eye = player_.eyePosition(partialTick_);
         LocalTrident shot;
         shot.stack = trident.copyWithCount(1);  // (the trident itself: its wear and its enchantments come back with it)
+        if (!creative() && shot.stack.isDamageable() && !wearSkipped(shot.stack) && shot.stack.damage + 1 < shot.stack.maxDamage()) {
+            ++shot.stack.damage;
+        }
         shot.dimension = dimension_;
         shot.free = creative();
         shot.x = eye[0];
@@ -601,10 +604,12 @@ void GameSession::tickPlayerTridents() {
                                              faceToward(hitBlockX, hitBlockY, hitBlockZ, t.x, t.y, t.z), /*arrow=*/false);
                 }
             }
-            // minecraft:post_attack's channeling: a bolt comes down where the trident struck, if a storm is over the place (the game
-            // asks it of both what it hit and the block it stuck in).
+            // minecraft:post_attack's channeling: requires thundering, rain at target biome, and open sky.
             if (weatherState().thundering && !t.stack.enchantments.empty() && enchantmentLevel(t.stack, "minecraft:channeling") > 0) {
-                strikeLightning(static_cast<int>(std::floor(t.x)), static_cast<int>(std::floor(t.y)), static_cast<int>(std::floor(t.z)));
+                const int lx = static_cast<int>(std::floor(t.x)), ly = static_cast<int>(std::floor(t.y)), lz = static_cast<int>(std::floor(t.z));
+                int sky = 0, blk = 0;
+                renderer_.lightAtWithCarried(lx, ly + 1, lz, sky, blk);
+                if (rainsAt(lx, ly, lz) && sky >= 15) strikeLightning(lx, ly, lz);
             }
             const int loyalty = t.stack.enchantments.empty() ? 0 : enchantmentLevel(t.stack, "minecraft:loyalty");
             t.vx = t.vy = t.vz = 0.0;
@@ -620,10 +625,8 @@ void GameSession::tickPlayerTridents() {
             it = tridents_.erase(it);
             continue;
         }
-        // Projectile.tick: a little of the flight lost a tick, and the fall (in water the drag is far more).
-        const int bx = static_cast<int>(std::floor(t.x)), by = static_cast<int>(std::floor(t.y)), bz = static_cast<int>(std::floor(t.z));
-        const bool wet = by >= kMinY && by < kMaxY && FluidSimulator::waterAt(world.block(bx, by, bz)).water;
-        const double drag = wet ? 0.6 : 0.99;
+        // ThrownTrident.getWaterInertia: tridents maintain 0.99 velocity in water (unlike arrows' 0.6).
+        const double drag = 0.99;
         t.vx *= drag;
         t.vz *= drag;
         t.vy = t.vy * drag - 0.05;

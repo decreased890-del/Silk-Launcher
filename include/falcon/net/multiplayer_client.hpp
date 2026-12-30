@@ -486,7 +486,7 @@ public:
     void sendUseItemOn(int x, int y, int z, int face, double cx, double cy, double cz, bool offHand = false);
     // The player uses something on an entity (ServerboundInteractPacket): the point that was hit, relative to the entity, and whether sneaking. A boat is boarded, a villager trades,
     // a frame takes the item, an armor stand is dressed ... all of it by the server's answer.
-    void sendInteract(int entityId, double dx, double dy, double dz, bool secondary);
+    void sendInteract(int entityId, double dx, double dy, double dz, bool secondary, int hand = 0);
     void sendOpenInventory();  // the inventory key on a mount with a window of its own (ServerboundPlayerCommandPacket OPEN_INVENTORY)
     // Where the `index`th rider of an animal or a cart sits (Entity.positionRider), as the rider's feet.
     [[nodiscard]] std::array<double, 3> riderSeat(const RemotePlayer& mount, int index) const;

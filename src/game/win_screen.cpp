@@ -43,9 +43,8 @@ void WinScreen::init() {
     scroll_ = 0.0;
     boost_ = 0.0;
     done_ = false;
-    // The poem keeps to a narrow column (the game wraps it at the width the screen has, less the margins), and the
-    // credits fill the window; both are centred line by line.
-    buildLines(std::max(120, width_ - 40));
+    // The poem keeps to a narrow column (vanilla WinScreen wraps to 256-274 GUI pixels), centred line by line.
+    buildLines(std::max(120, std::min(width_ - 40, 274)));
     for (const Line& line : lines_) totalHeight_ += line.height;
 }
 
@@ -118,6 +117,17 @@ void WinScreen::buildLines(int wrapWidth) {
 
 void WinScreen::render(GuiGraphics& graphics, int mouseX, int mouseY, const FrameTime& time) {
     graphics.fill(0, 0, width_, height_, 0xFF000000u);
+    try {  // Vanilla WinScreen scrolls a darkened dirt tile behind the End Poem and credits.
+        const Texture2D& bg = graphics.textures().get("block/dirt.png");
+        const int tile = 32;
+        const int scrollY = static_cast<int>(std::fmod(scroll_ * 0.5, static_cast<double>(tile)));
+        for (int by = -scrollY; by < height_; by += tile) {
+            for (int bx = 0; bx < width_; bx += tile) {
+                graphics.blit(bg, bx, by, 0.0f, 0.0f, tile, tile, bg.width(), bg.height(), bg.width(), bg.height(), 0xFF404040u);
+            }
+        }
+    } catch (const std::exception&) {
+    }
     const double seconds = static_cast<double>(time.deltaTicks) * 0.05;
     boost_ *= std::pow(0.94, std::max(0.0, seconds * 20.0));
     if (!done_) {

@@ -2708,6 +2708,14 @@ void Mobs::tickShots(const MobTick& in) {
                 if (p.crit) amount += static_cast<float>(randomInt(static_cast<int>(amount) / 2 + 2));
                 const bool fireball = p.kind == Projectile::Kind::SmallFireball;
                 if (fireball) amount = p.damage;
+                // Closed shulkers deflect arrows (Shulker.hurtServer).
+                if ((m.species->traits & kMobRooted) != 0 && m.action <= 0.0f && p.kind == Projectile::Kind::Arrow) {
+                    p.vx = -p.vx * 0.4;
+                    p.vy = -p.vy * 0.4;
+                    p.vz = -p.vz * 0.4;
+                    if (host_.sound) host_.sound("entity.shulker.hurt_closed", m.x, m.y + 0.5, m.z, 1.0f, 1.0f, false);
+                    continue;
+                }
                 hurt(m.id, amount, p.x - p.vx, p.z - p.vz, 0.4f + p.knockback, /*byPlayer=*/p.ownerId < 0);
                 if (p.flame || fireball) m.burn = std::max(m.burn, 100);  // (flame: four seconds alight, as fire aspect's own)
                 // #creeper_drop_music_discs: a creeper a skeleton shoots dead leaves a disc.

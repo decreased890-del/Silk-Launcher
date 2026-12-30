@@ -485,7 +485,25 @@ void GameSession::fallingDust(Block block, int x, int y, int z) {
     if (name == "sand" || name == "suspicious_sand") colour = 0xDBD3A0;
     else if (name == "red_sand") colour = 0xA95821;
     else if (name == "gravel" || name == "suspicious_gravel") colour = 0x807C7B;
-    else if (name.ends_with("concrete_powder")) colour = 0xB0B0B0;
+    else if (name.ends_with("concrete_powder")) {
+        if (name.starts_with("white_")) colour = 0xCFD5D6;
+        else if (name.starts_with("orange_")) colour = 0xE06101;
+        else if (name.starts_with("magenta_")) colour = 0xA9309F;
+        else if (name.starts_with("light_blue_")) colour = 0x2489C7;
+        else if (name.starts_with("yellow_")) colour = 0xF1AF15;
+        else if (name.starts_with("lime_")) colour = 0x5EA918;
+        else if (name.starts_with("pink_")) colour = 0xD5658F;
+        else if (name.starts_with("gray_")) colour = 0x373A3E;
+        else if (name.starts_with("light_gray_")) colour = 0x7D7D73;
+        else if (name.starts_with("cyan_")) colour = 0x157788;
+        else if (name.starts_with("purple_")) colour = 0x64209C;
+        else if (name.starts_with("blue_")) colour = 0x2D2F8F;
+        else if (name.starts_with("brown_")) colour = 0x603C20;
+        else if (name.starts_with("green_")) colour = 0x495B24;
+        else if (name.starts_with("red_")) colour = 0x8E2121;
+        else if (name.starts_with("black_")) colour = 0x080A0F;
+        else colour = 0xB0B0B0;
+    }
     else if (name.ends_with("anvil")) colour = 0x404040;
     else return;
     particles_.spawnTinted("falling_dust", x + static_cast<double>(randomFloat()), y - 0.05, z + static_cast<double>(randomFloat()), 0.0, 0.0, 0.0,
