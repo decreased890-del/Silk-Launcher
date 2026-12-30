@@ -1,3 +1,4 @@
+#include "falcon/game_version.hpp"
 #include "falcon/platform/http.hpp"
 
 #include <algorithm>
@@ -33,8 +34,10 @@ HttpAnswer overOwnTls(const std::string& method, const std::string& host, const 
 HttpAnswer httpsRequest(const std::string& method, const std::string& host, const std::string& path, const std::string& bearer, const std::string& jsonBody) {
     if (needsOwnTls()) return overOwnTls(method, host, path, bearer, jsonBody);
     HttpAnswer answer;
-    HINTERNET session = WinHttpOpen(L"Falcon", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (session == nullptr) session = WinHttpOpen(L"Falcon", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    const std::string ua = std::string("Minecraft Java/") + activeGameVersionName();
+    const std::wstring wua = widen(ua);
+    HINTERNET session = WinHttpOpen(wua.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (session == nullptr) session = WinHttpOpen(wua.c_str(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (session == nullptr) {
         answer.error = "WinHTTP cannot start (error " + std::to_string(GetLastError()) + ")";
         return answer;
@@ -89,7 +92,8 @@ HttpAnswer overOwnTls(const std::string& method, const std::string& host, const 
     HttpAnswer answer;
     TlsStream stream;
     if (!stream.connect(host, 443, 5000, 8000, answer.error)) return answer;
-    HttpHeaderList headers = {{"User-Agent", "Falcon"}, {"Accept", "application/json"}};
+    const std::string ua = std::string("Minecraft Java/") + activeGameVersionName();
+    HttpHeaderList headers = {{"User-Agent", ua}, {"Accept", "application/json"}};
     if (!bearer.empty()) headers.emplace_back("Authorization", "Bearer " + bearer);
     if (!jsonBody.empty()) headers.emplace_back("Content-Type", "application/json");
     if (!sendHttpRequest(stream, method, host, path, headers, jsonBody, false, answer.error)) return answer;

@@ -386,7 +386,9 @@ void GameSession::drawPortalOverlay(GuiGraphics& g, int guiWidth, int guiHeight)
     float alpha = std::min(1.0f, strength);
     if (alpha < 1.0f) alpha = alpha * alpha * 0.8f + 0.2f;
     const std::uint32_t color = (static_cast<std::uint32_t>(alpha * 255.0f) << 24) | 0x00FFFFFFu;
-    g.blit(tex, 0, 0, 0.0f, 0.0f, guiWidth, guiHeight, tex.width(), tex.width(), tex.width(), tex.height(), color);
+    const int frames = std::max(1, tex.height() / tex.width());
+    const int frame = static_cast<int>(static_cast<long long>(playerAgeTicks_ + partialTick_)) % frames;
+    g.blit(tex, 0, 0, 0.0f, static_cast<float>(frame * tex.width()), guiWidth, guiHeight, tex.width(), tex.width(), tex.width(), tex.height(), color);
 }
 
 

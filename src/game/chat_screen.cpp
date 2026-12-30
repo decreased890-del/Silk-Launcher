@@ -1,3 +1,4 @@
+#include "falcon/ui/confirm_screen.hpp"
 #include "falcon/ui/text_edit.hpp"
 #include "falcon/game/chat_screen.hpp"
 
@@ -251,6 +252,8 @@ bool ChatScreen::keyPressed(int key, int mods) {
         case kEscape:
             if (listShown) {  // the first Escape only puts the list away
                 hidden_ = true;
+            } else {
+                onClose();
             }
             return true;
         case kArrowUp:
@@ -497,8 +500,17 @@ bool ChatScreen::mouseClicked(double x, double y, int button) {
 void ChatScreen::runClick(const ChatClick& click) {
     switch (click.action) {
         case ChatClickAction::OpenUrl:
-            // (the Chat Links option: with it off a link is not followed at all; the game's "are you sure" box is not shown here)
-            if (services_.options.chatLinks) openWebAddress(click.value);
+            if (!services_.options.chatLinks) return;
+            if (services_.options.chatLinksPrompt) {
+                const std::string url = click.value;
+                navigator_.push(std::make_unique<ConfirmScreen>(
+                    navigator_, text("chat.link.confirm"), url, text("gui.yes"), text("gui.no"),
+                    [url](bool yes) {
+                        if (yes) openWebAddress(url);
+                    }));
+            } else {
+                openWebAddress(click.value);
+            }
             return;
         case ChatClickAction::RunCommand: {  // typed into the chat and sent, as the game runs what a run_command event says
             std::string command = click.value;

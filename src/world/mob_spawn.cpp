@@ -316,7 +316,7 @@ void Mobs::naturalSpawning(const MobTick& in) {
         return false;
     };
     const auto attempt = [&](SpawnCategory category) {
-        const int scaledCap = std::max(kCategoryCap[static_cast<std::size_t>(category)] / 2, kCategoryCap[static_cast<std::size_t>(category)] * spawnable / kCapAreaChunks);
+        const int scaledCap = kCategoryCap[static_cast<std::size_t>(category)] * spawnable / kCapAreaChunks;
         if (alive[static_cast<std::size_t>(category)] >= scaledCap) return false;
         int x = 0, y = 0, z = 0;
         if (!pickPos(category, x, y, z)) return false;
@@ -643,7 +643,6 @@ void Mobs::populateChunks(const MobTick& in) {
     for (int cx = pcx - r; cx <= pcx + r; ++cx) {
         for (int cz = pcz - r; cz <= pcz + r; ++cz) {
             if (in.isChunkRendered && !in.isChunkRendered(cx, cz)) continue;
-            if (in.isChunkVisible && !in.isChunkVisible(cx, cz)) continue;
             if (populated_.count({cx, cz}) != 0) continue;
             // (every neighbour has to be there too, so the herd's ground and the light are final)
             bool ready = true;

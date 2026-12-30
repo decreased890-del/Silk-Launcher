@@ -348,10 +348,12 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private fun showQuickControlsMenu() {
         val cfg = AndroidSettings.load(this)
         val activeName = ControlLayoutManager.loadActive(this).name
+        val orbVisible = if (::silkOverlay.isInitialized) silkOverlay.isOrbVisible() else cfg.showSilkOrb
         val items = arrayOf(
             "Customize Touch Controls Studio…",
             "Switch Control Layout ($activeName)…",
             if (touchOverlay.controlsVisible) "Hide Touch Controls" else "Show Touch Controls",
+            if (orbVisible) "Hide Silk Hub Orb (Vanilla HUD)" else "Show Silk Hub Orb",
             if (touchOverlay.isVirtualMouseEnabled()) "Switch Menus to Direct Touch" else "Switch Menus to Virtual Mouse",
             "Sensitivity & Opacity…",
             "Toggle Soft Keyboard",
@@ -364,10 +366,15 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     0 -> editorLauncher.launch(Intent(this, ControlsEditorActivity::class.java))
                     1 -> showSwitchLayoutDialog()
                     2 -> touchOverlay.controlsVisible = !touchOverlay.controlsVisible
-                    3 -> touchOverlay.toggleVirtualMouse()
-                    4 -> showSensitivityOpacityDialog(cfg)
-                    5 -> setSoftKeyboardVisible(!softKeyboardOpen)
-                    6 -> NativeBridge.nativeGameRequestClose()
+                    3 -> {
+                        val next = !orbVisible
+                        if (::silkOverlay.isInitialized) silkOverlay.setOrbVisible(next)
+                        AndroidSettings.save(this, cfg.copy(showSilkOrb = next))
+                    }
+                    4 -> touchOverlay.toggleVirtualMouse()
+                    5 -> showSensitivityOpacityDialog(cfg)
+                    6 -> setSoftKeyboardVisible(!softKeyboardOpen)
+                    7 -> NativeBridge.nativeGameRequestClose()
                 }
                 applyImmersiveMode()
             }

@@ -405,10 +405,11 @@ std::optional<LoomResult> loomResult(const ItemStack& banner, const ItemStack& d
     if (banner.isEmpty() || dye.isEmpty()) return std::nullopt;
     const std::string colour = dyeColour(items.item(dye.item).name);
     if (colour.empty()) return std::nullopt;
-    // The game keeps at most 20 layers on a banner (LoomMenu / BannerItem): past that the loom makes nothing.
+    // Vanilla survival Loom limit is 6 layers. Match both quoted and unquoted SNBT pattern keys.
     int layers = 0;
+    for (std::size_t at = banner.components.find("pattern:"); at != std::string::npos; at = banner.components.find("pattern:", at + 8)) ++layers;
     for (std::size_t at = banner.components.find("\"pattern\":"); at != std::string::npos; at = banner.components.find("\"pattern\":", at + 10)) ++layers;
-    if (layers >= 20) return std::nullopt;
+    if (layers >= 6) return std::nullopt;
     LoomResult out;
     out.stack = banner;
     out.stack.count = 1;
@@ -428,13 +429,17 @@ GrindstoneResult grindstoneResult(const ItemStack& first, const ItemStack& secon
     if (first.isEmpty() && second.isEmpty()) return out;
     const ItemStack& single = first.isEmpty() ? second : first;
     if (first.isEmpty() || second.isEmpty()) {
-        // One item: only something that wears can be ground (an enchanted book is not damageable, which is the game's rule that a book cannot be
-        // ground), and enchanting is taken off it whether or not it is worn.
-        if (!single.isDamageable()) return out;
-        out.result = single.copy();
-        out.result.count = 1;
-        const int repaired = std::max(1, single.maxDamage() / 20);  // a twentieth of what it can take
-        out.result.damage = std::max(0, single.damage - repaired);
+        // One item: disenchant an enchanted book into a plain book, or strip non-curse enchantments off a damageable item without repairing.
+        const bool isBook = single.type().name == "enchanted_book";
+        if (!single.isDamageable() && !isBook) return out;
+        if (isBook) {
+            const auto plainBook = itemRegistry().find("book");
+            if (!plainBook) return out;
+            out.result = ItemStack(*plainBook, 1);
+        } else {
+            out.result = single.copy();
+            out.result.count = 1;
+        }
     } else {
         // Two of one thing: the second goes into the first, with a twentieth of their length on top (as the anvil repairs), and one item comes out.
         if (first.item != second.item || !first.isDamageable() || !second.isDamageable()) return out;

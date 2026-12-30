@@ -184,7 +184,7 @@ bool GameSession::fireCrossbow(ItemStack& crossbow, bool offhand) {
         }
         shootArrowFromPlayer(arrow, projectiles::kCrossbowArrowSpeed, projectiles::kArrowBaseDamage + hooks.damageBonus,
                              static_cast<float>(projectiles::kArrowInaccuracy), hooks, /*crit=*/false, aside);
-        if (i == 0 && !creative() && !mobSim_->projectiles().empty()) mobSim_->projectiles().back().pickup = arrow;  // (multishot's extras are not real)
+        if (i == 0 && !creative() && hooks.pierce == 0 && !mobSim_->projectiles().empty()) mobSim_->projectiles().back().pickup = arrow;  // (multishot extras and piercing arrows are not pickupable)
     }
     crossbow.charged = false;
     crossbow.loadedItem = Item::Air;
@@ -342,7 +342,7 @@ void GameSession::teleportToPearl(const LocalPotion& pearl) {
     if (physics_) physics_->reset();
     liftOutOfBlocks();  // (a pearl that broke in a wall: the body is put outside it, as Entity.teleportTo's own search does)
     playWorldSound("entity.player.teleport", SoundSource::Players, 1.0f, 1.0f);
-    hurt(projectiles::kPearlDamage, false, false, DamageKind::Generic, "fall");  // (DamageTypes.ENDER_PEARL's message id)
+    hurt(projectiles::kPearlDamage, false, false, DamageKind::Fall, "fall");  // (DamageTypes.ENDER_PEARL: Feather Falling reduces pearl damage)
     log::line("ender pearl: the player is at %.2f %.2f %.2f\n", player_.x, player_.y, player_.z);  // (a test aid)
 }
 
@@ -351,7 +351,9 @@ void GameSession::teleportToPearl(const LocalPotion& pearl) {
 bool GameSession::blockingWithShield() const {
     if (remote_ || !usingItem_ || shieldDisabled_ > 0) return false;
     const ItemStack& held = inventory_.item(usedSlot_);
-    return !held.isEmpty() && held.type().name == "shield";
+    if (held.isEmpty() || held.type().name != "shield") return false;
+    // Vanilla 26.3 blocks_attacks block_delay_seconds = 0.25 (5 ticks warmup before blocking activates).
+    return (useDuration_ - useTicksLeft_) >= 5;
 }
 
 // Player.disableShield: an axe blow takes the shield out for five seconds. It comes down at once and cannot be raised until they are over,

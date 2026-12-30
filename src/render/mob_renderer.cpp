@@ -57,7 +57,7 @@ constexpr MobSpec kMobs[] = {
     {"iron_golem", "iron_golem", "iron_golem/iron_golem", 'b', 1.0f, 1.4f, 2.7f},
     // (The 26.3 entity-model table has no copper golem yet: use the iron golem's body with the copper
     // textures, rather than the fallback cube that looked like a block of copper.)
-    {"copper_golem", "iron_golem/iron_golem", "copper_golem/copper_golem", 'b', 1.0f, 1.4f, 2.7f},
+    {"copper_golem", "iron_golem/iron_golem", "copper_golem/copper_golem", 'b', 1.0f, 0.49f, 0.98f},
     {"creeper", "creeper", "creeper/creeper", 'q', 1.0f, 0.6f, 1.7f},
     {"pig", "pig", "pig/pig_temperate", 'q', 1.0f, 0.9f, 0.9f},
     {"cow", "cow", "cow/cow_temperate", 'q', 1.0f, 0.9f, 1.4f},

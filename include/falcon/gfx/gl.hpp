@@ -42,6 +42,7 @@ inline constexpr GLenum ONE = 1;
 inline constexpr GLenum SRC_COLOR = 0x0300;
 inline constexpr GLenum ONE_MINUS_SRC_COLOR = 0x0301;
 inline constexpr GLenum DST_COLOR = 0x0306;
+inline constexpr GLenum ONE_MINUS_DST_COLOR = 0x0307;
 inline constexpr GLenum SRC_ALPHA = 0x0302;
 inline constexpr GLenum ONE_MINUS_SRC_ALPHA = 0x0303;
 inline constexpr GLenum TEXTURE_2D = 0x0DE1;

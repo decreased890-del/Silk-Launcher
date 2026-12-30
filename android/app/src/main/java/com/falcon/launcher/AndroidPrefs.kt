@@ -16,7 +16,8 @@ data class AndroidSettings(
     val virtualMouseInMenus: Boolean = false,
     val hapticFeedback: Boolean = true,
     val showHotbarTouch: Boolean = true,
-    val invertLookY: Boolean = false
+    val invertLookY: Boolean = false,
+    val showSilkOrb: Boolean = true
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("renderer", renderer)
@@ -27,6 +28,7 @@ data class AndroidSettings(
         put("hapticFeedback", hapticFeedback)
         put("showHotbarTouch", showHotbarTouch)
         put("invertLookY", invertLookY)
+        put("showSilkOrb", showSilkOrb)
     }
 
     companion object {
@@ -49,7 +51,8 @@ data class AndroidSettings(
                     virtualMouseInMenus = obj.optBoolean("virtualMouseInMenus", false),
                     hapticFeedback = obj.optBoolean("hapticFeedback", true),
                     showHotbarTouch = obj.optBoolean("showHotbarTouch", true),
-                    invertLookY = obj.optBoolean("invertLookY", false)
+                    invertLookY = obj.optBoolean("invertLookY", false),
+                    showSilkOrb = obj.optBoolean("showSilkOrb", true)
                 )
             } catch (_: Throwable) {
                 AndroidSettings()

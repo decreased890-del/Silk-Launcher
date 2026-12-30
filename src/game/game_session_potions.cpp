@@ -379,7 +379,7 @@ void GameSession::splashPotion(const LocalPotion& potion) {
     splashMobs(potion.contents, potion.x, potion.y, potion.z);
     if (dead_) return;
     const double dx = player_.x - potion.x, dy = player_.y + 0.9 - potion.y, dz = player_.z - potion.z;
-    if (std::abs(dx) >= kSplashRadius || std::abs(dz) >= kSplashRadius || std::abs(dy) >= kSplashRadius + 1.0) return;
+    if (std::abs(dx) >= kSplashRadius || std::abs(dz) >= kSplashRadius || std::abs(dy) >= 2.0) return;
     const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
     if (distance >= kSplashRadius) return;  // (too far: ThrownPotion.splash gives it nothing at all)
     applyPotionEffects(potion.contents, distance);
@@ -419,8 +419,8 @@ void GameSession::breakThrowable(const LocalPotion& shot) {
     }
     if (kind == "wind_charge") {
         playWorldSound("item.wind_charge.wind_burst", SoundSource::Neutral, 1.0f, 1.0f, &where);
-        constexpr double kRadius = 2.2;
-        // Vanilla Java: Wind Charge burst toggles interactive blocks (doors, trapdoors, fence gates, buttons, levers)
+        constexpr double kRadius = 1.2;
+        // Vanilla Java: Wind Charge burst toggles wooden interactive blocks (never iron doors/trapdoors).
         if (!remote_ && redstone_ != nullptr) {
             const int bx = static_cast<int>(std::floor(shot.x));
             const int by = static_cast<int>(std::floor(shot.y));
@@ -431,8 +431,9 @@ void GameSession::breakThrowable(const LocalPotion& shot) {
                         if (dx * dx + dy * dy + dz * dz > 1) continue;
                         const Block b = renderer_.level().block(bx + dx, by + dy, bz + dz);
                         const std::string& bname = registry_->type(b).name;
-                        if (bname.ends_with("_door") || bname.ends_with("_trapdoor") || bname.ends_with("_fence_gate") ||
-                            bname.ends_with("_button") || bname == "lever") {
+                        const bool iron = bname == "iron_door" || bname == "iron_trapdoor";
+                        if (!iron && (bname.ends_with("_door") || bname.ends_with("_trapdoor") || bname.ends_with("_fence_gate") ||
+                                      bname.ends_with("_button") || bname == "lever")) {
                             redstone_->use(bx + dx, by + dy, bz + dz);
                         }
                     }

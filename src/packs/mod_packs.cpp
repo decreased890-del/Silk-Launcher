@@ -1,3 +1,4 @@
+#include "falcon/game_version.hpp"
 #include "falcon/packs/mod_packs.hpp"
 
 #include "falcon/mods/wasm/api.hpp"
@@ -177,10 +178,10 @@ ModPackCheck checkModPackFolder(const fs::path& folder, const std::string& modId
     switch (PackRepository::checkFormat(*mcmeta)) {
         case PackCompatibility::Compatible: break;
         case PackCompatibility::TooOld:
-            check.error = "it is for an older game than this one (its pack format stops below " + std::to_string(PackRepository::kResourcePackFormat) + ")";
+            check.error = "it is for an older game than this one (its pack format stops below " + std::to_string(activeResourcePackFormat()) + ")";
             return check;
         case PackCompatibility::TooNew:
-            check.error = "it wants a newer game than this one (its pack format starts above " + std::to_string(PackRepository::kResourcePackFormat) + ")";
+            check.error = "it wants a newer game than this one (its pack format starts above " + std::to_string(activeResourcePackFormat()) + ")";
             return check;
         case PackCompatibility::Broken: check.error = "its pack.mcmeta has no pack format this client understands"; return check;
     }

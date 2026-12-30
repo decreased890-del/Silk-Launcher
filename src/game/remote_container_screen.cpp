@@ -421,10 +421,14 @@ void RemoteContainerScreen::drawBackground(GuiGraphics& g, int mouseX, int mouse
             if (filled > 0) g.blitSpriteRegion("container/brewing_stand/fuel_length", 0, 0, filled, 4, leftPos_ + 60, topPos_ + 44, filled, 4);
             const int brew = std::clamp(menu_.data(0), 0, kBrewingTicks);
             if (brew > 0) {
-                const int height = static_cast<int>(28.0f * (1.0f - static_cast<float>(brew) / static_cast<float>(kBrewingTicks)));
-                if (height > 0) {
-                    g.blitSpriteRegion("container/brewing_stand/bubbles", 0, 29 - height, 12, height, leftPos_ + 97, topPos_ + 16, 12, height);
-                    g.blitSpriteRegion("container/brewing_stand/brew_progress", 0, 0, 9, height, leftPos_ + 97, topPos_ + 16, 9, height);
+                static constexpr int kBubbleLengths[7] = {29, 24, 20, 16, 11, 6, 0};
+                const int progressH = static_cast<int>(28.0f * (1.0f - static_cast<float>(brew) / static_cast<float>(kBrewingTicks)));
+                if (progressH > 0) {
+                    g.blitSpriteRegion("container/brewing_stand/brew_progress", 0, 0, 9, progressH, leftPos_ + 97, topPos_ + 16, 9, progressH);
+                }
+                const int bubbleH = kBubbleLengths[(brew / 2) % 7];
+                if (bubbleH > 0) {
+                    g.blitSpriteRegion("container/brewing_stand/bubbles", 0, 29 - bubbleH, 12, bubbleH, leftPos_ + 63, topPos_ + 14 + 29 - bubbleH, 12, bubbleH);
                 }
             }
             break;

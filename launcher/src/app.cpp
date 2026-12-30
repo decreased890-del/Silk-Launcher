@@ -1,5 +1,7 @@
 #include "app.hpp"
 
+#include "falcon/game_version.hpp"
+
 #include "falcon/platform/dirs.hpp"
 #include "falcon/shaderpacks/shader_packs.hpp"
 #include "falcon/mods/mod_info.hpp"
@@ -1872,7 +1874,7 @@ void App::launchJob() {
     // (Falcon's data tables were downloaded into the game folder with the game's files, which is where the client looks. While
     // this version's tables have not been exported, an older version's complete data folder stands in beside its assets.)
     const std::optional<fs::path> exportedData = usableGameData();
-    const int proto = 777;
+    const int proto = falcon::gameVersionInfoFor(options_.gameVersion).protocolVersion;
 #ifdef _WIN32
     std::wstring command = quoteArg(exe->wstring()) + L" --assets " + quoteArg(files_.assetsDir(options_.gameVersion).wstring()) + L" --username " + quoteArg(widen(account.name)) + L" --uuid " +
                            quoteArg(widen(account.uuid)) + L" --game-version " + quoteArg(widen(options_.gameVersion)) + L" --protocol " + std::to_wstring(proto);

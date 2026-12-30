@@ -514,6 +514,12 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         player_.vy = vy;
         player_.vz = vz;
     };
+    h.addVelocity = [this](double vx, double vy, double vz) {  // ClientPacketListener.handleExplosion adds knockback to deltaMovement
+        if (pinnedPose_) return;
+        player_.vx += vx;
+        player_.vy += vy;
+        player_.vz += vz;
+    };
     h.rotate = [this](float yaw, float pitch) {  // handleRotatePlayer: the angles are the player's now, and its old ones too (setOldRot)
         player_.yaw = player_.yawO = yaw;
         player_.pitch = player_.pitchO = std::clamp(pitch, -90.0f, 90.0f);
@@ -1769,10 +1775,13 @@ void GameSession::drawScoreboard(GuiGraphics& g, int guiWidth, int guiHeight) {
     }
 
     const int lineCount = static_cast<int>(rows.size());
+    const int totalHeight = lineCount * 9;
     const int right = guiWidth - 3;
     const int left = right - width;
-    const int top = guiHeight / 2 - lineCount * 9 / 2;  // (the panel is the title's line and the scores under it)
-    g.fill(left - 2, top - 1, guiWidth - 1, top + (lineCount + 1) * 9 + 1, 0x50000000u);
+    const int bottom = guiHeight / 2 + totalHeight / 3;
+    const int top = bottom - (lineCount + 1) * 9;
+    g.fill(left - 2, top - 1, guiWidth - 1, top + 9, 0x66000000u);
+    g.fill(left - 2, top + 9, guiWidth - 1, bottom, 0x4D000000u);
     drawStyled(g, title, static_cast<float>(left + (width - styledWidth(g, title)) / 2), static_cast<float>(top), 0xFFFFFF, true);
     for (int i = 0; i < lineCount; ++i) {
         const int y = top + (i + 1) * 9;

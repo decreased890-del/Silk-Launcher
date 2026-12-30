@@ -25,12 +25,11 @@ inline constexpr int kPlayerOwner = -1;
 // the charge or the wind-up being what matters and not the end of the use. A shield is the same: it is up for as long as the key is held.
 inline constexpr int kLongUseTicks = 72000;
 
-// BowItem.getPowerForTime: the charge over the 20 ticks a full draw takes, squared and capped at 1. This is the curve the parent task names
-// (the 1.21 game smooths the same curve as (f * f + 2f) / 3; if 26.3's own file says that, this one line is the whole change).
+// BowItem.getPowerForTime: vanilla (f * f + f * 2.0f) / 3.0f capped at 1.0f over 20 ticks.
 inline constexpr int kBowFullDrawTicks = 20;
 [[nodiscard]] inline float bowPower(int chargeTicks) {
     float f = static_cast<float>(std::max(chargeTicks, 0)) / static_cast<float>(kBowFullDrawTicks);
-    f = f * f;
+    f = (f * f + f * 2.0f) / 3.0f;
     return std::min(f, 1.0f);
 }
 
@@ -64,15 +63,13 @@ inline constexpr double kCrossbowArrowSpeed = 3.15;
 inline constexpr float kMultishotAngle = 10.0f;
 
 // TridentItem.releaseUsing: ten ticks of wind-up at least, then the trident leaves at 2.5 blocks a tick; a riptide trident instead
-// pushes its thrower along the look by 1.5 blocks a tick, half again a level, and a block straight up when the thrower stands.
+// pushes its thrower along the look by 3.0 * (1 + level) / 4 blocks a tick, and lifts by 1.1999999 when standing.
 inline constexpr int kTridentMinUseTicks = 10;
 inline constexpr double kTridentSpeed = 2.5;
 inline constexpr float kTridentBaseDamage = 8.0f;
-inline constexpr double kRiptideBaseSpeed = 1.5;
-inline constexpr double kRiptidePerLevel = 0.5;
-inline constexpr double kRiptideLift = 1.0;
+inline constexpr double kRiptideLift = 1.1999999;
 [[nodiscard]] inline double riptideSpeed(int level) {
-    return kRiptideBaseSpeed + kRiptidePerLevel * static_cast<double>(std::max(level, 0));
+    return 3.0 * (1.0 + static_cast<double>(std::max(level, 0))) / 4.0;
 }
 
 // Player.isDamageSourceBlocked: a raised shield answers a blow from the half of the world the player looks at. The game compares the

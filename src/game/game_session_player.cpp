@@ -467,7 +467,7 @@ void GameSession::mobHitsPlayer(float amount, double fromX, double fromZ, float 
     // piercing would go through it, and nothing a mob does bypasses a shield). What the shield takes it wears (Player.hurtCurrentlyUsedShield:
     // a point, and one more for every whole point of a blow of three or more), the attacker is pushed back half a block
     // (LivingEntity.blockUsingShield), and an axe blow takes the shield out of the fight for five seconds (Player.disableShield).
-    if (blockingWithShield() && projectiles::shieldCovers(fromX, fromZ, player_.x, player_.z, player_.yaw)) {
+    if (blockingWithShield() && projectiles::shieldCovers(fromX, fromZ, player_.x, player_.z, player_.yaw, kind == DamageKind::OutOfWorld || kind == DamageKind::Explosion)) {
         playWorldSound("item.shield.block", SoundSource::Players, 1.0f, 0.8f + 0.4f * randomFloat());
         ItemStack& shield = inventory_.item(usedSlot_);
         const int wear = projectiles::shieldWear(amount);
@@ -480,21 +480,10 @@ void GameSession::mobHitsPlayer(float amount, double fromX, double fromZ, float 
             stopUsingItem();
         }
         bool axe = false;
-        if (mobSim_ != nullptr) {
-            Mob* attacker = nullptr;
-            double nearest = 4.0;  // (a melee blow comes from within reach)
-            for (Mob& m : mobSim_->mobs()) {
-                if (m.dead()) continue;
-                const double distance = std::hypot(m.x - fromX, m.z - fromZ);
-                if (distance > nearest) continue;
-                nearest = distance;
-                attacker = &m;
-            }
-            if (attacker != nullptr) {
-                mobSim_->push(attacker->id, 0.5f, player_.x - attacker->x, player_.z - attacker->z);  // (away from the shield)
-                const std::string& inHand = attacker->equipment[kMobHand].isEmpty() ? std::string() : attacker->equipment[kMobHand].type().name;
-                axe = inHand.size() > 4 && inHand.compare(inHand.size() - 4, 4, "_axe") == 0;
-            }
+        if (source != nullptr && kind == DamageKind::Generic && mobSim_ != nullptr) {
+            mobSim_->push(source->id, 0.5f, player_.x - source->x, player_.z - source->z);  // (away from the shield)
+            const std::string& inHand = source->equipment[kMobHand].isEmpty() ? std::string() : source->equipment[kMobHand].type().name;
+            axe = inHand.size() > 4 && inHand.compare(inHand.size() - 4, 4, "_axe") == 0;
         }
         if (axe) disableShield();
         return;  // (the blow does not reach the player: no damage, no knockback)
@@ -709,6 +698,7 @@ bool GameSession::hurt(float amount, bool bypassCooldown, bool bypassArmor, Dama
         amount *= std::max(0.0f, 1.0f - 0.2f * static_cast<float>(std::min(resistance, 4) + 1));
         if (amount <= 0.0f) return false;
     }
+    const float rawAmount = amount;
     if (!bypassArmor) {  // CombatRules.getDamageAfterAbsorb: armor takes up to four fifths of a hit (more of a small one), toughness helps against big ones
         const float armor = armorPoints();
         if (armor > 0.0f) {
@@ -747,6 +737,21 @@ bool GameSession::hurt(float amount, bool bypassCooldown, bool bypassArmor, Dama
         if (vitals_.health - applied > 0.0f) playWorldSound(cry, SoundSource::Players, 1.0f, 1.0f + (randomFloat() - randomFloat()) * 0.2f);
     }
     stats_["custom/damage_taken"] += static_cast<std::int64_t>(std::lround(applied * 10.0f));
+    if (!bypassArmor && !bypassCooldown && rawAmount > 0.0f) {
+        // LivingEntity.hurtArmor: each worn armor piece loses max(1, floor(damage / 4)) durability (respecting Unbreaking).
+        const int wear = std::max(1, static_cast<int>(rawAmount / 4.0f));
+        for (const int slot : {Inventory::kFeet, Inventory::kLegs, Inventory::kChest, Inventory::kHead}) {
+            ItemStack& piece = inventory_.item(slot);
+            if (piece.isEmpty() || !piece.isDamageable() || piece.type().armorSlot == EquipSlot::None) continue;
+            for (int i = 0; i < wear; ++i) {
+                if (!wearSkipped(piece)) ++piece.damage;
+            }
+            if (piece.damage >= piece.maxDamage()) {
+                breakItem(piece.type());
+                piece = ItemStack();
+            }
+        }
+    }
     if (!bypassArmor && !bypassCooldown) causeExhaustion(0.1f);  // (the generic damage type's exhaustion: falls, the void and starving have none)
     // LivingEntity.actuallyHurt: the yellow hearts an absorption effect gave are spent before the player's own health, and the damage that outlives them goes on.
     if (absorption_ > 0.0f) {
@@ -1049,12 +1054,13 @@ void GameSession::tickBurning() {
     const bool fireDamage = gameRuleOn("fire_damage") && !hasEffect("fire_resistance");  // (FireResistanceMobEffect: fire and lava do not touch the player at all)
     if (player_.isInLava()) {
         burnTicks_ = 300;
-        if (fireDamage) hurt(4.0f, false, false, DamageKind::Fire, "lava");
+        if (fireDamage) hurt(4.0f, false, true, DamageKind::Fire, "lava");
     } else if (inFire) {
         burnTicks_ = std::max(burnTicks_, 160);
-        if (fireDamage) hurt(inSoulFire ? 2.0f : 1.0f, false, false, DamageKind::Fire);
+        if (fireDamage) hurt(inSoulFire ? 2.0f : 1.0f, false, true, DamageKind::Fire);
     } else if (inLavaCauldron) {
         burnTicks_ = std::max(burnTicks_, 300);
+        if (fireDamage) hurt(4.0f, false, true, DamageKind::Fire, "lava");
     }
     // LayeredCauldronBlock.entityInside: standing in one puts the flames out and costs a level (powder snow melts to water first).
     if (burnTicks_ > 0 && waterCauldron && physics_) {
@@ -1074,7 +1080,7 @@ void GameSession::tickBurning() {
             burnTicks_ = 0;
             playWorldSound("entity.generic.extinguish_fire", SoundSource::Players, 0.7f, 1.6f + (randomFloat() - randomFloat()) * 0.4f);
         } else {
-            if (burnTicks_ % 20 == 0 && fireDamage) hurt(1.0f, false, false, DamageKind::Fire, "onFire");
+            if (burnTicks_ % 20 == 0 && fireDamage) hurt(1.0f, false, true, DamageKind::Fire, "onFire");
             --burnTicks_;
         }
     }
@@ -1124,7 +1130,7 @@ void GameSession::tickFreezing() {
     }
     const bool canFreeze = !leather && info_.gameType != 3;  // (a spectator is not in a body that freezes)
     player_.freezeTime = powdersnow::freezeStep(player_.freezeTime, inPowderSnow, canFreeze);
-    if (powdersnow::freezeHurts(player_.freezeTime, gameTime_) && gameRuleOn("freeze_damage") && survivalBars()) hurt(1.0f, false, false, DamageKind::Generic, "freeze");
+    if (powdersnow::freezeHurts(player_.freezeTime, gameTime_) && gameRuleOn("freeze_damage") && survivalBars()) hurt(1.0f, false, true, DamageKind::Generic, "freeze");
 }
 
 std::optional<std::array<double, 3>> GameSession::pickupTarget(int id) const {

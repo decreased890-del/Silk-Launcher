@@ -1,4 +1,5 @@
 #include "falcon/game/game_session.hpp"
+#include "falcon/game_version.hpp"
 #include "game_session_internal.hpp"
 
 #include "falcon/game/block_placement.hpp"
@@ -128,7 +129,7 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         if (dx * dx + dz * dz > maxDistSq) continue;
         MobPose pose;
         pose.position = {m.xo + (m.x - m.xo) * partialTick_, m.yo + (m.y - m.yo) * partialTick_, m.zo + (m.z - m.zo) * partialTick_};
-        if (services_.options.entityShadows) renderer_.addEntityShadow(pose.position[0], pose.position[1], pose.position[2], 0.45);
+        if (services_.options.entityShadows) renderer_.addEntityShadow(pose.position[0], pose.position[1], pose.position[2], std::clamp(static_cast<double>(m.width) * 0.65, 0.25, 2.0));
         pose.bodyYaw = m.yawo + wrap(m.yaw - m.yawo) * partial;
         pose.headYaw = m.headYawO + wrap(m.headYaw - m.headYawO) * partial;
         pose.headPitch = m.headPitchO + (m.headPitch - m.headPitchO) * partial;
@@ -219,8 +220,11 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
             int sky = 15, block = 0;
             renderer_.lightAtWithCarried(static_cast<int>(std::floor(pose.position[0])), static_cast<int>(std::floor(pose.position[1])), static_cast<int>(std::floor(pose.position[2])), sky, block);
             pose.light = entityLightColor(sky, block, effectiveGamma());
-            if (p.stuck > 0) pose.bodyYaw = pose.headPitch = 0.0f;  // (an arrow in a block keeps where it was pointing: the velocity is gone, so it stands up; hide that)
-            if (p.stuck == 0) mobs_->render(viewProj, camPos, p.spectral ? "spectral_arrow" : "arrow", pose, mobFogColor, mobFogRange, envFog);
+            if (p.stuck > 0) {
+                pose.bodyYaw = p.lastYaw;
+                pose.headPitch = p.lastPitch;
+            }
+            mobs_->render(viewProj, camPos, p.spectral ? "spectral_arrow" : "arrow", pose, mobFogColor, mobFogRange, envFog);
         } else if (p.kind == Projectile::Kind::ShulkerBullet || p.kind == Projectile::Kind::WitherSkull) {
             MobPose pose;
             pose.bodyYaw = static_cast<float>(std::atan2(-p.vx, p.vz) * 180.0 / 3.14159265358979);
@@ -297,9 +301,13 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
     if (hasEffect("blindness")) {
         fogStart = 1.0f;
         fogEnd = 5.0f;
+        skyNow.horizon = {0.0f, 0.0f, 0.0f};
+        skyNow.zenith = {0.0f, 0.0f, 0.0f};
     } else if (hasEffect("darkness")) {
         fogStart = 2.0f;
         fogEnd = 8.0f;
+        skyNow.horizon = {0.0f, 0.0f, 0.0f};
+        skyNow.zenith = {0.0f, 0.0f, 0.0f};
     }
     renderer_.setEnvironmentFog(fogStart, fogEnd);
     renderer_.setSky(skyNow);
@@ -559,8 +567,8 @@ std::vector<std::string> GameSession::debugLines() const {
     const RenderStats s = renderer_.stats();
     const auto eye = player_.eye();
     std::vector<std::string> lines;
-    lines.push_back(format("Silk " FALCON_VERSION_STRING " (Minecraft 26.4) - %s", info_.name.c_str()));
-    lines.push_back(format("%.0f fps (%.1f ms)  cpu %.1f  gpu %.1f", fps_, frameMillis_, cpuMillis_, renderer_.gpuMillis()));
+    lines.push_back(format("Minecraft %s (%s/vanilla)", activeGameVersionName(), activeGameVersionName()));
+    lines.push_back(format("%.0f fps (%.1f ms)  cpu %.1f  gpu %.1f  [Silk " FALCON_VERSION_STRING "]", fps_, frameMillis_, cpuMillis_, renderer_.gpuMillis()));
     lines.push_back("");
     const int bx = static_cast<int>(std::floor(player_.x));
     const int by = static_cast<int>(std::floor(player_.y));
@@ -785,8 +793,9 @@ void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool ch
 
     // F1 hides the crosshair and the hotbar (the debug screen stays, which is what people take screenshots with).
     if (!hudHidden_ && !usingSpyglass_) {
-        // Crosshair: 15x15 in the middle (only in first person), with the attack indicator under it while the attack is still charging.
+        // Crosshair: 15x15 in the middle (only in first person) using vanilla inverse-color blending, plus attack indicator.
         if (perspective_ == 0) {
+            g.renderer().setInvertBlend(true);
             g.blitSprite("hud/crosshair", (guiWidth - 15) / 2, (guiHeight - 15) / 2, 15, 15);
             if (services_.options.attackIndicator == AttackIndicator::Crosshair) {
                 const float strength = attackStrengthScale();
@@ -795,8 +804,15 @@ void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool ch
                     const int filled = std::min(16, static_cast<int>(strength * 17.0f));
                     g.blitSprite("hud/crosshair_attack_indicator_background", x, y, 16, 4);
                     if (filled > 0) g.blitSpriteRegion("hud/crosshair_attack_indicator_progress", 0, 0, filled, 4, x, y, filled, 4);
+                } else if (mobSim_ != nullptr) {
+                    const auto eye = player_.eyePosition(partialTick_);
+                    const auto look = Look{viewYaw(), player_.pitch}.forward();
+                    if (mobSim_->pick(eye, look, 3.0) >= 0) {
+                        g.blitSprite("hud/crosshair_attack_indicator_full", guiWidth / 2 - 8, guiHeight / 2 - 7 + 16, 16, 16);
+                    }
                 }
             }
+            g.renderer().setInvertBlend(false);
         }
         if (info_.gameType != 3) drawHotbar(g, guiWidth, guiHeight);  // (a spectator has no hotbar: no inventory)
         drawActionBar(g, guiWidth, guiHeight);  // the server's or a mod's line just over the hotbar
@@ -906,13 +922,15 @@ void GameSession::drawFireOverlay(GuiGraphics& g, int guiWidth, int guiHeight) {
 // The 182x22 bar at the bottom middle with the nine hotbar stacks, the selected
 // slot ringed, the offhand stack in its own little frame to the left, and the fading name of the held item above.
 void GameSession::drawHotbar(GuiGraphics& g, int guiWidth, int guiHeight) {
-    const HotbarLayout layout = computeHotbarLayout(guiWidth, guiHeight, survivalBars());  // (the name sits higher where the bars are)
+    const bool mainHandRight = services_.options.mainHandRight;
+    const HotbarLayout layout = computeHotbarLayout(guiWidth, guiHeight, survivalBars(), mainHandRight);
     g.blitSprite("hud/hotbar", layout.left, layout.top, 182, 22);
-    // The attack indicator beside the hotbar: a bar that fills from the bottom, 18 pixels tall, while the attack is charging.
+    // The attack indicator sits on the opposite side of the hotbar from the offhand slot.
     if (services_.options.attackIndicator == AttackIndicator::Hotbar) {
         const float strength = attackStrengthScale();
         if (strength < 1.0f) {
-            const int x = guiWidth / 2 - 91 - 22, y = guiHeight - 20;
+            const int x = mainHandRight ? (guiWidth / 2 + 91 + 6) : (guiWidth / 2 - 91 - 22);
+            const int y = guiHeight - 20;
             const int filled = std::min(18, static_cast<int>(strength * 19.0f));
             g.blitSprite("hud/hotbar_attack_indicator_background", x, y, 18, 18);
             if (filled > 0) g.blitSpriteRegion("hud/hotbar_attack_indicator_progress", 0, 18 - filled, 18, filled, x, y + 18 - filled, 18, filled);
@@ -941,7 +959,7 @@ void GameSession::drawHotbar(GuiGraphics& g, int guiWidth, int guiHeight) {
     };
     const ItemStack& offhand = inventory_.offhand();
     if (!offhand.isEmpty()) {
-        g.blitSprite("hud/hotbar_offhand_left", layout.offhandSpriteX, layout.offhandSpriteY, 29, 24);
+        g.blitSprite(mainHandRight ? "hud/hotbar_offhand_left" : "hud/hotbar_offhand_right", layout.offhandSpriteX, layout.offhandSpriteY, 29, 24);
         drawSlot(offhand, layout.offhandItemX, layout.offhandItemY);
     }
     for (int slot = 0; slot < Inventory::kHotbarSize; ++slot) drawSlot(inventory_.item(slot), layout.slotX(slot), layout.slotY());
@@ -965,7 +983,7 @@ void GameSession::drawHotbar(GuiGraphics& g, int guiWidth, int guiHeight) {
         float pen = static_cast<float>(x);
         for (const TextSpan& span : name) {
             const std::uint32_t rgb = span.hasColor ? span.rgb : rarityColor(stack.type().rarity);
-            g.text(span.text, pen, static_cast<float>(layout.nameY), (static_cast<std::uint32_t>(alpha) << 24) | (rgb & 0xFFFFFFu));
+            g.text(span.text, pen, static_cast<float>(layout.nameY), (static_cast<std::uint32_t>(alpha) << 24) | (rgb & 0xFFFFFFu), true, span.underlined, span.bold);
             pen += static_cast<float>(g.textWidth(span.text, span.bold));
         }
     }
@@ -1049,7 +1067,10 @@ void GameSession::drawSurvivalBars(GuiGraphics& g, int guiWidth, int guiHeight) 
         const int air = std::max(shownAir, 0);
         const int bubbles = std::max(static_cast<int>(std::ceil((air - 2) * 10.0 / maxAir)), 0);
         const int popping = std::max(static_cast<int>(std::ceil(air * 10.0 / maxAir)) - bubbles, 0);
-        for (int i = 0; i < bubbles + popping; ++i) g.blitSprite(i < bubbles ? "hud/air" : "hud/air_bursting", l.foodX(i), l.rowY - 10, 9, 9);
+        for (int i = 0; i < 10; ++i) {
+            const char* sprite = i < bubbles ? "hud/air" : (i < bubbles + popping ? "hud/air_bursting" : "hud/air_empty");
+            g.blitSprite(sprite, l.foodX(i), l.rowY - 10, 9, 9);
+        }
     }
     // The experience strip: the sprite is 182 wide and only the filled part of it is drawn.
     if (showsJumpBar()) {  // (on a saddled horse the jump bar stands where the experience does)

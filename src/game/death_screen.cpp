@@ -24,6 +24,8 @@ bool DeathScreen::mouseClicked(double x, double y, int button) {
 
 void DeathScreen::render(GuiGraphics& graphics, int mouseX, int mouseY, const FrameTime& time) {
     ticks_ += static_cast<double>(time.deltaTicks);
+    const bool enabled = ticks_ >= 20.0;
+    for (auto& widget : widgets_) widget->active = enabled;
     // The red wash: fillGradient(0, 0, w, h, 0x60500000, 0xA0803030), drawn as thin strips.
     const auto channel = [](std::uint32_t c, int shift) { return static_cast<int>((c >> shift) & 0xFFu); };
     constexpr std::uint32_t kTop = 0x60500000u, kBottom = 0xA0803030u;

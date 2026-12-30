@@ -27,8 +27,6 @@ bool netLogging() {
     return on;
 }
 
-constexpr int kProtocolVersion = 777;  // Minecraft 26.3
-
 // What the connection ends with when the server required a pack that could not be put on (the game says multiplayer.requiredTexturePrompt.disconnect
 // there, and the words below are what is said when the language has no line for it).
 constexpr const char* kMissingPackWords = "This server requires a custom resource pack";
@@ -515,7 +513,7 @@ void MultiplayerClient::handleLogin(const Packet& p, RemoteHandler& h) {
             sendClientInformation(0);
             Writer brand;
             brand.string("minecraft:brand");
-            brand.string("falcon");
+            brand.string("vanilla");
             connection_.send(2, brand.data);
             falcon::log::line("join: the login finished as %s (%s) %.2f s after the handshake; the configuration phase begins\n", username_.c_str(), uuidString(selfId_).c_str(),
                               std::chrono::duration<double>(std::chrono::steady_clock::now() - joinStarted_).count());
@@ -2242,7 +2240,10 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
         }
         case 36: {  // explode (ClientboundExplodePacket): blasts nothing here, it carries the knockback a wind charge, TNT or a creeper gives the player
             const ExplodeKnockback push = readExplodeKnockback(p.body);
-            if (push.present && h.velocity) h.velocity(push.vx, push.vy, push.vz);
+            if (push.present) {
+                if (h.addVelocity) h.addVelocity(push.vx, push.vy, push.vz);
+                else if (h.velocity) h.velocity(push.vx, push.vy, push.vz);
+            }
             break;
         }
         case 43: {  // hurt_animation

@@ -1,3 +1,4 @@
+#include "falcon/game_version.hpp"
 #include "falcon/world/data_packs.hpp"
 
 #include "falcon/assets/zip_archive.hpp"
@@ -24,8 +25,6 @@ namespace fs = std::filesystem;
 constexpr std::string_view kVanillaId = "vanilla";
 // The shape of the merged tree. A change to how it is built bumps this, so an old one in the cache is not used.
 constexpr std::uint64_t kMergeLayout = 3;
-// The data pack format of the game's data (26.4), which a pack's overlays are chosen by.
-constexpr int kDataPackFormat = 129;
 
 std::string lowerCase(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -144,7 +143,7 @@ std::vector<std::string> packLayers(const nlohmann::json& meta) {
         }
         if (const auto min = entry.find("min_format"); min != entry.end()) low = majorFormat(*min, low);
         if (const auto max = entry.find("max_format"); max != entry.end()) high = majorFormat(*max, high);
-        if (kDataPackFormat >= low && kDataPackFormat <= high) layers.push_back(directory + "/");
+        if (activeDataPackFormat() >= low && activeDataPackFormat() <= high) layers.push_back(directory + "/");
     }
     return layers;
 }

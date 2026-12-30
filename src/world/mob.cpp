@@ -33,7 +33,7 @@ const std::vector<MobSpecies>& makeSpecies() {
         {"husk", MobKind::Hostile, 20.0f, 0.23f, 3.0f, 35.0f, 0, 5, {{{"rotten_flesh", 0, 2, 1.0f}, {"iron_ingot", 1, 1, 0.025f}}}},
         {"skeleton", MobKind::Hostile, 20.0f, 0.25f, 2.0f, 16.0f, kMobBurnsInDaylight | kMobArcher, 5, {{{"arrow", 0, 2, 1.0f}, {"bone", 0, 2, 1.0f}}}},
         {"stray", MobKind::Hostile, 20.0f, 0.25f, 2.0f, 16.0f, kMobBurnsInDaylight | kMobArcher, 5, {{{"arrow", 0, 2, 1.0f}, {"bone", 0, 2, 1.0f}}}},
-        {"bogged", MobKind::Hostile, 20.0f, 0.25f, 2.0f, 16.0f, kMobBurnsInDaylight | kMobArcher, 5, {{{"arrow", 0, 2, 1.0f}, {"bone", 0, 2, 1.0f}}}},
+        {"bogged", MobKind::Hostile, 16.0f, 0.25f, 2.0f, 16.0f, kMobBurnsInDaylight | kMobArcher, 5, {{{"arrow", 0, 2, 1.0f}, {"bone", 0, 2, 1.0f}}}},
         {"wither_skeleton", MobKind::Hostile, 20.0f, 0.25f, 3.0f, 16.0f, kMobFireImmune, 5, {{{"coal", 0, 1, 1.0f}, {"bone", 0, 2, 1.0f}}}},
         {"creeper", MobKind::Hostile, 20.0f, 0.25f, 0.0f, 16.0f, kMobCreeper, 5, {{{"gunpowder", 0, 2, 1.0f}}}},
         {"spider", MobKind::Hostile, 16.0f, 0.3f, 2.0f, 16.0f, kMobNeutralInDaylight | kMobLeaps | kMobClimbs, 5, {{{"string", 0, 2, 1.0f}, {"spider_eye", 1, 1, 0.33f}}}},
@@ -547,7 +547,7 @@ void Mobs::push(int id, float strength, double towardX, double towardZ) {
     if (m->onGround) m->vy = std::min(0.4, m->vy / 2.0 + static_cast<double>(strength));
 }
 
-bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockback, bool byPlayer, bool bypassArmor) {
+bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockback, bool byPlayer, bool bypassArmor, float armorBypass) {
     Mob* m = find(id);
     if (m == nullptr || m->dead() || amount <= 0.0f) return false;
     const bool dragon = (m->species->traits & kMobDragon) != 0;
@@ -565,6 +565,13 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
         worn.points += 4.0f;
     }
     float applied = bypassArmor ? amount : mobDamageThroughArmor(amount, worn);
+    if (!bypassArmor && armorBypass > 0.0f && worn.points > 0.0f) {
+        // CombatRules.getDamageAfterAbsorb with Breach armor_effectiveness reduction (0.15 per level).
+        const float f = 2.0f + worn.toughness / 4.0f;
+        const float g = std::clamp(worn.points - amount / f, worn.points * 0.2f, 20.0f);
+        const float effectiveness = std::clamp(g / 25.0f - armorBypass, 0.0f, 1.0f);
+        applied = amount * (1.0f - effectiveness);
+    }
     if (std::string_view(m->species->id) == "armadillo" && m->action > 0.5f) applied = std::max(0.0f, (applied - 1.0f) / 2.0f);  // (rolled up: Armadillo.hurtServer)
     if (applied <= 0.0f) return false;
     if (m->invulnerable > 10) {  // In the half second after a hit only a stronger one counts, for the difference
@@ -1526,7 +1533,8 @@ struct MobBrain final : MobActs {
                 if (m.shootCooldown < 20) m.shootCooldown = 20;
             }
             if (m.shootCooldown <= 0) {
-                m.shootCooldown = (in.difficulty >= 3) ? 40 : 60;
+                const bool isBogged = std::string_view(sp().id) == "bogged";
+                m.shootCooldown = isBogged ? ((in.difficulty >= 3) ? 70 : 90) : ((in.difficulty >= 3) ? 40 : 60);
                 const double ax = in.player[0] - m.x, az = in.player[2] - m.z;
                 const double ay = (in.playerEyeY - 0.2) - (m.eyeY() - 0.1);
                 const double horizontal = std::sqrt(ax * ax + az * az);
@@ -2061,7 +2069,11 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
                 m.health = 0.0f;
                 m.deathTime = 100;  // (gone at once)
                 chargedBlast_ = m.charged;
-                if (host_.explode && in.mobGriefing) host_.explode(ex, ey, ez, kPower);
+                if (host_.explode && in.mobGriefing) {
+                    host_.explode(ex, ey, ez, kPower);
+                } else if (host_.sound) {
+                    host_.sound("entity.generic.explode", ex, ey, ez, 4.0f, 0.7f, false);
+                }
                 chargedBlast_ = false;
                 const auto blast = [&](double cx, double cy, double cz) {
                     const double bx = cx - ex, by = cy - ey, bz = cz - ez;
@@ -2615,6 +2627,8 @@ void Mobs::tickShots(const MobTick& in) {
                 if (host_.sound) host_.sound("item.trident.hit", p.x, p.y, p.z, 1.0f, 1.0f, true);
                 p.age = 100000;
             } else if (hitBlock) {
+                p.lastYaw = static_cast<float>(std::atan2(p.vx, p.vz) * 180.0 / kPi);
+                p.lastPitch = static_cast<float>(std::atan2(p.vy, std::sqrt(p.vx * p.vx + p.vz * p.vz)) * 180.0 / kPi);
                 p.stuck = 1;
                 p.inBlock = {hitX, hitY, hitZ};
                 p.vx = p.vy = p.vz = 0.0;
@@ -2740,6 +2754,8 @@ void Mobs::tickShots(const MobTick& in) {
         }
         if (hitBlock) {
             if (p.kind == Projectile::Kind::Arrow) {
+                p.lastYaw = static_cast<float>(std::atan2(p.vx, p.vz) * 180.0 / kPi);
+                p.lastPitch = static_cast<float>(std::atan2(p.vy, std::sqrt(p.vx * p.vx + p.vz * p.vz)) * 180.0 / kPi);
                 p.stuck = 1;
                 p.inBlock = {hitX, hitY, hitZ};
                 p.vx = p.vy = p.vz = 0.0;

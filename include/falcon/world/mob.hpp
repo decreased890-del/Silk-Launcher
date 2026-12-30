@@ -283,6 +283,7 @@ struct Projectile {
     double xo = 0.0, yo = 0.0, zo = 0.0;
     int age = 0;
     int stuck = 0;  // arrow: ticks since it hit a block (0: in flight)
+    float lastYaw = 0.0f, lastPitch = 0.0f;  // saved flight orientation for rendering stuck arrows/tridents
     std::vector<int> pierced;  // piercing: the bodies it has gone through, which it does not meet again
     std::array<int, 3> inBlock{};  // arrow: the block it is stuck in
     int warmup = 0;  // fangs: ticks before it rises out of the ground (it bites eight ticks after that, and is gone twelve ticks later)
@@ -377,7 +378,7 @@ public:
     // The player hits a mob (or an explosion or a fall does): damage after armor, the knockback's strength, and where it came from. True when it counted.
     // `bypassArmor` is what the game's damage type tags say (`#minecraft:bypasses_armor`: fire, lava, falling, the void): those blows go through
     // a kit untouched, as they go through the player's armour.
-    bool hurt(int id, float amount, double fromX, double fromZ, float knockback, bool byPlayer, bool bypassArmor = false);
+    bool hurt(int id, float amount, double fromX, double fromZ, float knockback, bool byPlayer, bool bypassArmor = false, float armorBypass = 0.0f);
     // LivingEntity.knockback on its own: a push of this strength away from the direction (towardX, towardZ) (the blow of a sprinting player pushes a second time, along where they look).
     void push(int id, float strength, double towardX, double towardZ);
     [[nodiscard]] Mob* find(int id);

@@ -92,7 +92,7 @@ void test_stations() {
         pick.enchantments = {{"minecraft:sharpness", 3}, {"minecraft:vanishing_curse", 1}};
         GrindstoneResult one = grindstoneResult(pick, ItemStack(), enchantments.get());
         CHECK(!one.result.isEmpty());
-        CHECK(one.result.damage == 1000 - 1561 / 20);              // 78 points back
+        CHECK(one.result.damage == 1000);                          // vanilla single-item grindstone strips curses without repairing 5%
         CHECK(one.result.enchantments.size() == 1);                // the curse stays, sharpness goes
         CHECK(one.result.enchantments[0].id == "minecraft:vanishing_curse");
         CHECK(one.experience == 23);                               // sharpness III costs 1 + 11 * 2 levels; a curse pays nothing

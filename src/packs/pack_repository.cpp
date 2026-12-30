@@ -1,3 +1,4 @@
+#include "falcon/game_version.hpp"
 #include "falcon/packs/pack_repository.hpp"
 
 #include "falcon/assets/zip_archive.hpp"
@@ -107,8 +108,10 @@ std::vector<FormatRange> rangesOf(const json& value) {
 }
 
 bool matchesThisGame(const json& formats) {
+    const int major = activeResourcePackFormat();
+    const int minor = activeResourcePackFormatMinor();
     for (const FormatRange& range : rangesOf(formats)) {
-        if (range.contains(PackRepository::kResourcePackFormat, PackRepository::kResourcePackFormatMinor)) return true;
+        if (range.contains(major, minor)) return true;
     }
     return false;
 }
@@ -132,14 +135,16 @@ PackCompatibility PackRepository::checkFormat(const std::string& mcmetaJson) {
         if (const auto one = formatOf(pack["pack_format"])) ranges.push_back({*one, *one});
     }
     if (ranges.empty()) return PackCompatibility::Broken;
+    const int major = activeResourcePackFormat();
+    const int minor = activeResourcePackFormatMinor();
     for (const FormatRange& range : ranges) {
-        if (range.contains(kResourcePackFormat, kResourcePackFormatMinor)) return PackCompatibility::Compatible;
+        if (range.contains(major, minor)) return PackCompatibility::Compatible;
     }
     // Which side: older than every range of the pack (the pack needs a newer game), or newer than all of them.
     bool olderThanAll = true;
     for (const FormatRange& range : ranges) {
-        const bool older = kResourcePackFormat < range.min.major ||
-                           (kResourcePackFormat == range.min.major && range.min.minor >= 0 && kResourcePackFormatMinor < range.min.minor);
+        const bool older = major < range.min.major ||
+                           (major == range.min.major && range.min.minor >= 0 && minor < range.min.minor);
         if (!older) olderThanAll = false;
     }
     return olderThanAll ? PackCompatibility::TooNew : PackCompatibility::TooOld;

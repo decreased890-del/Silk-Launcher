@@ -1,3 +1,4 @@
+#include "falcon/game_version.hpp"
 #include "falcon/world/level_summary.hpp"
 
 #include "falcon/assets/nbt.hpp"
@@ -192,17 +193,17 @@ std::optional<LevelSummary> readLevelSummary(const fs::path& dir) {
     const NbtTag* version = data.get("Version");
     std::string series = kCurrentSeries;
     if (version != nullptr && version->type == NbtTag::Type::Compound) {
-        s.versionName = version->getString("Name", kCurrentVersionName);
-        s.versionId = static_cast<int>(version->getInt("Id", kCurrentDataVersion));
+        s.versionName = version->getString("Name", activeGameVersionName());
+        s.versionId = static_cast<int>(version->getInt("Id", activeDataVersion()));
         series = version->getString("Series", kCurrentSeries);
     }  // without a Version compound: no name, id 0
     s.compatible = series == kCurrentSeries;
 
     if ((s.versionId < 4772 ? 0 : s.versionId) < kFileFixThreshold) {
         s.backup = BackupStatus::FileFixingRequired;
-    } else if (s.versionId > kCurrentDataVersion) {
+    } else if (s.versionId > activeDataVersion()) {
         s.backup = BackupStatus::Downgrade;
-    }  // UpgradeToSnapshot only applies to a snapshot client; 26.4 is stable
+    }  // UpgradeToSnapshot only applies to a snapshot client; 26.3 and 26.4 are stable
 
     if (const NbtTag* features = data.get("enabled_features"); features != nullptr && features->type == NbtTag::Type::List) {
         for (const NbtTag& feature : features->items) {

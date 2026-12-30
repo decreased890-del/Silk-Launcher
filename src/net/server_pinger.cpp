@@ -619,7 +619,7 @@ struct PingRun {
 
         ping.update([&](PingSnapshot& snap) {
             snap.pingMillis = elapsed;
-            snap.state = snap.protocol == kProtocolVersion ? PingState::Successful : PingState::Incompatible;
+            snap.state = snap.protocol == activeProtocolVersion() ? PingState::Successful : PingState::Incompatible;
         });
         return true;
     }

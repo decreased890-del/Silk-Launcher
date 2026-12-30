@@ -102,7 +102,8 @@ void PauseScreen::init() {
     addButton(text("gui.stats"), l.statistics, openScreen<StatisticsScreen>(navigator_, services_));
     addButton(text("menu.options"), l.options, openScreen<OptionsScreen>(navigator_, services_));
     addButton(text("options.worldOptions.button"), l.worldOptions, openScreen<WorldOptionsScreen>(navigator_, services_));
-    addButton(text("menu.returnToMenu"), l.quit, [this] {
+    const bool remote = services_.session != nullptr && services_.session->isRemote();
+    addButton(text(remote ? "menu.disconnect" : "menu.returnToMenu"), l.quit, [this] {
         if (services_.quitWorld) services_.quitWorld();
     });
 }

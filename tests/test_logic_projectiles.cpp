@@ -12,11 +12,10 @@
 using namespace falcon::projectiles;
 
 void testProjectileRules() {
-    // BowItem.getPowerForTime: a tenth of a second is a quarter of a draw, twenty ticks all of it, and no more than that however long the
-    // string is held.
+    // BowItem.getPowerForTime: (f * f + f * 2) / 3 over twenty ticks, capped at 1.0.
     LCHECK(bowPower(0) == 0.0f);
-    LCHECK(std::abs(bowPower(10) - 0.25f) < 1.0e-6f);
-    LCHECK(std::abs(bowPower(5) - 0.0625f) < 1.0e-6f);
+    LCHECK(std::abs(bowPower(10) - 5.0f / 12.0f) < 1.0e-6f);
+    LCHECK(std::abs(bowPower(5) - 9.0f / 48.0f) < 1.0e-6f);
     LCHECK(bowPower(20) == 1.0f);
     LCHECK(bowPower(40) == 1.0f);
     LCHECK(bowPower(-3) == 0.0f);  // (a clamped negative charge)
@@ -41,11 +40,12 @@ void testProjectileRules() {
     LCHECK(crossbowChargeTicks(4) == 5);
     LCHECK(crossbowChargeTicks(9) == kCrossbowMinChargeTicks);
 
-    // TridentItem.releaseUsing: ten ticks of wind-up at least, and riptide's 1.5 blocks a tick, half again a level.
+    // TridentItem.releaseUsing: ten ticks of wind-up at least, and riptide's 3 * (1 + level) / 4.
     LCHECK(kTridentMinUseTicks == 10);
-    LCHECK(riptideSpeed(0) == 1.5);
-    LCHECK(riptideSpeed(1) == 2.0);
-    LCHECK(riptideSpeed(3) == 3.0);
+    LCHECK(std::abs(riptideSpeed(0) - 0.75) < 1.0e-9);
+    LCHECK(std::abs(riptideSpeed(1) - 1.5) < 1.0e-9);
+    LCHECK(std::abs(riptideSpeed(2) - 2.25) < 1.0e-9);
+    LCHECK(std::abs(riptideSpeed(3) - 3.0) < 1.0e-9);
 
     // Player.isDamageSourceBlocked. The player stands at (0, 0) looking south (+z, yaw 0), which is the game's yaw 0.
     LCHECK(shieldCovers(0.0, 5.0, 0.0, 0.0, 0.0f));    // in front: blocked

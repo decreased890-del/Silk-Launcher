@@ -49,7 +49,9 @@ void GameSession::useUpOne(ItemStack& stack) {
 
 void GameSession::wearTool(ItemStack& tool, int amount) {
     if (creative() || tool.maxDamage() <= 0) return;
-    tool.damage += amount;
+    for (int i = 0; i < amount; ++i) {
+        if (!wearSkipped(tool)) ++tool.damage;
+    }
     if (tool.damage < tool.maxDamage()) return;
     breakItem(tool.type());
     tool = ItemStack();

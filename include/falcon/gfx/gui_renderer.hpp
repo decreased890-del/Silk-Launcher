@@ -34,6 +34,8 @@ public:
 
     // Text mode mimics Minecraft's text shader, which drops fragments with alpha < 0.1.
     void setTextMode(bool enabled);
+    // Inverted blend mode mimics vanilla Minecraft's crosshair (ONE_MINUS_DST_COLOR, ONE_MINUS_SRC_COLOR).
+    void setInvertBlend(bool enabled);
 
     // Clips drawing to a rectangle given in GUI units (top-left origin). Flushes pending quads.
     void enableScissor(int x0, int y0, int x1, int y1);
@@ -62,6 +64,7 @@ private:
     std::vector<Vertex> vertices_;
     gl::GLuint currentTexture_ = 0;
     bool textMode_ = false;
+    bool invertBlend_ = false;
 
     Mat4 projection_;
     Pose2D pose_;

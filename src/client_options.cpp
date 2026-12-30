@@ -67,9 +67,19 @@ static std::string nextValue(int& i, int argc, const char* const* argv) {
 
 std::string usageText() {
     return "Usage: Falcon [options]\n"
-            "  --assets <dir>          Unpacked game assets (the folder that contains 'minecraft/').\n"
-            "                          Default: $FALCON_ASSETS_DIR, then the Falcon launcher's %LOCALAPPDATA%\\Falcon\\game\\26.4\\assets,\n"
-            "                          then the newest 26.4 assets another launcher has unpacked.\n"
+           "  --assets <dir>          Unpacked game assets (the folder that contains 'minecraft/').\n"
+           "                          Default: $FALCON_ASSETS_DIR, then the launcher's game/26.3/assets or game/26.4/assets,\n"
+           "                          then the newest matching assets another launcher has unpacked.\n"
+           "  --data <dir>            Game data root containing registries.json and data/ (defaults next to assets).\n"
+           "  --game-version <ver>    Target Minecraft version (26.3 or 26.4).\n"
+           "  --protocol <num>        Override network protocol version (777 for 26.3, 778 for 26.4).\n"
+           "  --java-edition          Keep the original vanilla JAVA EDITION badge (default).\n"
+           "  --cpp-edition           Replace the title badge with C++ EDITION.\n"
+           "  --session-server <url>  Custom Yggdrasil session server URL.\n"
+           "  --skin <png>            Custom player skin texture.\n"
+           "  --skin-slim             Use slim (3px) arms for custom skin.\n"
+           "  --cape <png>            Custom player cape texture.\n"
+           "  --new-world             Create the --play world if missing.\n"
            "  --size <W>x<H>          Initial window size (default 854x480)\n"
            "  --capture <file.png>    Save one frame as a PNG and exit\n"
            "  --capture-after <s>     Seconds to run before capturing (default 4)\n"
@@ -206,6 +216,8 @@ ClientOptions parseOptions(int argc, const char* const* argv) {
             o.keys.push_back(scripted);
         } else if (arg == "--java-edition") {
             o.keepJavaEdition = true;
+        } else if (arg == "--cpp-edition") {
+            o.keepJavaEdition = false;
         } else if (arg == "--audio-test") {
             o.audioTest = true;
         } else if (arg == "--audio-devices") {

@@ -144,7 +144,7 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
         for (int i = 0; i < 9; ++i) turn("tentacle" + std::to_string(i), 0, 0.2f * std::sin(age * 0.3f + static_cast<float>(i)) + 0.4f);
     } else if (type == "silverfish" || type == "endermite") {
         for (int i = 0; i < 7; ++i) turn("segment" + std::to_string(i), 1, std::cos(age * 0.9f + static_cast<float>(i) * 0.15f * 3.1415927f) * 3.1415927f * 0.05f * static_cast<float>(1 + std::abs(i - 2)));
-    } else if (type == "parrot" || type == "allay") {
+    } else if (type == "parrot") {
         const float flap = std::cos(age * 1.1f) * 0.45f;
         turn("right_wing", 2, flap);
         turn("left_wing", 2, -flap);
@@ -174,10 +174,6 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
                 head->rotation[0] = (0.62831855f + 0.2199115f * std::sin(age * 0.7f)) * pose.action + head->rotation[0] * (1.0f - pose.action);
             }
         }
-    } else if (type == "villager" || type == "wandering_trader" || type == "witch") {  // VillagerModel.setupAnim: calm vanilla 0.5x leg stride & steady crossed arms
-        const float vSwing = std::cos(pose.walkPosition * 0.6662f) * 1.4f * pose.walkSpeed * 0.5f;
-        turn("right_leg", 0, vSwing);
-        turn("left_leg", 0, -vSwing);
     } else if (type == "rabbit") {  // RabbitModel.setupAnim: hop legs and twitch ears
         const float hop = std::sin(pose.walkPosition * 0.6662f) * pose.walkSpeed;
         turn("left_haunch", 0, hop * 0.85f);
@@ -191,11 +187,6 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
         turn("right_ear", 0, pose.headPitch * 0.0174533f - ear);
         turn("left_ear", 1, pose.headYaw * 0.0174533f);
         turn("right_ear", 1, pose.headYaw * 0.0174533f);
-    } else if (type == "wolf" || type == "cat" || type == "ocelot" || type == "fox") {
-        // Gentle tail wag / sway and natural head tilt
-        const float tailWag = std::cos(pose.walkPosition * 0.6662f) * 0.35f * pose.walkSpeed + std::sin(age * 0.12f) * 0.08f;
-        turn("tail", 1, tailWag);
-        turn("tail1", 1, tailWag);
     } else if (type == "tadpole") {  // TadpoleModel: the tail wags
         turn("tail", 1, -0.25f * std::sin(age * 0.3f));
     }

@@ -1,3 +1,4 @@
+#include "falcon/game_version.hpp"
 #include "falcon/client.hpp"
 #include "falcon/platform/dialog.hpp"
 #include "falcon/util/log.hpp"
@@ -59,9 +60,17 @@ int main(int argc, char** argv) {
     // The client's own log (logs/client.log in Falcon's folder) and the crash report. A scripted run (a capture, a background run) does not fill the person's folder unless it is
     // told where to write (FALCON_LOG_DIR).
     const bool automated = isAutomatedRun(argc, argv);
+    std::string detectedVer = falcon::kVersion26_3.name;
+    for (int i = 1; i + 1 < argc; ++i) {
+        if (std::strcmp(argv[i], "--game-version") == 0) {
+            detectedVer = argv[i + 1];
+            break;
+        }
+    }
+    falcon::setActiveGameVersion(detectedVer);
     {
         falcon::log::Settings settings;
-        settings.version = "Falcon " FALCON_VERSION_STRING " (Minecraft Java 26.4)";
+        settings.version = std::string("Silk " FALCON_VERSION_STRING " (Minecraft Java ") + falcon::activeGameVersionName() + ")";
         settings.commandLine = describeArguments(argc, argv);
         bool help = false;  // (a --help run must not push the log of the last real run out of the way)
         for (int i = 1; i < argc; ++i) help = help || std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0;

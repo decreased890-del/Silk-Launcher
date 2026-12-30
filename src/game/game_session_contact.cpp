@@ -36,7 +36,7 @@ void GameSession::tickContact() {
     // MagmaBlock.stepOn: whoever walks on it without sneaking is burnt (minecraft:hot_floor, one point).
     if (player_.onGround && !player_.sneaking && fireHurts) {
         const int x = static_cast<int>(std::floor(player_.x)), y = static_cast<int>(std::floor(player_.y - 0.2)), z = static_cast<int>(std::floor(player_.z));
-        if (registry_->type(renderer_.level().block(x, y, z)).name == "magma_block") hurt(1.0f, false, false, DamageKind::Fire, "hotFloor");
+        if (registry_->type(renderer_.level().block(x, y, z)).name == "magma_block") hurt(1.0f, false, true, DamageKind::Fire, "hotFloor");
     }
     // LivingEntity.baseTick and Entity.isInWall: a head inside a block that suffocates (a full, solid cube: glass and leaves do not) takes a
     // point a tick, through armour. The box tested is flat, at eye height, and four fifths of the body wide.
@@ -75,7 +75,7 @@ void GameSession::tickContact() {
     // SweetBerryBushBlock.entityInside: a bush past its first stage scratches whoever moves through it (0.003 of a block a tick is enough).
     const bool moved = std::abs(player_.x - player_.xo) >= 0.003 || std::abs(player_.z - player_.zo) >= 0.003;
     if (berries && moved) hurt(1.0f, false, false, DamageKind::Generic, "sweetBerryBush");
-    if (campfire > 0.0f && fireHurts) hurt(campfire, false, false, DamageKind::Fire, "inFire");  // (campfire damage says "went up in flames")
+    if (campfire > 0.0f && fireHurts) hurt(campfire, false, true, DamageKind::Fire, "inFire");  // (campfire damage says "went up in flames")
 }
 
 }  // namespace falcon

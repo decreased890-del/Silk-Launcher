@@ -1,3 +1,4 @@
+#include "falcon/game_version.hpp"
 #include "falcon/net/server_pack_downloader.hpp"
 
 #include "falcon/packs/server_packs.hpp"
@@ -73,8 +74,10 @@ std::wstring widen(const std::string& utf8) {
 // WinHTTP: the system's proxy settings and certificates, no library to ship. The answer is written to `part` as it comes, and a redirect is
 // followed (a server's pack is usually a CDN address that redirects).
 bool fetchToFile(const WebAddress& address, const std::filesystem::path& part, long& size, std::string& error) {
-    HINTERNET session = WinHttpOpen(L"Falcon", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (session == nullptr) session = WinHttpOpen(L"Falcon", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    const std::string ua = std::string("Minecraft Java/") + activeGameVersionName();
+    const std::wstring wua = widen(ua);
+    HINTERNET session = WinHttpOpen(wua.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (session == nullptr) session = WinHttpOpen(wua.c_str(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (session == nullptr) {
         error = "WinHTTP cannot start (error " + std::to_string(GetLastError()) + ")";
         return false;
@@ -146,7 +149,7 @@ bool fetchToFile(const WebAddress& address, const std::filesystem::path& part, l
     }
     TlsStream stream;
     if (!stream.connect(address.host, address.port, 10000, 20000, error)) return false;
-    const HttpHeaderList headers = {{"User-Agent", "Falcon"}, {"Accept", "*/*"}};
+    const HttpHeaderList headers = {{"User-Agent", std::string("Minecraft Java/") + activeGameVersionName()}, {"Accept", "*/*"}};
     if (!sendHttpRequest(stream, "GET", address.host, address.path, headers, {}, false, error)) return false;
     HttpHead head;
     if (!readHttpHead(stream, head, error)) return false;

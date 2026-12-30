@@ -689,7 +689,7 @@ int bookshelfPower(const std::function<bool(int dx, int dy, int dz)>& isBookshel
             for (const int dy : {0, 1}) {
                 if (count >= 15) return 15;
                 if (!isBookshelf(dx, dy, dz)) continue;
-                if (!isTransparent(dx, dy + 1, dz)) continue;  // EnchantingTableBlock.isValidBookshelf: the cell above the shelf is clear
+                if (!isTransparent(dx / 2, dy, dz / 2)) continue;  // EnchantingTableBlock.isValidBookshelf: the gap between table and shelf must be empty
                 ++count;
             }
         }

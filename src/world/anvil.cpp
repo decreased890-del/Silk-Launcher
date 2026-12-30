@@ -50,7 +50,9 @@ int mergeEnchantments(ItemStack& result, const ItemStack& sacrifice, const Encha
             continue;
         }
         applyEnchantment(result, offered.id, merged);
-        cost += def->anvilCost * merged;
+        // Vanilla AnvilMenu: enchanting from an enchanted book halves anvil_cost (minimum 1).
+        const int unitCost = sacrifice.type().name == "enchanted_book" ? std::max(1, def->anvilCost / 2) : def->anvilCost;
+        cost += unitCost * merged;
     }
     return cost;
 }
@@ -174,11 +176,13 @@ AnvilResult createAnvilResult(const ItemStack& target, const ItemStack& sacrific
     }
 
     if (cost <= 0) return AnvilResult{};  // nothing can be made of these
-    // The prior work penalty of both stacks is added to what the operation costs, and the result carries what its own next use will
-    // add (AnvilMenu.createResult and ItemStack's repair cost: 0, 1, 3, 7, 15 ...).
-    out.cost = cost + target.workPenalty + sacrifice.workPenalty;
+    // The prior work penalty of both stacks is added to what the operation costs.
+    // Vanilla AnvilMenu: rename-only operations are capped at 39 levels and do not increase prior work penalty.
+    const bool renameOnly = renamed && cost == 1 && sacrifice.isEmpty();
+    const int totalCost = cost + target.workPenalty + sacrifice.workPenalty;
+    out.cost = renameOnly ? std::min(totalCost, 39) : totalCost;
     out.renamed = renamed;
-    result.workPenalty = increasedRepairCost(std::max(target.workPenalty, sacrifice.workPenalty));
+    result.workPenalty = renameOnly ? target.workPenalty : increasedRepairCost(std::max(target.workPenalty, sacrifice.workPenalty));
     out.result = std::move(result);
     return out;
 }

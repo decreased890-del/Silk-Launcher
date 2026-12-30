@@ -84,15 +84,17 @@ GameSession::Blow GameSession::blowDamage() {
     const float speed = held.isEmpty() ? 4.0f : held.type().attackSpeed();
     blow.strength = std::clamp((static_cast<float>(sinceAttack_) + 0.5f) / (20.0f / speed), 0.0f, 1.0f);
     blow.damage = base * (0.2f + blow.strength * blow.strength * 0.8f);
-    blow.crit = blow.strength > 0.9f && player_.fallDistance > 0.0 && !player_.onGround && !player_.inWater && !player_.sprinting;
+    blow.crit = blow.strength > 0.9f && player_.fallDistance > 0.0 && !player_.onGround && !player_.inWater && !player_.sprinting &&
+                !hasEffect("blindness") && !player_.fallFlying && ridingMobId_ < 0 && !ridingLocalBoat() && !ridingLocalMinecart();
     if (blow.crit) blow.damage *= 1.5f;
-    // MaceItem.getAttackDamageBonus (100% vanilla Java 1.21+):
-    // Triggers when falling > 1.5 blocks. Uncapped piecewise fall scaling:
+    // MaceItem.getAttackDamageBonus (vanilla Java 1.21+):
+    // Triggers when falling > 1.5 blocks and not gliding. Piecewise fall scaling:
     //   0..3 blocks: 4 dmg/block (up to 12)
     //   3..8 blocks: 2 dmg/block (+10 = 22)
-    //   8+ blocks:   1 dmg/block (uncapped!)
-    // Plus Density enchantment (+0.5 * level per fallen block, uncapped) and Breach armor bypass.
-    if (!held.isEmpty() && held.type().name == "mace" && player_.fallDistance > 1.5 && !player_.onGround && !player_.inWater) {
+    //   8+ blocks:   1 dmg/block (uncapped)
+    // Plus Density enchantment (+0.5 * level per fallen block, uncapped) and Breach armor effectiveness reduction.
+    // Fall reset and smash sound are deferred to attackMob() after hurtLanded so invulnerable hits don't negate fall damage.
+    if (!held.isEmpty() && held.type().name == "mace" && player_.fallDistance > 1.5 && !player_.onGround && !player_.inWater && !player_.fallFlying) {
         const float fallen = static_cast<float>(player_.fallDistance);
         float smash = 0.0f;
         if (fallen <= 3.0f) {
@@ -108,10 +110,6 @@ GameSession::Blow GameSession::blowDamage() {
             }
         }
         blow.damage += smash;
-        const bool heavy = fallen >= 5.0f;
-        player_.fallDistance = 0.0;
-        if (player_.vy < 0.0) player_.vy = 0.05;  // Negate fall damage on smash hit just like vanilla Java
-        playWorldSound(heavy ? "item.mace.smash_ground_heavy" : "item.mace.smash_ground", SoundSource::Players, 1.0f, 1.0f);
     }
     // Spear speed-scaled momentum bonus (Mounts of Mayhem 1.21.11 / 26.x vanilla parity):
     // Sprinting, leaping, or charging adds kinetic damage proportional to player velocity.
@@ -128,7 +126,7 @@ GameSession::Blow GameSession::blowDamage() {
 // sweeping edge), the sounds, and a weapon that wears a little.
 void GameSession::attackMob(int id) {
     const ItemStack& held = inventory_.selectedItem();
-    const bool wasMaceSmash = !held.isEmpty() && held.type().name == "mace" && player_.fallDistance > 1.5 && !player_.onGround && !player_.inWater;
+    const bool wasMaceSmash = !held.isEmpty() && held.type().name == "mace" && player_.fallDistance > 1.5 && !player_.onGround && !player_.inWater && !player_.fallFlying;
     const float maceFallHeight = wasMaceSmash ? static_cast<float>(player_.fallDistance) : 0.0f;
     const Blow blow = blowDamage();
     const bool strong = blow.strength > 0.9f;
@@ -172,13 +170,13 @@ void GameSession::attackMob(int id) {
     bool hurtLanded = false;
     if (mobSim_) {
         // Two pushes, as the game does (LivingEntity.hurtServer: 0.4 away from the player; Player.attack: another 0.5 along where they look when they sprint): the second keeps only half of the first.
+        // Vanilla Breach reduces target armor effectiveness by 15% per level (I:15%, II:30%, III:45%, IV:60%).
         int breachLevel = 0;
         for (const auto& [enchId, lvl] : held.enchantments) {
             if (enchId == "breach" || enchId == "minecraft:breach") breachLevel = std::max(breachLevel, lvl);
         }
-        const bool bypassArmor = breachLevel >= 4;
-        if (breachLevel > 0 && !bypassArmor) damage *= 1.0f + 0.12f * static_cast<float>(breachLevel);
-        hurtLanded = mobSim_->hurt(id, damage, player_.x, player_.z, 0.4f, true, bypassArmor);
+        const float armorBypass = 0.15f * static_cast<float>(std::clamp(breachLevel, 0, 4));
+        hurtLanded = mobSim_->hurt(id, damage, player_.x, player_.z, 0.4f, true, false, armorBypass);
         if (hurtLanded && sprintHit) {
             const double yaw = static_cast<double>(player_.yaw) * 3.14159265358979 / 180.0;
             mobSim_->push(id, 0.5f, std::sin(yaw), -std::cos(yaw));
@@ -187,8 +185,14 @@ void GameSession::attackMob(int id) {
         if (hurtLanded && igniteSeconds > 0.0f) {
             if (Mob* victim = mobSim_->find(id); victim != nullptr) victim->burn = std::max(victim->burn, static_cast<int>(std::lround(igniteSeconds * 20.0f)));
         }
-        // Vanilla Java Mace Smash AOE Shockwave (3.5-block knockback ring) + Wind Burst bounce + Breach bonus
+        // Vanilla Java Mace Smash AOE Shockwave (3.5-block knockback ring) + Wind Burst bounce
         if (hurtLanded && wasMaceSmash) {
+            const Mob* hitMob = mobSim_->find(id);
+            const bool victimOnGround = hitMob == nullptr || hitMob->onGround;
+            const bool heavy = maceFallHeight >= 5.0f;
+            player_.fallDistance = 0.0;
+            if (player_.vy < 0.0) player_.vy = 0.05;
+            playWorldSound(!victimOnGround ? "item.mace.smash_air" : (heavy ? "item.mace.smash_ground_heavy" : "item.mace.smash_ground"), SoundSource::Players, 1.0f, 1.0f);
             constexpr double kShockRadius = 3.5;
             std::vector<int> shockTargets;
             for (const Mob& m : mobSim_->mobs()) {
@@ -210,13 +214,14 @@ void GameSession::attackMob(int id) {
                 particles_.spawnNamed("cloud", mobX + std::cos(a) * 0.9, victimBox.minY + 0.15, mobZ + std::sin(a) * 0.9,
                                       std::cos(a) * 0.25, 0.12, std::sin(a) * 0.25);
             }
-            // Wind Burst enchantment: bounces player high into the air for chained Mace smash combos!
+            // Wind Burst enchantment: vanilla knockback multipliers 1.2 (I, ~8b), 1.75 (II, ~16b), 2.2 (III, ~24b).
             int windBurstLevel = 0;
             for (const auto& [enchId, lvl] : held.enchantments) {
                 if (enchId == "wind_burst" || enchId == "minecraft:wind_burst") windBurstLevel = std::max(windBurstLevel, lvl);
             }
             if (windBurstLevel > 0) {
-                player_.vy = 0.72 + 0.24 * static_cast<double>(windBurstLevel);
+                static constexpr double kWindBurstImpulse[4] = {0.0, 0.90, 1.25, 1.55};
+                player_.vy = windBurstLevel <= 3 ? kWindBurstImpulse[windBurstLevel] : (1.55 + 0.28 * static_cast<double>(windBurstLevel - 3));
                 player_.onGround = false;
                 player_.fallDistance = 0.0;
                 const std::array<double, 3> burstPos = {player_.x, player_.y, player_.z};
@@ -231,7 +236,7 @@ void GameSession::attackMob(int id) {
                                       0.0, gaussian() * 0.2);
             }
         }
-        stats_["custom/damage_dealt"] += static_cast<std::int64_t>(std::lround(damage * 10.0f));
+        if (hurtLanded) stats_["custom/damage_dealt"] += static_cast<std::int64_t>(std::lround(damage * 10.0f));
         if (wasAlive) {
             for (const Mob& m : mobSim_->mobs()) {
                 if (m.id == id && (m.dead() || ((m.species->traits & kMobDragon) != 0 && m.dragonPhase == 9))) {
@@ -240,9 +245,9 @@ void GameSession::attackMob(int id) {
                 }
             }
         }
-        // Sweeping edge (Player.attack): a charged sword blow also cuts what stands beside the victim — the victim's box grown by a
-        // block each way and a quarter up and down — for 1 + the ratio of the blow's own damage, and pushes it away.
-        if (sweeping > 0.0f && strong && !player_.sprinting) {
+        // Player.attack: any sword sweeps when fully charged, on ground, not sprinting, and not critting.
+        const bool isSword = !held.isEmpty() && held.type().name.ends_with("_sword");
+        if (isSword && strong && !player_.sprinting && !crit && player_.onGround) {
             const Aabb reach{victimBox.minX - 1.0, victimBox.minY - 0.25, victimBox.minZ - 1.0, victimBox.maxX + 1.0, victimBox.maxY + 0.25, victimBox.maxZ + 1.0};
             const float sweepDamage = 1.0f + sweeping * (held.isEmpty() ? 1.0f : held.type().attackDamage());
             std::vector<int> beside;  // (the ids first: a blow can take a mob out of the list the loop is walking)
@@ -259,7 +264,11 @@ void GameSession::attackMob(int id) {
             if (swept) playWorldSound("entity.player.attack.sweep", SoundSource::Players, 1.0f, 1.0f);
         }
     }
-    if (!creative()) damageHeldTool(held.type().maxDamage > 0 && held.type().attackDamageBonus > 0.0f ? 1 : 0);
+    if (!creative() && hurtLanded && held.type().maxDamage > 0 && held.type().attackDamageBonus > 0.0f) {
+        const std::string& hname = held.type().name;
+        const bool miningTool = hname.ends_with("_pickaxe") || hname.ends_with("_axe") || hname.ends_with("_shovel") || hname.ends_with("_hoe");
+        damageHeldTool(miningTool ? 2 : 1);
+    }
 }
 
 // How far the attack has charged, 0 to 1, over the 20 / attack speed ticks the held item takes (4 when the hand is empty).
@@ -469,6 +478,7 @@ void GameSession::stopDigging(bool abort) {
 // Survival digging, as MultiPlayerGameMode does it. The click starts it (a block that is instant to dig goes at once); each game tick after that takes
 // another share off the block until it is gone, then comes a pause of 5 ticks. Aiming at another block, or another item in the hand, starts over.
 void GameSession::digSurvival(double dt, bool fresh) {
+    if (info_.gameType == 2) return;  // Adventure mode cannot break blocks without can_break
     ItemStack& tool = inventory_.selectedItem();
     if (!target_ || (digPos_ && (*digPos_ != std::array<int, 3>{target_->x, target_->y, target_->z} || digItem_ != tool.item))) stopDigging();
     if (!target_) return;
@@ -593,8 +603,8 @@ void GameSession::interact(double dt, bool active) {
         if (usingSpyglass_) stopUsingSpyglass();
         return;
     }
-    // Spectators do nothing; adventure players cannot break or place blocks (on a server they can still hit).
-    if (info_.gameType == 3 || (info_.gameType == 2 && !remote_)) return;
+    // Spectators do nothing; adventure players can still fight, interact, and use items.
+    if (info_.gameType == 3) return;
 
     if (!interactionWasActive_) {  // a screen has just closed: the button that closed it is not an attack or a use
         interactionWasActive_ = true;
@@ -630,7 +640,7 @@ void GameSession::interact(double dt, bool active) {
     const ItemStack& aimed = inventory_.selectedItem();
     const std::string& aimedName = aimed.type().name;
     const bool spear = !aimed.isEmpty() && aimedName.size() > 6 && aimedName.compare(aimedName.size() - 6, 6, "_spear") == 0;
-    const double entityReach = spear ? 4.0 : 3.0;
+    const double entityReach = spear ? 4.0 : (creative() ? 5.0 : 3.0);
     // A use press walks the two hands: the main hand first, then the offhand when the
     // main one has nothing that can be used (a sword or a pickaxe, say) or is empty.
     ItemStack& mainStack = inventory_.selectedItem();
@@ -645,8 +655,12 @@ void GameSession::interact(double dt, bool active) {
                                                 "end_crystal", "egg", "brown_egg", "blue_egg", "snowball", "ender_pearl", "experience_bottle", "wind_charge", "minecart", "oak_boat", "splash_potion",
                                                 "lingering_potion", "glass_bottle", "honeycomb", "bone_meal"};
         for (const char* name : kUseItems) if (mainName == name) mainUse = true;
-        if (mainName.ends_with("_boat") || mainName.ends_with("_raft") || mainName.ends_with("_minecart") || mainName.ends_with("_bucket") || mainName.ends_with("_shovel") ||
-            mainName.ends_with("_hoe") || mainName.ends_with("_spear")) mainUse = true;
+        if (mainName.ends_with("_boat") || mainName.ends_with("_raft") || mainName.ends_with("_minecart") || mainName.ends_with("_bucket") || mainName.ends_with("_spear")) mainUse = true;
+        // Minecraft 26.3: offhand shield takes precedence over shovels and hoes when no block target requires them.
+        if (mainName.ends_with("_shovel") || mainName.ends_with("_hoe")) {
+            const bool offhandShield = !inventory_.offhand().isEmpty() && inventory_.offhand().type().name == "shield";
+            mainUse = !offhandShield;
+        }
         if (mainName == "bundle" || mainName.ends_with("_bundle")) mainUse = true;
         if (mainName.ends_with("_sword") || mainName.ends_with("_pickaxe") || mainName == "mace") mainUse = false;
         if (mainName.ends_with("_axe")) {  // the axe strips only a log, wood, stem or hyphae; elsewhere the offhand may act
@@ -887,12 +901,17 @@ void GameSession::interact(double dt, bool active) {
     }
     if (attack && !creative()) digSurvival(dt, freshPress);
     if (use && placeCooldown_ <= 0.0 && !remote_ && !useStack.isEmpty()) {  // (on a server the click goes to it)
-        // FishingRodItem.use: a rod with a bobber out reels that one in, and a rod without one casts a bobber out from the eye. A block
-        // that answers to the click (a chest, a lever) takes it first, as the game's useItemOn does before the item is used.
+        // Minecraft.startUseItem: block interactions (doors, levers, buttons, trapdoors, fence gates, containers) run before Item.use unless sneaking.
+        if (target_ && !player_.sneaking) {
+            if ((redstone_ && redstone_->use(target_->x, target_->y, target_->z)) || useBlockContainer(target_->x, target_->y, target_->z)) {
+                placeCooldown_ = kPlaceDelay;
+                swingArm(useOffHand);
+                return;
+            }
+        }
+        // FishingRodItem.use: a rod with a bobber out reels that one in, and a rod without one casts a bobber out from the eye.
         if (useStack.type().name == "fishing_rod") {
-            const bool answers = target_ && !player_.sneaking &&
-                                 ((redstone_ && redstone_->use(target_->x, target_->y, target_->z)) || useBlockContainer(target_->x, target_->y, target_->z));
-            if (answers || useFishingRod(useStack)) {
+            if (useFishingRod(useStack)) {
                 placeCooldown_ = kPlaceDelay;
                 swingArm(useOffHand);
                 return;
@@ -922,7 +941,7 @@ void GameSession::interact(double dt, bool active) {
             swingArm(useOffHand);
             hand_.resetAttackStrength();
             sinceAttack_ = 0;
-            placeCooldown_ = kPlaceDelay + 4;
+            placeCooldown_ = kPlaceDelay + 4.0 * kTickSeconds;
             return;
         }
         if (!usingSpyglass_ && useStack.type().name == "spyglass") {
@@ -1113,7 +1132,7 @@ void GameSession::interact(double dt, bool active) {
     }
     // At night a bed sets the respawn and skips to
     // morning (the sleeping pose and the fade are not drawn).
-    if (target_ && !remote_ && isBlockNamed(renderer_.level().block(target_->x, target_->y, target_->z), "_bed") &&
+    if (use && placeCooldown_ <= 0.0 && !usingItem_ && target_ && !remote_ && isBlockNamed(renderer_.level().block(target_->x, target_->y, target_->z), "_bed") &&
         !(player_.sneaking && !useStack.isEmpty())) {
         if (dimension_ != 0) {
             explodeBed(target_->x, target_->y, target_->z);
@@ -1145,7 +1164,10 @@ void GameSession::interact(double dt, bool active) {
         if (remote_ && !useItemRemote()) return;  // (the server answers a lever, a chest ...: only a block put down is shown at once)
         // MultiPlayerGameMode.useItemOn answered PASS (the block said nothing to the click): the press goes on to the item in the hand, as
         // Minecraft.startUseItem does. A chest, a lever or a door returns above and never reaches this; a trident, a bow or a bucket does.
-        if (remote_ && use && !usingRemote_) startHeldItemUse();
+        if (remote_ && use && !usingRemote_) {
+            startHeldItemUse();
+            if (usingRemote_) return;
+        }
         // A lever, button, door, trapdoor or fence gate answers to the right click (sneaking with something in the hand puts the item down instead).
         if (redstone_ && !(player_.sneaking && !useStack.isEmpty()) && redstone_->use(target_->x, target_->y, target_->z)) {
             swingArm(useOffHand);
@@ -1190,7 +1212,10 @@ void GameSession::interact(double dt, bool active) {
                             if (!creative()) {
                                 ItemStack& axe = useStack;
                                 const int max = axe.maxDamage();
-                                if (max > 0 && ++axe.damage >= max) axe = ItemStack();
+                                if (max > 0 && !wearSkipped(axe) && ++axe.damage >= max) {
+                                    breakItem(axe.type());
+                                    axe = ItemStack();
+                                }
                             }
                             swingArm(useOffHand);
                             return;

@@ -1,3 +1,4 @@
+#include "falcon/game_version.hpp"
 #include "falcon/world/new_world.hpp"
 
 #include "falcon/game/game_rules.hpp"
@@ -163,8 +164,8 @@ NbtTag buildLevelDat(const NewWorldSettings& settings, std::int64_t seed, std::i
         .put("locked", NbtTag::ofBool(false));
 
     NbtTag version = NbtTag::compound();
-    version.put("Id", NbtTag::ofInteger(Type::Int, kCurrentDataVersion))
-        .put("Name", NbtTag::ofString(kCurrentVersionName))
+    version.put("Id", NbtTag::ofInteger(Type::Int, activeDataVersion()))
+        .put("Name", NbtTag::ofString(activeGameVersionName()))
         .put("Series", NbtTag::ofString(kCurrentSeries))
         .put("Snapshot", NbtTag::ofBool(false));
 
@@ -193,7 +194,7 @@ NbtTag buildLevelDat(const NewWorldSettings& settings, std::int64_t seed, std::i
 
     NbtTag data = NbtTag::compound();
     data.put("version", NbtTag::ofInteger(Type::Int, 19133))
-        .put("DataVersion", NbtTag::ofInteger(Type::Int, kCurrentDataVersion))
+        .put("DataVersion", NbtTag::ofInteger(Type::Int, activeDataVersion()))
         .put("LevelName", NbtTag::ofString(javaTrim(settings.name)))
         .put("GameType", NbtTag::ofInteger(Type::Int, settings.mode == NewWorldMode::Creative ? 1 : 0))
         .put("allowCommands", NbtTag::ofBool(settings.effectiveAllowCommands()))

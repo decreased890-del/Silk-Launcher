@@ -137,9 +137,9 @@ void testEnchanting() {
         LCHECK(bookshelfPower(isShelf, clear) == 1);
         shelves.insert({-2, 1, -2});  // a corner one level up
         LCHECK(bookshelfPower(isShelf, clear) == 2);
-        // A shelf with a solid block above it passes nothing (EnchantingTableBlock.isValidBookshelf).
-        const auto blockedAboveEast = [](int dx, int dy, int dz) { return !(dx == 2 && dy == 1 && dz == 0); };
-        LCHECK(bookshelfPower(isShelf, blockedAboveEast) == 1);
+        // A shelf with a solid block in the gap between table and shelf passes nothing (EnchantingTableBlock.isValidBookshelf).
+        const auto blockedGapEast = [](int dx, int dy, int dz) { return !(dx == 1 && dy == 0 && dz == 0); };
+        LCHECK(bookshelfPower(isShelf, blockedGapEast) == 1);
         // A shelf beside the table but not two blocks out (the middle of a side, one out) is not counted.
         shelves.clear();
         shelves.insert({1, 0, 1});

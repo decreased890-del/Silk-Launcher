@@ -87,6 +87,7 @@ void GuiRenderer::begin(int framebufferWidth, int framebufferHeight, int guiScal
     pose_ = Pose2D{};
     poseStack_.clear();
     textMode_ = false;
+    invertBlend_ = false;
     restoreState();
 }
 
@@ -96,7 +97,11 @@ void GuiRenderer::restoreState() {
     gl::Disable(gl::CULL_FACE);
     gl::Disable(gl::SCISSOR_TEST);
     gl::Enable(gl::BLEND);
-    gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
+    if (invertBlend_) {
+        gl::BlendFuncSeparate(gl::ONE_MINUS_DST_COLOR, gl::ONE_MINUS_SRC_COLOR, gl::ONE, gl::ZERO);
+    } else {
+        gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
+    }
     currentTexture_ = 0;
 }
 
@@ -114,6 +119,17 @@ void GuiRenderer::setTextMode(bool enabled) {
     if (enabled == textMode_) return;
     flush();
     textMode_ = enabled;
+}
+
+void GuiRenderer::setInvertBlend(bool enabled) {
+    if (enabled == invertBlend_) return;
+    flush();
+    invertBlend_ = enabled;
+    if (invertBlend_) {
+        gl::BlendFuncSeparate(gl::ONE_MINUS_DST_COLOR, gl::ONE_MINUS_SRC_COLOR, gl::ONE, gl::ZERO);
+    } else {
+        gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
+    }
 }
 
 void GuiRenderer::enableScissor(int x0, int y0, int x1, int y1) {

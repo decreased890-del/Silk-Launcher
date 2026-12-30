@@ -277,6 +277,8 @@ struct RemoteHandler {
     // For the body, which the client then moves by. Without it the two drift apart and an
     // anti-cheat that predicts movement rubber-bands the player back.
     std::function<void(double vx, double vy, double vz)> velocity;
+    // ClientPacketListener.handleExplosion: explosion knockback is added to the player's current motion rather than replacing it.
+    std::function<void(double vx, double vy, double vz)> addVelocity;
     std::function<void(ChunkPos, std::shared_ptr<Chunk>)> chunk;
     std::function<void(ChunkPos, const ChunkLightPatch&)> light;  // the sections of a chunk whose light the server sent again (a block was placed or broken there)
     std::function<void(ChunkPos)> forget;

@@ -128,6 +128,7 @@ class SilkInGameOverlay(
     init {
         // ---- 1. Floating Draggable Trigger Pill + Live REC Badge ----
         triggerContainer = FrameLayout(activity).apply {
+            visibility = if (AndroidSettings.load(activity).showSilkOrb) View.VISIBLE else View.GONE
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -322,6 +323,12 @@ class SilkInGameOverlay(
             }
         }
     }
+
+    fun setOrbVisible(visible: Boolean) {
+        triggerContainer.visibility = if (visible) View.VISIBLE else View.GONE
+    }
+
+    fun isOrbVisible(): Boolean = triggerContainer.visibility == View.VISIBLE
 
     fun isOpen(): Boolean = modalOpen
 

@@ -1,5 +1,6 @@
 #include "falcon/platform/system_info.hpp"
 #include "falcon/game/options_video_screens.hpp"
+#include "falcon/game_version.hpp"
 #include "falcon/client.hpp"
 #include "falcon/net/server_pinger.hpp"
 #include "falcon/util/log.hpp"
@@ -116,7 +117,7 @@ std::string minecraftScreenClass(const char* mangled) {
 
 namespace {
 
-constexpr const char* kGameVersion = "26.4";
+constexpr const char* kGameVersion = "26.3";
 
 bool saveFrame(const std::filesystem::path& file, int width, int height) {
     std::vector<unsigned char> pixels(static_cast<std::size_t>(width) *
@@ -285,13 +286,18 @@ std::string_view Client::name() const noexcept { return "Silk"; }
 std::string_view Client::version() const noexcept { return FALCON_VERSION_STRING; }
 
 int Client::run() {
+    if (options_.gameVersion && !options_.gameVersion->empty()) {
+        setActiveGameVersion(*options_.gameVersion);
+    } else {
+        setActiveGameVersion(kGameVersion);
+    }
     std::printf("%s v%s (targeting Minecraft Java %s)\n", name().data(), version().data(),
-                kGameVersion);
+                activeGameVersionName());
 
     // ---- find the game assets -------------------------------------------------------------
     const AssetSearchResult search = locateAssets(options_.assetsDir);
     if (!search.location) {
-        std::string message = std::string("Could not find the Minecraft ") + kGameVersion +
+        std::string message = std::string("Could not find the Minecraft ") + activeGameVersionName() +
                               " assets.\n\n";
         for (const std::string& note : search.notes) message += "- " + note + "\n";
         message +=
@@ -510,7 +516,8 @@ int Client::run() {
         desiredApi = GraphicsApi::OpenGL;
     }
 #endif
-    Window window(options_.width, options_.height, "Silk", background, /*startHidden=*/true, options_.borderless, desiredApi);
+    const std::string windowTitle = std::string("Minecraft ") + activeGameVersionName();
+    Window window(options_.width, options_.height, windowTitle, background, /*startHidden=*/true, options_.borderless, desiredApi);
     memStage("window + GL context");
     window.setIconFromExecutable();  // the Falcon icon linked into the exe
     memStage("window icon");
@@ -873,12 +880,12 @@ int Client::run() {
     services.accessToken = options_.accessToken;
     if (options_.sessionServer) services.sessionServer = *options_.sessionServer;
     if (options_.gameVersion && !options_.gameVersion->empty()) services.gameVersion = *options_.gameVersion;
+    else services.gameVersion = activeGameVersionName();
+    setActiveGameVersion(services.gameVersion);
     if (options_.protocolVersion && *options_.protocolVersion > 0) {
         setActiveProtocolVersion(*options_.protocolVersion);
-    } else if (services.gameVersion == "1.21.11") {
-        setActiveProtocolVersion(774);
     } else {
-        setActiveProtocolVersion(777);
+        setActiveProtocolVersion(activeGameVersionInfo().protocolVersion);
     }
     if (options_.skinPath && !options_.skinPath->empty()) services.customSkinPath = *options_.skinPath;
     services.customSkinSlim = options_.skinSlim;
@@ -1604,7 +1611,7 @@ int Client::run() {
                     } else if (act.arg1 == "vsync") {
                         gameOptions.enableVsync = on;
                     } else if (act.arg1 == "zoom_reach") {
-                        gameOptions.zoomReach = on ? 64 : 24;
+                        gameOptions.zoomReach = on ? 60 : 24;
                     } else if (act.arg1 == "lod_overlay") {
                         gameOptions.lodOverlay = on;
                     }
@@ -1846,7 +1853,7 @@ int Client::run() {
         markPhase(kFrameDraw);
         guiRenderer.begin(fbW, fbH, guiScale);
         graphics.beginFrame(guiWidth, guiHeight, fbW, fbH);
-        if (gameOptions.vignette && hasVignette && session != nullptr) {  // (the game draws it in Gui.render: over the world, under the HUD and any menu)
+        if (gameOptions.vignette && hasVignette && session != nullptr && !session->hudHidden()) {  // (the game draws it in Gui.render: over the world, under the HUD and any menu)
             graphics.blit(textures.get("falcon:vignette"), 0, 0, 0.0f, 0.0f, guiWidth, guiHeight, vignetteWidth, vignetteHeight, vignetteWidth, vignetteHeight);
         }
         screens.back()->render(graphics, static_cast<int>(std::floor(mouseX)),

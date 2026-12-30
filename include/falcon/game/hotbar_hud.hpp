@@ -47,13 +47,18 @@ struct HotbarLayout {
     [[nodiscard]] int selectionX(int slot) const { return left - 1 + slot * 20; }
     [[nodiscard]] int selectionY() const { return top - 1; }
 };
-[[nodiscard]] inline HotbarLayout computeHotbarLayout(int guiWidth, int guiHeight, bool survival) {
+[[nodiscard]] inline HotbarLayout computeHotbarLayout(int guiWidth, int guiHeight, bool survival, bool mainHandRight = true) {
     HotbarLayout l;
     l.left = guiWidth / 2 - 91;
     l.top = guiHeight - 22;
-    l.offhandSpriteX = guiWidth / 2 - 91 - 29;
+    if (mainHandRight) {
+        l.offhandSpriteX = guiWidth / 2 - 91 - 29;
+        l.offhandItemX = guiWidth / 2 - 91 - 26;
+    } else {
+        l.offhandSpriteX = guiWidth / 2 + 91;
+        l.offhandItemX = guiWidth / 2 + 91 + 10;
+    }
     l.offhandSpriteY = guiHeight - 23;
-    l.offhandItemX = guiWidth / 2 - 91 - 26;
     l.offhandItemY = guiHeight - 16 - 3;
     l.nameY = guiHeight - 59 + (survival ? 0 : 14);
     return l;

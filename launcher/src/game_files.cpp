@@ -110,8 +110,32 @@ std::optional<fs::path> GameFiles::findOtherGameData(const std::string& version)
         if (isGameDataDir(dir)) found.push_back(dir);
     }
     if (found.empty()) return std::nullopt;
-    // The newest version's tables first (the names are versions, so the lexically greatest is the latest).
-    std::sort(found.begin(), found.end(), [](const fs::path& a, const fs::path& b) { return a.filename().string() > b.filename().string(); });
+    // The newest version's tables first, compared numerically so 26.10 sorts ahead of 26.9.
+    const auto parseParts = [](const std::string& name) {
+        std::vector<int> parts;
+        std::size_t pos = 0;
+        while (pos < name.size()) {
+            std::size_t dot = name.find('.', pos);
+            std::string seg = name.substr(pos, dot == std::string::npos ? std::string::npos : dot - pos);
+            int val = 0;
+            bool ok = !seg.empty();
+            for (char c : seg) {
+                if (c < '0' || c > '9') { ok = false; break; }
+                val = val * 10 + (c - '0');
+            }
+            if (!ok) break;
+            parts.push_back(val);
+            if (dot == std::string::npos) break;
+            pos = dot + 1;
+        }
+        return parts;
+    };
+    std::sort(found.begin(), found.end(), [&](const fs::path& a, const fs::path& b) {
+        const auto pa = parseParts(a.filename().string());
+        const auto pb = parseParts(b.filename().string());
+        if (!pa.empty() && !pb.empty() && pa != pb) return pa > pb;
+        return a.filename().string() > b.filename().string();
+    });
     return found.front();
 }
 
@@ -179,7 +203,7 @@ Result<bool> GameFiles::installTables(const std::string& version, const Progress
             if (ec) return R::fail("disk", "Cannot write " + narrow(out.wstring()) + ".");
         }
     }
-    writeFileAtomic(dir / "tables.json", json{{"sha256", tables_.sha256}, {"files", files.size()}}.dump());
+    writeFileAtomic(dir / "tables.json", json{{"sha256", tables_.sha256}, {"version", tablesVersion()}, {"files", files.size()}}.dump());
     fs::remove(zipFile, ec);
     throttle.report({"tables", "Falcon's data tables are ready", 1, 1}, true);
     return R::success(true);
@@ -207,19 +231,6 @@ Result<std::string> GameFiles::findVersionUrl(const std::string& manifestJson, c
         if (v.is_object() && stringOf(v, "id") == version) {
             const std::string url = stringOf(v, "url");
             if (url.rfind("https://", 0) == 0) return Result<std::string>::success(url);
-        }
-    }
-    // Fallback for preview versions (e.g. 26.4 if Mojang's manifest still lists latest release or 26.3)
-    if (version == "26.4") {
-        const std::string latest = (j.contains("latest") && j["latest"].is_object()) ? stringOf(j["latest"], "release") : std::string();
-        for (const std::string& candidate : {std::string("26.3"), latest}) {
-            if (candidate.empty()) continue;
-            for (const json& v : j["versions"]) {
-                if (v.is_object() && stringOf(v, "id") == candidate) {
-                    const std::string url = stringOf(v, "url");
-                    if (url.rfind("https://", 0) == 0) return Result<std::string>::success(url);
-                }
-            }
         }
     }
     return Result<std::string>::fail("no_version", "Mojang's version list has no Minecraft " + version + ".");

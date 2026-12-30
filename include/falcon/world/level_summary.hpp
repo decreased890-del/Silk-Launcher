@@ -11,11 +11,11 @@
 
 namespace falcon {
 
-// What the game version this client targets says about worlds (26.4).
-inline constexpr int kCurrentDataVersion = 5136;      // SharedConstants.WORLD_VERSION (the jar's version.json, 26.4)
+// Default version constants matching version.json (26.3); runtime checks use activeDataVersion() / activeGameVersionName().
+inline constexpr int kCurrentDataVersion = 5023;      // SharedConstants.WORLD_VERSION (version.json: 26.3)
 inline constexpr int kFileFixThreshold = 4899;         // older worlds need upgrading before they can be played
 inline constexpr const char* kCurrentSeries = "main";
-inline constexpr const char* kCurrentVersionName = "26.4";
+inline constexpr const char* kCurrentVersionName = "26.3";
 
 enum class WorldKind { Normal, Corrupted, Symlink };
 enum class BackupStatus { None, FileFixingRequired, UpgradeToSnapshot, Downgrade };
