@@ -754,7 +754,16 @@ void RemoteContainerScreen::drawBook(GuiGraphics& g, int mouseX, int mouseY) {
     if (signing_ && titleBox_ != nullptr) {
         // BookSignScreen: the title box and the warning the game gives ("Note: When you finish writing, you may not be able to edit...")
         g.text(text("book.editTitle"), static_cast<float>(left + 36), static_cast<float>(top + 34), 0xFF000000u, false);
-        g.text(text("book.finalizeWarning"), static_cast<float>(left + 36), static_cast<float>(top + 60), 0xFF606060u, false);
+        int warnLine = 0;
+        for (const StyledText& line : wrapStyledText(g.font(), text("book.finalizeWarning"), 116, 8)) {
+            float wx = static_cast<float>(left + 36);
+            const float wy = static_cast<float>(top + 60 + warnLine * 9);
+            for (const TextSpan& span : line) {
+                g.text(span.text, wx, wy, 0xFF606060u, false, span.underlined, span.bold, span.italic, span.strikethrough);
+                wx += static_cast<float>(g.textWidth(span.text, span.bold));
+            }
+            ++warnLine;
+        }
         return;
     }
     // The page's text, wrapped to the page and cut to what fits (the game cuts a page at 16 lines), with the colours its spans carry. A

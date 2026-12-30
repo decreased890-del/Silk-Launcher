@@ -414,7 +414,7 @@ void ChatScreen::render(GuiGraphics& g, int mouseX, int mouseY, const FrameTime&
         const std::string& chosen = suggestions_.list[static_cast<std::size_t>(selected_)];
         if (chosen.size() > typed.size() && chosen.compare(0, typed.size(), typed) == 0) g.text(chosen.substr(typed.size()), static_cast<float>(caretX), textY, kGhostColor);
     }
-    const bool caretOn = (static_cast<long long>(time.millis / 400.0) % 2) == 0;
+    const bool caretOn = (static_cast<long long>(time.millis / 300.0) % 2) == 0;
     if (caretOn) {
         if (cursor_ < input_.size()) {
             g.fill(caretX, static_cast<int>(textY) - 1, caretX + 1, static_cast<int>(textY) + Font::kLineHeight, 0xFFE0E0E0u);

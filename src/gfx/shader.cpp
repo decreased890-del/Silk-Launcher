@@ -1,6 +1,7 @@
 #include "falcon/gfx/shader.hpp"
 #include "falcon/gfx/gfx_backend.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
@@ -647,6 +648,11 @@ std::string hoistNonConstGlobalInitializers(const std::string& text) {
                     }
                     decl.initExpr = trimGlsl(stmt.substr(exprStart, toks[ti - 1].end - exprStart));
                     decl.initIsConst = isGles3ConstantExpr(decl.initExpr, constNames, structTypes);
+                    // Strict GLSL ES 3.00 drivers (Mali S0012) can reject array constructors at global scope even when const.
+                    // Hoist 1D/N-D array initializers to the top of void main() element-wise where portable.
+                    if (!typeArray.empty() || !decl.arraySuffix.empty()) {
+                        decl.initIsConst = false;
+                    }
                 }
                 decls.push_back(std::move(decl));
                 if (ti < toks.size()) {
@@ -693,8 +699,10 @@ std::string hoistNonConstGlobalInitializers(const std::string& text) {
                     std::vector<std::string> elems;
                     std::string ctorSize;
                     if (!typeArray.empty() || !suffix.empty()) {
+                        const std::string dims = typeArray + suffix;
+                        const bool isOneDim = std::count(dims.begin(), dims.end(), '[') == 1;
                         const std::vector<GlslToken> et = tokenizeGlsl(decl.initExpr);
-                        if (et.size() >= 5 && et[0].kind == GlslToken::Ident && et[0].text == typeName &&
+                        if (isOneDim && et.size() >= 5 && et[0].kind == GlslToken::Ident && et[0].text == typeName &&
                             et[1].kind == GlslToken::Punct && et[1].text == "[") {
                             std::size_t k = 2;
                             int bd = 1;
@@ -824,8 +832,12 @@ std::string adaptShaderPackTo300Es(const std::string& source, bool isVertex) {
            "precision highp sampler3D;\n"
            "precision highp samplerCube;\n"
            "precision highp sampler2DShadow;\n"
+           "precision highp sampler2DArrayShadow;\n"
+           "precision highp samplerCubeShadow;\n"
            "precision highp isampler2D;\n"
-           "precision highp usampler2D;\n";
+           "precision highp usampler2D;\n"
+           "precision highp isampler3D;\n"
+           "precision highp usampler3D;\n";
 
     bool inUniformInit = false;
     int uniformParenDepth = 0;
@@ -872,6 +884,7 @@ std::string adaptShaderPackTo300Es(const std::string& source, bool isVertex) {
             const bool isUniformDecl = containsWord(line, "uniform");
             if (line.find("layout") != std::string::npos) {
                 stripLayoutQualifierKey(line, "binding");
+                stripLayoutQualifierKey(line, "index");
                 if (isUniformDecl) {
                     stripLayoutQualifierKey(line, "location");
                 }
@@ -883,8 +896,10 @@ std::string adaptShaderPackTo300Es(const std::string& source, bool isVertex) {
                 line = stripUniformInitializers(line, inUniformInit, uniformParenDepth);
             }
 
-            // Replace desktop `gl_ClipDistance` assignments in vertex shaders if present
-            if (isVertex && line.find("gl_ClipDistance") != std::string::npos) {
+            // Replace desktop `gl_ClipDistance` assignments in vertex shaders if present (ignore comments)
+            const std::size_t clipPos = isVertex ? line.find("gl_ClipDistance") : std::string::npos;
+            const std::size_t commentPos = line.find("//");
+            if (clipPos != std::string::npos && (commentPos == std::string::npos || clipPos < commentPos)) {
                 out += "; // stripped gl_ClipDistance for GLES3\n";
                 pos = end == std::string::npos ? source.size() : end + 1;
                 continue;

@@ -193,6 +193,7 @@ struct Element {
 
 struct Pool {
     std::vector<Element> elements;
+    std::string fallback;
     int totalWeight = 0;
 };
 
@@ -200,6 +201,7 @@ Pool loadPool(const std::string& dataRoot, const std::string& name) {
     Pool pool;
     const auto doc = readJson(dataFile(fs::path(dataRoot) / "data", "worldgen/template_pool", pathOf(name)));
     if (!doc) return pool;
+    pool.fallback = pathOf(doc->value("fallback", std::string{}));
     for (const json& entry : doc->value("elements", json::array())) {
         const int weight = entry.value("weight", 1);
         const json& element = entry.value("element", json::object());
@@ -470,7 +472,8 @@ JigsawResult buildJigsaw(const JigsawSpec& spec, const std::string& dataRoot, co
                 const Piece parent = pieces[parentIndex];
                 const std::string poolName = connector.pool.empty() ? spec.startPool : connector.pool;
                 const Pool& from = pool(poolName);
-                if (from.elements.empty()) {
+                const Pool* fallback = (!from.fallback.empty() && from.fallback != "empty") ? &pool(from.fallback) : nullptr;
+                if (from.elements.empty() && (fallback == nullptr || fallback->elements.empty())) {
                     ++result.connectorsLeft;
                     continue;
                 }
@@ -481,49 +484,57 @@ JigsawResult buildJigsaw(const JigsawSpec& spec, const std::string& dataRoot, co
                 const int joinY = parent.y + connector.y;
                 const int joinZ = parent.z + connector.z + stepZ;
                 bool placed = false;
-                for (int attempt = 0; attempt < 16 && !placed; ++attempt) {
-                    const Element* element = drawElement(from);
-                    if (element == nullptr) break;
-                    const StructureTemplate* templ = templates.get(element->location);
-                    if (templ == nullptr || templ->empty()) continue;
-                    for (int rotation = 0; rotation < 4 && !placed; ++rotation) {
-                        for (const Connector& childRaw : connectorsFor(*templ)) {
-                            if (!connector.target.empty() && childRaw.name != connector.target) continue;
-                            if (rotateDirection(childRaw.direction, rotation) != wantDirection) continue;
-                            int lx = childRaw.x, lz = childRaw.z;
-                            rotatePosition(lx, lz, templ->size, rotation);
-                            const int cx = joinX - lx, cy = joinY - childRaw.y, cz = joinZ - lz;
-                            auto made = makePiece(*element, rotation, cx, cy, cz, depth + 1);
-                            if (!made) continue;
-                            Piece child = std::move(*made);
-                            if (!child.box.isInside(0, 0, 0, maxDistance)) continue;
-                            bool clash = false;
-                            for (const Piece& other : pieces) {
-                                if (child.box.intersects(other.box)) {
-                                    clash = true;
-                                    break;
+                const auto tryPool = [&](const Pool& candidatePool, int tries) {
+                    if (candidatePool.elements.empty()) return;
+                    for (int attempt = 0; attempt < tries && !placed; ++attempt) {
+                        const Element* element = drawElement(candidatePool);
+                        if (element == nullptr) break;
+                        const StructureTemplate* templ = templates.get(element->location);
+                        if (templ == nullptr || templ->empty()) continue;
+                        std::array<int, 4> rotations = {0, 1, 2, 3};
+                        for (int r = 3; r > 0; --r) std::swap(rotations[static_cast<std::size_t>(r)], rotations[static_cast<std::size_t>(rng.below(r + 1))]);
+                        for (const int rotation : rotations) {
+                            if (placed) break;
+                            for (const Connector& childRaw : connectorsFor(*templ)) {
+                                if (!connector.target.empty() && childRaw.name != connector.target) continue;
+                                if (rotateDirection(childRaw.direction, rotation) != wantDirection) continue;
+                                int lx = childRaw.x, lz = childRaw.z;
+                                rotatePosition(lx, lz, templ->size, rotation);
+                                const int cx = joinX - lx, cy = joinY - childRaw.y, cz = joinZ - lz;
+                                auto made = makePiece(*element, rotation, cx, cy, cz, depth + 1);
+                                if (!made) continue;
+                                Piece child = std::move(*made);
+                                if (!child.box.isInside(0, 0, 0, maxDistance)) continue;
+                                bool clash = false;
+                                for (const Piece& other : pieces) {
+                                    if (child.box.intersects(other.box)) {
+                                        clash = true;
+                                        break;
+                                    }
                                 }
-                            }
-                            if (clash) continue;
-                            // The child's connector that joined is the one at the join position: it is used now too.
-                            int joined = -1;
-                            for (std::size_t c = 0; c < child.connectors.size(); ++c) {
-                                const Connector& candidate = child.connectors[c];
-                                if (child.x + candidate.x == joinX && child.y + candidate.y == joinY && child.z + candidate.z == joinZ && candidate.direction == wantDirection) {
-                                    joined = static_cast<int>(c);
-                                    break;
+                                if (clash) continue;
+                                // The child's connector that joined is the one at the join position: it is used now too.
+                                int joined = -1;
+                                for (std::size_t c = 0; c < child.connectors.size(); ++c) {
+                                    const Connector& candidate = child.connectors[c];
+                                    if (child.x + candidate.x == joinX && child.y + candidate.y == joinY && child.z + candidate.z == joinZ && candidate.direction == wantDirection) {
+                                        joined = static_cast<int>(c);
+                                        break;
+                                    }
                                 }
+                                if (joined < 0) continue;
+                                pieces[parentIndex].connectors[k].used = true;
+                                child.connectors[static_cast<std::size_t>(joined)].used = true;
+                                pieces.push_back(std::move(child));
+                                next.push_back(pieces.size() - 1);
+                                placed = true;
+                                break;
                             }
-                            if (joined < 0) continue;
-                            pieces[parentIndex].connectors[k].used = true;
-                            child.connectors[static_cast<std::size_t>(joined)].used = true;
-                            pieces.push_back(std::move(child));
-                            next.push_back(pieces.size() - 1);
-                            placed = true;
-                            break;
                         }
                     }
-                }
+                };
+                tryPool(from, 16);
+                if (!placed && fallback != nullptr) tryPool(*fallback, 8);
                 if (!placed) ++result.connectorsLeft;
             }
         }
@@ -572,7 +583,7 @@ JigsawResult buildJigsaw(const JigsawSpec& spec, const std::string& dataRoot, co
             const int wx = ox + piece.x + lx;
             const int wz = oz + piece.z + lz;
             const std::string& stateText = piece.templ->palette[block.palette];
-            if (stateText.rfind("minecraft:structure_void", 0) == 0) continue;
+            if (stateText.rfind("minecraft:structure_void", 0) == 0 || stateText.rfind("minecraft:structure_block", 0) == 0) continue;
             Block state;
             if (stateText.rfind("minecraft:jigsaw", 0) == 0) {
                 // A jigsaw block is never placed: the game's jigsaw_replacement processor puts the block entity's final

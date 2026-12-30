@@ -379,9 +379,11 @@ std::vector<std::array<double, 4>> evaluateIrisVectors(const std::vector<IrisCom
     set("worldTime", frame.worldTime);
     set("worldDay", frame.worldDay);
     // (the 0..1 day Iris gives the shaders: what sunAngle is in the programs themselves)
-    set("sunAngle", frame.sunAngle / 6.2831853f);
-    // (the light that casts the shadows keeps going through the night: OptiFine's shadowAngle)
-    set("shadowAngle", frame.sunAngle / 6.2831853f);
+    double sunPhase = frame.sunAngle / 6.283185307179586;
+    sunPhase -= std::floor(sunPhase);
+    set("sunAngle", sunPhase);
+    // (the light that casts the shadows keeps going through the night: OptiFine's shadowAngle, 0..0.5)
+    set("shadowAngle", sunPhase < 0.5 ? sunPhase : sunPhase - 0.5);
     set("frameCounter", frame.frameCounter);
     set("frameTime", frame.frameTime);
     set("frameTimeCounter", frame.time);
@@ -395,7 +397,7 @@ std::vector<std::array<double, 4>> evaluateIrisVectors(const std::vector<IrisCom
     set("darknessLightFactor", 0.0);
     set("centerDepthSmooth", 1.0);
     set("isEyeInWater", frame.eyeInWater ? 1.0 : 0.0);
-    set("moonPhase", 0.0);
+    set("moonPhase", ((frame.worldDay % 8) + 8) % 8);
     set("near", frame.nearPlane);
     set("far", frame.farPlane);
     set("aspectRatio", frame.viewHeight > 0.0f ? frame.viewWidth / frame.viewHeight : 1.0);

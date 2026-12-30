@@ -74,7 +74,6 @@ void Structures::pyramid(Placer& at) const {
     // The shaft: three blocks square from the top of the pyramid down into the room, with its neck one block wide at the top.
     at.hollow(0, oy + 4, 0, 0, oy + 11, 0);
     at.hollow(-1, oy + 4, -1, 1, oy + 4, 1);
-    at.box(0, oy + 12, 0, 0, oy + 12, 0, chiseled);  // (the cap, broken open by the shaft)
     at.clear(0, oy + 12, 0);
 }
 
@@ -302,8 +301,21 @@ void Structures::mansion(Placer& at) const {
         }
         if (!registry_.isAir(lantern)) at.put(kx - 1, y0 + kFloor, kz - 1, lantern);
     }
-    // The doorway at the front (south), a chest in a back room, and the roof stepping in over the top floor.
+    // The doorway at the front (south), staircases connecting all three floors, a chest in a back room, and the roof stepping in over the top floor.
     const int top = oy + 2 * (kFloor + 1) + kFloor;
+    const Block mansionStair = registry_.parse("dark_oak_stairs[facing=east]").value_or(plank);
+    for (int floorIndex = 0; floorIndex < 2; ++floorIndex) {
+        const int y0 = oy + floorIndex * (kFloor + 1);
+        const int sz = floorIndex == 0 ? -5 : 5;
+        for (int s = 0; s < kFloor + 1; ++s) {
+            at.put(-6 + s, y0 + 1 + s, sz, mansionStair);
+            at.clear(-6 + s, y0 + 2 + s, sz);
+            at.clear(-6 + s, y0 + 3 + s, sz);
+            at.clear(-6 + s, y0 + 4 + s, sz);
+        }
+        // Cut headroom through the upper floor slab above the stairwell.
+        at.hollow(-5, y0 + kFloor + 1, sz, -2, y0 + kFloor + 1, sz);
+    }
     at.clear(0, oy + 1, kz);
     at.clear(1, oy + 1, kz);
     at.clear(0, oy + 2, kz);
@@ -343,8 +355,8 @@ void Structures::junglePyramid(Placer& at) const {
     }
     at.hollow(-2, oy + 1, -2, 2, oy + 3, 2);
     if (!registry_.isAir(chest)) {
-        at.put(-1, oy + 4, -1, chest);
-        at.put(1, oy + 4, 1, chest);
+        at.put(-1, oy + 1, -1, chest);
+        at.put(1, oy + 1, 1, chest);
     }
     at.hollow(0, oy + 4, 0, 0, oy + 6, 0);  // (the shaft from the top down into it)
     if (!registry_.isAir(vine)) {
@@ -400,38 +412,77 @@ void Structures::trailRuins(Placer& at) const {
     }
 }
 
-// An abandoned camp: a tent of white wool on posts, a campfire still burning in front of it, a chest and a barrel left behind, and
-// hay for the animal that is gone. The game's camps are eighteen small templates, one for each wood; this is one of them.
-void Structures::abandonedCamp(Placer& at) const {
-    const Block wool = named(registry_, "white_wool");
-    const Block fence = named(registry_, "oak_fence");
+// An abandoned camp (MC 26.3): a tent on posts, a campfire in front of it, a chest and a barrel left behind, and hay.
+// Uses the wood family matching each of the eighteen biome camp variants and anchors every piece to local ground height.
+void Structures::abandonedCamp(Placer& at, const std::string& name) const {
+    const char* fenceName = "oak_fence";
+    const char* logName = "stripped_oak_log";
+    const char* woolName = "white_wool";
+    if (name.find("cherry_grove") != std::string::npos) {
+        fenceName = "cherry_fence";
+        logName = "stripped_cherry_log";
+        woolName = "pink_wool";
+    } else if (name.find("birch") != std::string::npos) {
+        fenceName = "birch_fence";
+        logName = "stripped_birch_log";
+    } else if (name.find("spruce") != std::string::npos || name.find("taiga") != std::string::npos) {
+        fenceName = "spruce_fence";
+        logName = "stripped_spruce_log";
+        woolName = name.find("snowy") != std::string::npos ? "light_gray_wool" : "brown_wool";
+    } else if (name.find("savanna") != std::string::npos) {
+        fenceName = "acacia_fence";
+        logName = "stripped_acacia_log";
+        woolName = "orange_wool";
+    } else if (name.find("bamboo_jungle") != std::string::npos) {
+        fenceName = "bamboo_fence";
+        logName = "stripped_bamboo_block";
+        woolName = "lime_wool";
+    } else if (name.find("sparse_jungle") != std::string::npos) {
+        fenceName = "jungle_fence";
+        logName = "stripped_jungle_log";
+        woolName = "green_wool";
+    } else if (name.find("pale_garden") != std::string::npos) {
+        fenceName = "pale_oak_fence";
+        logName = "stripped_pale_oak_log";
+        woolName = "light_gray_wool";
+    } else if (name.find("wooded_badlands") != std::string::npos || name.find("swamp") != std::string::npos) {
+        fenceName = "dark_oak_fence";
+        logName = "stripped_dark_oak_log";
+        woolName = name.find("badlands") != std::string::npos ? "terracotta" : "brown_wool";
+    }
+    Block wool = named(registry_, woolName);
+    if (registry_.isAir(wool)) wool = named(registry_, "white_wool");
+    Block fence = named(registry_, fenceName);
+    if (registry_.isAir(fence)) fence = named(registry_, "oak_fence");
+    Block log = named(registry_, logName);
+    if (registry_.isAir(log)) log = named(registry_, "stripped_oak_log");
     const Block campfire = named(registry_, "campfire");
     const Block chest = named(registry_, "chest");
     const Block barrel = named(registry_, "barrel");
     const Block hay = named(registry_, "hay_block");
-    const Block log = named(registry_, "stripped_oak_log");
     if (registry_.isAir(wool)) return;
-    const int oy = at.oy;
-    // The tent: four posts with a wool roof over them and the front left open.
+    int base = at.groundAt(0, 0);
     for (const auto& [x, z] : {std::pair{-1, -1}, std::pair{1, -1}, std::pair{-1, 2}, std::pair{1, 2}}) {
-        if (!registry_.isAir(fence)) {
-            at.put(x, oy + 1, z, fence);
-            at.put(x, oy + 2, z, fence);
-        }
+        base = std::max(base, at.groundAt(x, z));
     }
-    at.box(-2, oy + 3, -2, 2, oy + 3, 3, wool);
-    at.box(-1, oy + 4, -1, 1, oy + 4, 2, wool);
-    at.put(0, oy + 5, 0, wool);
-    // The camp: the fire, the chest under the tent, the barrel and the hay beside it, and a log to sit on.
-    if (!registry_.isAir(campfire)) at.put(0, oy + 1, 3, campfire);
-    if (!registry_.isAir(chest)) at.put(1, oy + 1, 1, chest);
-    if (!registry_.isAir(barrel)) at.put(4, oy + 1, 0, barrel);
+    // The tent: four posts grounded onto the slope with a wool roof over them and the front left open.
+    for (const auto& [x, z] : {std::pair{-1, -1}, std::pair{1, -1}, std::pair{-1, 2}, std::pair{1, 2}}) {
+        if (!registry_.isAir(fence)) at.post(x, base + 2, z, fence, 1);
+    }
+    at.box(-2, base + 3, -2, 2, base + 3, 3, wool);
+    at.box(-1, base + 4, -1, 1, base + 4, 2, wool);
+    at.put(0, base + 5, 0, wool);
+    // The camp: the fire, the chest under the tent, the barrel and the hay beside it, and a log to sit on, each resting on the terrain.
+    if (!registry_.isAir(campfire)) at.put(0, at.groundAt(0, 3) + 1, 3, campfire);
+    if (!registry_.isAir(chest)) at.put(1, at.groundAt(1, 1) + 1, 1, chest);
+    if (!registry_.isAir(barrel)) at.put(4, at.groundAt(4, 0) + 1, 0, barrel);
     if (!registry_.isAir(hay)) {
-        at.put(0, oy + 1, -1, hay);
-        at.put(0, oy + 2, -1, hay);
+        const int hy = at.groundAt(0, -1) + 1;
+        at.put(0, hy, -1, hay);
+        at.put(0, hy + 1, -1, hay);
     }
     if (!registry_.isAir(log)) {
-        for (int i = -1; i <= 1; ++i) at.put(3 + i, oy + 1, 2, log);
+        for (int i = -1; i <= 1; ++i) at.put(3 + i, at.groundAt(3 + i, 2) + 1, 2, log);
     }
 }
 

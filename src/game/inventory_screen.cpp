@@ -62,7 +62,7 @@ void InventoryScreen::drawBackground(GuiGraphics& g, int mouseX, int mouseY) {
         const int cardW = wide ? 120 : 32;
         int ey = topPos_;
         const int step = effects.size() > 5 ? std::max(14, 132 / static_cast<int>(effects.size())) : 33;
-        for (const ActiveEffect& e : effects) {
+        for (const GameSession::ActiveEffect& e : effects) {
             g.blitSprite(e.ambient ? "hud/effect_background_ambient" : "hud/effect_background", ex, ey, cardW, 32);
             try {
                 const Texture2D& icon = g.textures().get("mob_effect/" + e.id + ".png");

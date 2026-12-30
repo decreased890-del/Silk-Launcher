@@ -203,7 +203,7 @@ private:
     void mansion(Placer& at) const;
     void junglePyramid(Placer& at) const;
     void trailRuins(Placer& at) const;
-    void abandonedCamp(Placer& at) const;
+    void abandonedCamp(Placer& at, const std::string& name) const;
 
     // ---- the game's own template piece generators (world/structure_templates.cpp) --------------------------------------------
     // Each of these lays out one structure's pieces exactly the way the game's own class of that name does: the same

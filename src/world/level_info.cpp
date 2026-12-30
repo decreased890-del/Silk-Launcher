@@ -40,8 +40,17 @@ std::optional<LevelInfo> readLevelInfo(const std::filesystem::path& worldDir) {
                 if (const NbtTag* gen = ow->get("generator"); gen != nullptr) {
                     const std::string gType = gen->getString("type");
                     const std::string gSettings = gen->getString("settings");
-                    if (gType == "minecraft:flat") info.style = TerrainStyle::Flat;
-                    else if (gSettings == "minecraft:amplified") info.style = TerrainStyle::Amplified;
+                    if (gType == "minecraft:flat") {
+                        info.style = TerrainStyle::Flat;
+                        info.worldPreset = "minecraft:flat";
+                    } else if (gSettings == "minecraft:amplified") {
+                        info.style = TerrainStyle::Amplified;
+                        info.worldPreset = "minecraft:amplified";
+                    } else if (gSettings == "minecraft:large_biomes") {
+                        info.worldPreset = "minecraft:large_biomes";
+                    } else if (const NbtTag* bs = gen->get("biome_source"); bs != nullptr && bs->getString("type") == "minecraft:fixed") {
+                        info.worldPreset = "minecraft:single_biome_surface";
+                    }
                 }
             }
         }
@@ -49,8 +58,15 @@ std::optional<LevelInfo> readLevelInfo(const std::filesystem::path& worldDir) {
     if (info.seed == 0) info.seed = data->getInt("RandomSeed", 0);
     if (info.style == TerrainStyle::Hills) {
         const std::string legacyGen = data->getString("generatorName");
-        if (legacyGen == "flat") info.style = TerrainStyle::Flat;
-        else if (legacyGen == "amplified") info.style = TerrainStyle::Amplified;
+        if (legacyGen == "flat") {
+            info.style = TerrainStyle::Flat;
+            info.worldPreset = "minecraft:flat";
+        } else if (legacyGen == "amplified") {
+            info.style = TerrainStyle::Amplified;
+            info.worldPreset = "minecraft:amplified";
+        } else if (legacyGen == "largeBiomes") {
+            info.worldPreset = "minecraft:large_biomes";
+        }
     }
 
     // The game rules the world was made with and has had changed (the game keeps every one of them here).
@@ -81,8 +97,12 @@ std::optional<LevelInfo> readLevelInfo(const std::filesystem::path& worldDir) {
         const std::string type = own->getString("world_type");
         if (type == "minecraft:flat") {
             info.style = TerrainStyle::Flat;
+            info.worldPreset = "minecraft:flat";
         } else if (type == "minecraft:amplified") {
             info.style = TerrainStyle::Amplified;
+            info.worldPreset = "minecraft:amplified";
+        } else if (type == "minecraft:large_biomes" || type == "minecraft:single_biome_surface") {
+            info.worldPreset = type;
         }
     }
     return info;

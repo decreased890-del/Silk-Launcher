@@ -1350,11 +1350,11 @@ void IrisPipeline::setUniforms(Pass& pass, const IrisFrame& frame, bool shadow) 
     scalar("frameTimeCounter", frame.time);
     scalar("frameTime", frame.frameTime);
     // (Iris's sunAngle is the day as 0..1, not radians: packs read it as the time of day.)
-    scalar("sunAngle", frame.sunAngle / 6.2831853f);
-    // The light that casts the shadows: the sun by day and the moon by night, so the angle keeps
-    // going through 0.5 (sunset) to 1 (sunrise) instead of folding back at dusk (OptiFine's
-    // shadowAngle, which a pack turns into the shadow vectors; the moon is half a turn further on).
-    scalar("shadowAngle", frame.sunAngle / 6.2831853f);
+    float sunPhase = frame.sunAngle / 6.2831853f;
+    sunPhase -= std::floor(sunPhase);
+    scalar("sunAngle", sunPhase);
+    // The light that casts the shadows: the sun by day and the moon by night (OptiFine's shadowAngle, 0..0.5).
+    scalar("shadowAngle", sunPhase < 0.5f ? sunPhase : sunPhase - 0.5f);
     scalar("rainStrength", frame.rainStrength);
     scalar("wetness", frame.wetness);
     scalar("thunderStrength", 0.0f);
@@ -1394,7 +1394,7 @@ void IrisPipeline::setUniforms(Pass& pass, const IrisFrame& frame, bool shadow) 
     }
     integer("worldTime", frame.worldTime);
     integer("worldDay", frame.worldDay);
-    integer("moonPhase", 0);
+    integer("moonPhase", ((frame.worldDay % 8) + 8) % 8);
     // What the pack's entity.properties names this draw (entities) or -1: Iris's value for "no id".
     integer("entityId", pass.entityId);
     integer("blockEntityId", -1);

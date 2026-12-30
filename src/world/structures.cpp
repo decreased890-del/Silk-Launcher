@@ -154,7 +154,7 @@ Structures::Structures(std::filesystem::path dataRoot, const worldgen::Overworld
             if (name == "mansion") return self.mansion(at);
             if (name == "jungle_pyramid") return self.junglePyramid(at);
             if (name == "trail_ruins") return self.trailRuins(at);
-            if (name.rfind("abandoned_camp", 0) == 0) return self.abandonedCamp(at);
+            if (name.rfind("abandoned_camp", 0) == 0) return self.abandonedCamp(at, name);
             if (name == "monument") return self.monument(at);
             if (name.rfind("shipwreck", 0) == 0) return self.shipwreckPieces(at, kind.isBeached);
             if (name.rfind("ocean_ruin", 0) == 0) return self.oceanRuinPieces(at, kind.oceanRuinWarm, kind.largeProbability, kind.clusterProbability);

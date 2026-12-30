@@ -858,8 +858,8 @@ void HandRenderer::drawHand(WorldRenderer& world, const HandFrame& frame, bool o
     const DisplayModel& model = modelFor(stack, leftHand ? "firstperson_lefthand" : "firstperson_righthand", properties);
 
     if (frame.preserveDepth) {
-        // (in front of the world without wiping depthtex0, and in the band Iris puts it in (MC_HAND_DEPTH 0.125): packs know the hand by it and undo it)
-        gl::DepthRange(0.4375, 0.5625);
+        // (in front of the world without wiping depthtex0, in the 0..0.125 band matching MC_HAND_DEPTH = 0.125)
+        gl::DepthRange(0.0, 0.125);
     }
     gl::Enable(gl::DEPTH_TEST);
     if (!stack.isEmpty() && stack.type().name == "shield") {

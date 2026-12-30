@@ -392,7 +392,9 @@ void Structures::netherFossilPieces(Placer& at, const Kind& kind) const {
     const auto placed = stampPiece(at, piece);
     // NetherFossilPiece.placeDriedGhast: half the time, a dried ghast on the fossil's own bottom layer, drawn from a random
     // seeded with the middle of the piece.
-    const std::array<int, 6> box = pieceBox(*worldgen::templateLibrary(root_.string()).get(piece.name), piece.x, piece.y, piece.z, piece.pivot, piece.rotation);
+    const auto fossilTempl = worldgen::templateLibrary(root_.string()).get(piece.name);
+    if (!fossilTempl) return;
+    const std::array<int, 6> box = pieceBox(*fossilTempl, piece.x, piece.y, piece.z, piece.pivot, piece.rotation);
     worldgen::JavaRandom ghast(worldgen::positionSeed((box[0] + box[3]) / 2, (box[1] + box[4]) / 2, (box[2] + box[5]) / 2) ^ seed_);
     if (ghast.nextFloat() >= 0.5f) return;
     const int gx = box[0] + ghast.nextInt(box[3] - box[0] + 1);
