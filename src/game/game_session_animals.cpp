@@ -53,7 +53,7 @@ void GameSession::renderLeads(const std::array<double, 3>& camPos) {
         int sky = 15, block = 0;
         renderer_.lightAtWithCarried(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y + 0.5)), static_cast<int>(std::floor(z)), sky, block);
         mobs_->renderLead(renderer_.viewProjection(), camPos, {x, y + static_cast<double>(m.height) * 0.7, z}, m.leadHolder(hand),
-                          entityLightColor(sky, block, static_cast<float>(services_.options.gamma)));
+                          entityLightColor(sky, block, effectiveGamma()));
     }
 }
 

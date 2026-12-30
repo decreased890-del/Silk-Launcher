@@ -1158,7 +1158,7 @@ void GameSession::interact(double dt, bool active) {
             return;
         }
         const long long t = ((dayTime() % 24000) + 24000) % 24000;
-        if (t >= 12542 && t < 23460) {
+        if ((t >= 12542 && t < 23460) || weather_.thundering) {
             beginSleep(target_->x, target_->y, target_->z);
             swingArm(useOffHand);
             placeCooldown_ = kPlaceDelay;

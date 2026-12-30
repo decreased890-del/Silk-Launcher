@@ -766,7 +766,7 @@ void RemoteContainerScreen::drawBook(GuiGraphics& g, int mouseX, int mouseY) {
             float x = static_cast<float>(pageX);
             const float y = static_cast<float>(pageY + lines * 9);
             for (const TextSpan& span : line) {
-                g.text(span.text, x, y, span.hasColor ? 0xFF000000u | span.rgb : 0xFF000000u, false, span.underlined, span.bold);
+                g.text(span.text, x, y, span.hasColor ? 0xFF000000u | span.rgb : 0xFF000000u, false, span.underlined, span.bold, span.italic, span.strikethrough);
                 x += static_cast<float>(g.textWidth(span.text, span.bold));
             }
             ++lines;

@@ -984,6 +984,7 @@ void GameSession::save(bool inBackground) {
         others.push_back({d, dimensionSavePath(d), dim.edits, std::move(other)});
     }
     lastSaveTicks_ = playerAgeTicks_;
+    autosaveFlashUntilMs_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count() + 2000.0;
     auto write = [file = savePath_, out = std::move(out), edits = dims_[0].edits, registry = registry_, others = std::move(others)] {
         try {
             const std::string error = writeWorldSave(file, out, *edits, *registry);

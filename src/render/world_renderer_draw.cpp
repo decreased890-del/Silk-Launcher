@@ -1023,6 +1023,10 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
                     const float drift = snow_ ? std::sin(static_cast<float>(now) * 1.7f + static_cast<float>(i)) * 0.4f : 0.0f;
                     const float fall = std::fmod(hash(static_cast<unsigned>(i) * 3u + 3u) * 24.0f + static_cast<float>(now) * fallSpeed, 24.0f);
                     const float y = static_cast<float>(camera.y) + 12.0f - fall;
+                    // Cull rain/snow under roofs, canopies, overhangs, and inside caves (open sky light == 15).
+                    int dropSky = 15, dropBlock = 0;
+                    lightAt(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y)), static_cast<int>(std::floor(z)), dropSky, dropBlock);
+                    if (dropSky < 15) continue;
                     const float cx = x - static_cast<float>(camera.x) + drift, cz = z - static_cast<float>(camera.z);
                     const std::array<float, 3> a = {cx - right[0] * width, y - static_cast<float>(camera.y), cz - right[2] * width};
                     const std::array<float, 3> bq = {cx - right[0] * width, y - static_cast<float>(camera.y) - height, cz - right[2] * width};

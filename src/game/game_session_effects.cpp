@@ -105,23 +105,28 @@ void GameSession::applyEffectAttributes() {
 // Player.getDigSpeed's two effects: haste 1 + 0.2 a level, then mining fatigue's own table. MiningRules does the multiplying, so that it stays a question of
 // the tool and the block and never has to know who is digging.
 float GameSession::digSpeedMultiplier() const {
-    return effectDigSpeedMultiplier(effectAmplifier("haste"), effectAmplifier("mining_fatigue"));
+    int haste = effectAmplifier("haste");
+    if (hasEffect("conduit_power") && player_.isUnderWater()) haste = std::max(haste, effectAmplifier("conduit_power"));
+    return effectDigSpeedMultiplier(haste, effectAmplifier("mining_fatigue"));
 }
 
 // The Brightness option with the two effects that change it: night vision pushes it to its maximum (NightVisionMobEffect, which is how the game makes the light
 // map stop being dark at all), blindness takes it away. Darkness is not here: it dims the light and pulls the fog in (effectLightScale, see renderWorld).
 float GameSession::effectiveGamma() const {
     if (hasEffect("night_vision")) return 1.0f;
+    if (hasEffect("conduit_power") && player_.isUnderWater()) return 1.0f;
     if (hasEffect("blindness")) return 0.0f;
     return static_cast<float>(services_.options.gamma);
 }
 
-// How much of its light the world keeps: 1 with nothing running, less under blindness and darkness (the game's "darken world" of LightTexture). A simplification:
-// the game darkens the light map and its screen effects separately, and the pulsing of the Warden's darkness is not modelled.
+// How much of its light the world keeps: 1 with nothing running, less under blindness and darkness (the game's "darken world" of LightTexture).
 float GameSession::effectLightScale() const {
     float scale = 1.0f;
     if (hasEffect("blindness")) scale = std::min(scale, 0.35f);
-    if (hasEffect("darkness")) scale = std::min(scale, 0.5f);
+    if (hasEffect("darkness")) {
+        const float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(playerAgeTicks_ + partialTick_) * 0.08f);
+        scale = std::min(scale, 0.35f + 0.35f * pulse);
+    }
     return scale;
 }
 
@@ -152,6 +157,12 @@ void GameSession::tickEffects() {
                 if (effectTicks_ % (40 >> amplifier) == 0) hurt(1.0f, true, true, DamageKind::Generic, "wither");
             } else if (id == "hunger") {
                 causeExhaustion(0.005f * static_cast<float>(amplifier + 1));
+            } else if (id == "freezing") {
+                // MC 26.4 Freezing status effect: chills player & deals 1 HP (2 HP if wearing no leather) every 40 ticks once frozen.
+                player_.freezeTime = std::min(140, player_.freezeTime + 2 + amplifier);
+                if (player_.freezeTime >= 140 && effectTicks_ % 40 == 0) {
+                    hurt(static_cast<float>(1 + amplifier), true, true, DamageKind::Generic, "freeze");
+                }
             }
         }
         if (--it->duration <= 0) {

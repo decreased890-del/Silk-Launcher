@@ -19,6 +19,7 @@ public:
                        Done done);
 
     void render(GuiGraphics& graphics, int mouseX, int mouseY, const FrameTime& time) override;
+    bool keyPressed(int key, int mods) override;
     void onClose() override { finish(false); }
 
 protected:

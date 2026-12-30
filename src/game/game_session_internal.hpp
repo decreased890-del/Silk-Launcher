@@ -161,7 +161,7 @@ inline int styledWidth(const GuiGraphics& g, const StyledText& text) {
 
 inline void drawStyled(GuiGraphics& g, const StyledText& text, float x, float y, std::uint32_t defaultRgb, bool shadow, std::uint32_t alpha = 0xFF000000u) {
     for (const TextSpan& span : text) {
-        g.text(span.text, x, y, alpha | (span.hasColor ? span.rgb : defaultRgb), shadow, span.underlined, span.bold);
+        g.text(span.text, x, y, alpha | (span.hasColor ? span.rgb : defaultRgb), shadow, span.underlined, span.bold, span.italic, span.strikethrough);
         x += static_cast<float>(g.textWidth(span.text, span.bold));
     }
 }

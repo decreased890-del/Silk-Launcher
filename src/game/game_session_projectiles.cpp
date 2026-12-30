@@ -349,7 +349,7 @@ void GameSession::teleportToPearl(const LocalPotion& pearl) {
     if (physics_) physics_->reset();
     liftOutOfBlocks();  // (a pearl that broke in a wall: the body is put outside it, as Entity.teleportTo's own search does)
     playWorldSound("entity.player.teleport", SoundSource::Players, 1.0f, 1.0f);
-    hurt(projectiles::kPearlDamage, false, false, DamageKind::Fall, "fall");  // (DamageTypes.ENDER_PEARL: Feather Falling reduces pearl damage)
+    hurt(projectiles::kPearlDamage, false, true, DamageKind::Fall, "fall");  // (DamageTypes.ENDER_PEARL: bypasses armor; Feather Falling still reduces it)
     log::line("ender pearl: the player is at %.2f %.2f %.2f\n", player_.x, player_.y, player_.z);  // (a test aid)
 }
 

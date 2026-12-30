@@ -43,6 +43,8 @@ public:
 
     void quad(const Texture2D& texture, float x0, float y0, float x1, float y1, float u0, float v0,
               float u1, float v1, std::uint32_t argb);
+    void quadSheared(const Texture2D& texture, float x0, float y0, float x1, float y1, float u0, float v0,
+                     float u1, float v1, float topShearX, std::uint32_t argb);
     void fill(float x0, float y0, float x1, float y1, std::uint32_t argb);
 
 private:

@@ -33,6 +33,15 @@ void GameSession::tickContact() {
     }
     if (!survivalBars()) return;
     const bool fireHurts = gameRuleOn("fire_damage") && !hasEffect("fire_resistance");
+    // MC 26.4 Brittle Ice: shatters beneath a walking survival player after standing on it.
+    if (player_.onGround && !player_.sneaking) {
+        const int bx = static_cast<int>(std::floor(player_.x)), by = static_cast<int>(std::floor(player_.y - 0.1)), bz = static_cast<int>(std::floor(player_.z));
+        if (registry_->type(renderer_.level().block(bx, by, bz)).name == "brittle_ice") {
+            if (playerAgeTicks_ - std::floor(playerAgeTicks_) < 0.01 && randomInt(25) == 0) {
+                breakBlockAt(bx, by, bz, false);
+            }
+        }
+    }
     // MagmaBlock.stepOn: whoever walks on it without sneaking or Frost Walker takes 1 fire damage (normal armor applies).
     if (player_.onGround && !player_.sneaking && fireHurts) {
         const ItemStack& boots = inventory_.item(Inventory::kFeet);

@@ -17,7 +17,7 @@ void drawSpans(GuiGraphics& graphics, const StyledText& text, float x, float y) 
     for (const TextSpan& span : text) {
         if (span.text.empty()) continue;
         const std::uint32_t color = 0xFF000000u | (span.hasColor ? span.rgb : 0xFFFFFFu);
-        graphics.text(span.text, cursor, y, color, true, span.underlined, span.bold);
+        graphics.text(span.text, cursor, y, color, true, span.underlined, span.bold, span.italic, span.strikethrough);
         cursor += static_cast<float>(graphics.textWidth(span.text, span.bold));
     }
 }

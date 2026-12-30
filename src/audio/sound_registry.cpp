@@ -32,6 +32,8 @@ public:
             entry_ = SoundEntry{};
             entry_.name = value;
             finishEntry();
+        } else if (top() == Context::Event) {
+            if (key_ == "subtitle") event_.subtitle = value;
         } else if (top() == Context::Entry) {
             if (key_ == "name") entry_.name = value;
             if (key_ == "type") entry_.isEvent = value == "event";

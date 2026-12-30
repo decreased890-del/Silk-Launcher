@@ -467,7 +467,7 @@ void GameSession::breakThrowable(const LocalPotion& shot) {
         // Vanilla Java Wind Charge player jump boost (~7-8 blocks upward for Mace Smash combos!) + fall distance reset
         const double dx = player_.x - shot.x, dy = player_.y + 0.65 - shot.y, dz = player_.z - shot.z;
         const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
-        if (!remote_ && !dead_ && distance < kRadius) {
+        if (!remote_ && !dead_ && info_.gameType != 3 && distance < kRadius) {
             const double falloff = std::clamp(1.0 - (distance / kRadius) * 0.45, 0.45, 1.0);
             if (distance > 1.0e-3) {
                 player_.vx += (dx / distance) * 0.55 * falloff;

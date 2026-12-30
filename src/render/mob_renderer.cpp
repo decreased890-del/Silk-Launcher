@@ -172,6 +172,9 @@ std::string variantPicture(const std::string& type, int variant, const char* usu
     if (type == "wither" && variant == 1) return "wither/wither_invulnerable";
     if (type == "vex" && variant == 1) return "illager/vex_charging";
     if (type == "frog") return variant == 1 ? "frog/frog_warm" : variant == 2 ? "frog/frog_cold" : usual;
+    if (type == "pig") return variant == 1 ? "pig/pig_warm" : variant == 2 ? "pig/pig_cold" : usual;
+    if (type == "cow") return variant == 1 ? "cow/cow_warm" : variant == 2 ? "cow/cow_cold" : usual;
+    if (type == "chicken") return variant == 1 ? "chicken/chicken_warm" : variant == 2 ? "chicken/chicken_cold" : usual;
     return usual;
 }
 
@@ -453,6 +456,7 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int v
     std::optional<Image> image;
     if (baby) image = readPicture("textures/entity/" + picture + "_baby.png");
     if (!image) image = readPicture("textures/entity/" + picture + ".png");
+    if (!image && picture != spec->texture) image = readPicture(std::string("textures/entity/") + spec->texture + ".png");
     if (!image || image->empty()) return entry;
     entry.model = std::move(*model);
     entry.texture = std::make_unique<Texture2D>(*image, FilterMode::Nearest);

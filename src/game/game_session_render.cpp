@@ -838,6 +838,52 @@ void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool ch
 
     if (showDebug_) drawDebugScreen(g, guiWidth);
 
+    // SubtitleOverlay (bottom-right closed captions with directional arrows when showSubtitles is enabled).
+    if (services_.options.showSubtitles && !hudHidden_) {
+        const double nowMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        std::erase_if(subtitles_, [nowMs](const SubtitleEntry& s) { return nowMs - s.lastSeenMs > 3000.0; });
+        if (!subtitles_.empty()) {
+            const double yawRad = static_cast<double>(viewYaw()) * 3.14159265358979 / 180.0;
+            const double rightX = -std::cos(yawRad), rightZ = -std::sin(yawRad);
+            const auto head = player_.eye();
+            int sy = guiHeight - 35;
+            for (auto it = subtitles_.rbegin(); it != subtitles_.rend(); ++it) {
+                const double age = nowMs - it->lastSeenMs;
+                const float fade = age > 2000.0 ? static_cast<float>(std::clamp((3000.0 - age) / 1000.0, 0.0, 1.0)) : 1.0f;
+                if (fade <= 0.02f) continue;
+                const auto a = static_cast<std::uint32_t>(fade * 255.0f);
+                const auto bgA = static_cast<std::uint32_t>(fade * 170.0f);
+                std::string leftArrow, rightArrow;
+                if (it->positional) {
+                    const double dx = it->x - head[0], dz = it->z - head[2];
+                    const double len = std::hypot(dx, dz);
+                    if (len > 0.5) {
+                        const double dot = (dx * rightX + dz * rightZ) / len;
+                        if (dot < -0.25) leftArrow = "< ";
+                        else if (dot > 0.25) rightArrow = " >";
+                    }
+                }
+                const std::string line = leftArrow + it->text + rightArrow;
+                const int w = g.textWidth(line);
+                const int bx = guiWidth - w - 6;
+                g.fill(bx - 2, sy - 1, guiWidth - 2, sy + 9, bgA << 24);
+                g.text(line, static_cast<float>(bx), static_cast<float>(sy), (a << 24) | 0xFFFFFFu, false);
+                sy -= 11;
+            }
+        }
+    }
+    // Autosave indicator (Gui.renderSavingIndicator).
+    if (services_.options.showAutosaveIndicator && !hudHidden_) {
+        const double nowMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (autosaveFlashUntilMs_ > nowMs) {
+            const float fade = static_cast<float>(std::clamp((autosaveFlashUntilMs_ - nowMs) / 600.0, 0.0, 1.0));
+            const auto a = static_cast<std::uint32_t>(fade * 255.0f);
+            const std::string label = services_.language.get("menu.savingLevel");
+            const int w = g.textWidth(label);
+            g.text(label, static_cast<float>(guiWidth - w - 6), static_cast<float>(guiHeight - 16), (a << 24) | 0xFFFFFFu, true);
+        }
+    }
+
     // The chat: faded on the HUD, full and scrollable when its screen is open (F1 hides it unless it is open).
     if (!hudHidden_ || chatFocused) chat_.render(g, guiWidth, guiHeight, services_.options, chatFocused);
 
@@ -1009,7 +1055,7 @@ void GameSession::drawHotbar(GuiGraphics& g, int guiWidth, int guiHeight) {
         float pen = static_cast<float>(x);
         for (const TextSpan& span : name) {
             const std::uint32_t rgb = span.hasColor ? span.rgb : rarityColor(stack.type().rarity);
-            g.text(span.text, pen, static_cast<float>(layout.nameY), (static_cast<std::uint32_t>(alpha) << 24) | (rgb & 0xFFFFFFu), true, span.underlined, span.bold);
+            g.text(span.text, pen, static_cast<float>(layout.nameY), (static_cast<std::uint32_t>(alpha) << 24) | (rgb & 0xFFFFFFu), true, span.underlined, span.bold, span.italic, span.strikethrough);
             pen += static_cast<float>(g.textWidth(span.text, span.bold));
         }
     }
@@ -1089,13 +1135,33 @@ void GameSession::drawSurvivalBars(GuiGraphics& g, int guiWidth, int guiHeight) 
     // (FALCON_TEST_AIR=<0..300> shows that much breath whatever the player is doing: a pinned camera, --cam, has no ticks to use any up.)
     static const char* const testAir = std::getenv("FALCON_TEST_AIR");
     const int shownAir = testAir != nullptr ? std::clamp(std::atoi(testAir), -20, 300) : airSupply_;
-    if (const int maxAir = 300; player_.isUnderWater() || shownAir < maxAir) {
+    const bool airShown = player_.isUnderWater() || shownAir < 300;
+    if (const int maxAir = 300; airShown) {
         const int air = std::max(shownAir, 0);
         const int bubbles = std::max(static_cast<int>(std::ceil((air - 2) * 10.0 / maxAir)), 0);
         const int popping = std::max(static_cast<int>(std::ceil(air * 10.0 / maxAir)) - bubbles, 0);
         for (int i = 0; i < 10; ++i) {
             const char* sprite = i < bubbles ? "hud/air" : (i < bubbles + popping ? "hud/air_bursting" : "hud/air_empty");
             g.blitSprite(sprite, l.foodX(i), l.rowY - 10, 9, 9);
+        }
+    }
+    // Mount health hearts (Hud.extractVehicleHealth): drawn above the right side when riding a horse/donkey/mule/llama.
+    if (ridingMobId_ >= 0 && mobSim_ != nullptr) {
+        if (const Mob* mount = mobSim_->find(ridingMobId_); mount != nullptr && !mount->dead()) {
+            const int maxHp = static_cast<int>(std::ceil(mount->healthValue()));
+            const int hp = static_cast<int>(std::ceil(mount->health));
+            const int totalHearts = std::clamp((maxHp + 1) / 2, 1, 30);
+            int rowBaseY = l.rowY - (airShown ? 20 : 10);
+            for (int h = 0; h < totalHearts; ++h) {
+                const int col = h % 10;
+                const int row = h / 10;
+                const int hx = l.foodX(col);
+                const int hy = rowBaseY - row * 10;
+                g.blitSprite("hud/heart/vehicle_container", hx, hy, 9, 9);
+                const int pts = h * 2;
+                if (pts + 1 < hp) g.blitSprite("hud/heart/vehicle_full", hx, hy, 9, 9);
+                else if (pts < hp) g.blitSprite("hud/heart/vehicle_half", hx, hy, 9, 9);
+            }
         }
     }
     // The experience strip: the sprite is 182 wide and only the filled part of it is drawn.

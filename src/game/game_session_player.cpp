@@ -608,6 +608,32 @@ void GameSession::playWorldSound(const std::string& event, SoundSource source, f
         volume *= static_cast<float>(1.0 - std::max(0.0, distance - 1.0) / (range - 1.0));
     }
     pitch = std::clamp(pitch, 0.5f, 2.0f);
+    if (services_.options.showSubtitles) {
+        if (const SoundEvent* ev = services_.sounds.registry().find(event); ev != nullptr && !ev->subtitle.empty()) {
+            const std::string label = services_.language.get(ev->subtitle);
+            if (!label.empty() && label != ev->subtitle) {
+                const double nowMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+                bool updated = false;
+                for (auto& s : subtitles_) {
+                    if (s.text == label) {
+                        s.lastSeenMs = nowMs;
+                        if (at != nullptr) {
+                            s.x = (*at)[0];
+                            s.y = (*at)[1];
+                            s.z = (*at)[2];
+                            s.positional = true;
+                        }
+                        updated = true;
+                        break;
+                    }
+                }
+                if (!updated) {
+                    subtitles_.push_back({label, at ? (*at)[0] : 0.0, at ? (*at)[1] : 0.0, at ? (*at)[2] : 0.0, at != nullptr, nowMs});
+                    if (subtitles_.size() > 8) subtitles_.erase(subtitles_.begin());
+                }
+            }
+        }
+    }
     static const bool log = std::getenv("FALCON_SOUND_LOG") != nullptr;  // (for tests, which run muted: what would have been heard)
     if (log) falcon::log::line("sound %s volume %.2f pitch %.2f\n", event.c_str(), static_cast<double>(volume), static_cast<double>(pitch));
     services_.sounds.play(event, source, volume, pitch);

@@ -179,14 +179,19 @@ void GuiRenderer::pushVertex(float x, float y, float u, float v, std::uint32_t a
 
 void GuiRenderer::quad(const Texture2D& texture, float x0, float y0, float x1, float y1, float u0,
                        float v0, float u1, float v1, std::uint32_t argb) {
+    quadSheared(texture, x0, y0, x1, y1, u0, v0, u1, v1, 0.0f, argb);
+}
+
+void GuiRenderer::quadSheared(const Texture2D& texture, float x0, float y0, float x1, float y1, float u0,
+                              float v0, float u1, float v1, float topShearX, std::uint32_t argb) {
     if (currentTexture_ != texture.id()) {
         flush();
         currentTexture_ = texture.id();
     }
-    pushVertex(x0, y0, u0, v0, argb);
-    pushVertex(x1, y0, u1, v0, argb);
+    pushVertex(x0 + topShearX, y0, u0, v0, argb);
+    pushVertex(x1 + topShearX, y0, u1, v0, argb);
     pushVertex(x1, y1, u1, v1, argb);
-    pushVertex(x0, y0, u0, v0, argb);
+    pushVertex(x0 + topShearX, y0, u0, v0, argb);
     pushVertex(x1, y1, u1, v1, argb);
     pushVertex(x0, y1, u0, v1, argb);
 }

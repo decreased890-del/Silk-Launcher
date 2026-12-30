@@ -9,6 +9,7 @@
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
+#include <cstdio>
 
 namespace falcon {
 namespace {
@@ -53,6 +54,38 @@ void InventoryScreen::drawBackground(GuiGraphics& g, int mouseX, int mouseY) {
     g.blit(g.textures().get("gui/container/inventory.png"), leftPos_, topPos_, 0.0f, 0.0f, imageWidth_, imageHeight_, 256, 256);
     session().drawPlayerPreview(g, leftPos_ + 26, topPos_ + 8, leftPos_ + 75, topPos_ + 78, 30.0f, static_cast<float>(mouseX), static_cast<float>(mouseY));  // InventoryScreen: box (26, 8)-(75, 78), scale 30
     book_.drawButton(g, bookButtonX(), bookButtonY(), mouseX, mouseY);
+    // EffectsInInventory: active status effect cards beside the inventory window.
+    const auto& effects = session().activeEffects();
+    if (!effects.empty()) {
+        const int ex = leftPos_ + imageWidth_ + 2;
+        const bool wide = (width_ - ex) >= 120;
+        const int cardW = wide ? 120 : 32;
+        int ey = topPos_;
+        const int step = effects.size() > 5 ? std::max(14, 132 / static_cast<int>(effects.size())) : 33;
+        for (const ActiveEffect& e : effects) {
+            g.blitSprite(e.ambient ? "hud/effect_background_ambient" : "hud/effect_background", ex, ey, cardW, 32);
+            try {
+                const Texture2D& icon = g.textures().get("mob_effect/" + e.id + ".png");
+                g.blit(icon, ex + 6, ey + 7, 0.0f, 0.0f, 18, 18, icon.width(), icon.height());
+            } catch (const std::exception&) {
+            }
+            if (wide) {
+                std::string name = services_.language.get("effect.minecraft." + e.id);
+                if (e.amplifier > 0 && e.amplifier <= 9) {
+                    static const char* const kRoman[] = {"I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"};
+                    name += " ";
+                    name += kRoman[e.amplifier];
+                }
+                g.text(name, static_cast<float>(ex + 28), static_cast<float>(ey + 6), 0xFFFFFFFFu, true);
+                const int secs = std::max(0, e.duration / 20);
+                char dur[32];
+                if (e.duration >= 32767 * 20) std::snprintf(dur, sizeof(dur), "**:**");
+                else std::snprintf(dur, sizeof(dur), "%d:%02d", secs / 60, secs % 60);
+                g.text(dur, static_cast<float>(ex + 28), static_cast<float>(ey + 16), 0xFF7F7F7Fu, true);
+            }
+            ey += step;
+        }
+    }
 }
 
 void InventoryScreen::drawOverSlots(GuiGraphics& g, int mouseX, int mouseY) {

@@ -1121,7 +1121,7 @@ void GameSession::renderLecternBooks(const std::array<double, 3>& camPos) {
         const std::array<float, 3> right = place(kHalf, -0.3, kLean), rightNear = place(kHalf, 0.3, -kLean);
         int sky = 15, blockLight = 0;
         renderer_.lightAtWithCarried(pos[0], pos[1] + 1, pos[2], sky, blockLight);
-        const std::array<float, 3> light = entityLightColor(sky, blockLight, static_cast<float>(services_.options.gamma));
+        const std::array<float, 3> light = entityLightColor(sky, blockLight, effectiveGamma());
         if (!begun) {
             sprites.begin(viewProj, fogColor, fogRange, lecternBookTexture_, nullptr, renderer_.lightmapTexture());
             begun = true;

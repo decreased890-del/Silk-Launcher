@@ -19,6 +19,7 @@ public:
     bool mouseClicked(double x, double y, int button) override;
     void mouseReleased(double x, double y, int button) override;
     void mouseDragged(double x, double y) override;
+    bool keyPressed(int key, int mods) override;
 
 protected:
     void init() override;

@@ -189,10 +189,18 @@ bool AdvancementsScreen::mouseClicked(double x, double y, int button) {
 
 void AdvancementsScreen::mouseDragged(double x, double y) {
     if (!dragging_) return;
-    scrollX_ += x - lastX_;
-    scrollY_ += y - lastY_;
+    scrollX_ = std::clamp(scrollX_ + (x - lastX_), -480.0, 480.0);
+    scrollY_ = std::clamp(scrollY_ + (y - lastY_), -320.0, 320.0);
     lastX_ = x;
     lastY_ = y;
+}
+
+bool AdvancementsScreen::keyPressed(int key, int mods) {
+    if (key == 76) {  // L closes the Advancements screen in vanilla
+        onClose();
+        return true;
+    }
+    return Screen::keyPressed(key, mods);
 }
 
 void AdvancementsScreen::mouseReleased(double, double, int) { dragging_ = false; }

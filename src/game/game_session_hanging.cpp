@@ -330,7 +330,7 @@ void GameSession::renderLocalHangings(const std::array<double, 3>& camPos) {
         if (dx * dx + dz * dz > maxDistSq) continue;
         int sky = 15, block = 0;
         renderer_.lightAtWithCarried(static_cast<int>(std::floor(middle[0])), static_cast<int>(std::floor(middle[1])), static_cast<int>(std::floor(middle[2])), sky, block);
-        const std::array<float, 3> light = entityLightColor(sky, block, static_cast<float>(services_.options.gamma));
+        const std::array<float, 3> light = entityLightColor(sky, block, effectiveGamma());
         const float yaw = static_cast<float>(hanging.facing) * 90.0f;
         if (!hanging.frame) {
             mobs_->renderPainting(viewProj, camPos, hanging.variant, hanging.width, hanging.height, middle, yaw, light);
@@ -353,7 +353,7 @@ void GameSession::renderLocalHangings(const std::array<double, 3>& camPos) {
                 icon = found->second.get();
             }
         }
-        const std::array<float, 3> itemLight = entityLightColor(15, 15, static_cast<float>(services_.options.gamma));
+        const std::array<float, 3> itemLight = entityLightColor(15, 15, effectiveGamma());
         mobs_->renderItemFrame(viewProj, camPos, hanging.glow, middle, yaw, icon, hanging.rotation, light, hanging.glow && icon != nullptr ? &itemLight : nullptr);
     }
 }
@@ -372,7 +372,7 @@ void GameSession::renderCampfireFood(const std::array<double, 3>& camPos) {
         const int turned = facing == "west" ? 1 : facing == "north" ? 2 : facing == "east" ? 3 : 0;
         int sky = 15, block = 0;
         renderer_.lightAtWithCarried(pos[0], pos[1] + 1, pos[2], sky, block);
-        const std::array<float, 3> light = entityLightColor(sky, block, static_cast<float>(services_.options.gamma));
+        const std::array<float, 3> light = entityLightColor(sky, block, effectiveGamma());
         for (int slot = 0; slot < 4; ++slot) {
             const ItemStack& food = storage->items.item(slot);
             if (food.isEmpty()) continue;

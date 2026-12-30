@@ -2708,6 +2708,11 @@ void Mobs::tickShots(const MobTick& in) {
                 if (p.crit) amount += static_cast<float>(randomInt(static_cast<int>(amount) / 2 + 2));
                 const bool fireball = p.kind == Projectile::Kind::SmallFireball;
                 if (fireball) amount = p.damage;
+                // Wither Armor: below half HP the Wither is immune to arrows and tridents (WitherBoss.hurtServer).
+                if (std::string_view(m.species->id) == "wither" && m.health <= m.healthValue() * 0.5f &&
+                    (p.kind == Projectile::Kind::Arrow || p.kind == Projectile::Kind::Trident)) {
+                    continue;
+                }
                 // Closed shulkers deflect arrows (Shulker.hurtServer).
                 if ((m.species->traits & kMobRooted) != 0 && m.action <= 0.0f && p.kind == Projectile::Kind::Arrow) {
                     p.vx = -p.vx * 0.4;
@@ -2722,8 +2727,13 @@ void Mobs::tickShots(const MobTick& in) {
                 if (mobArrow && m.dead() && std::string_view(m.species->id) == "creeper" && host_.dropItem) {
                     if (const Mob* shooter = find(p.ownerId); shooter != nullptr && (shooter->species->traits & kMobArcher) != 0 && std::string_view(shooter->species->id) != "pillager") {
                         static constexpr const char* kDiscs[] = {"music_disc_13", "music_disc_cat", "music_disc_blocks", "music_disc_chirp", "music_disc_far", "music_disc_mall",
-                                                                 "music_disc_mellohi", "music_disc_stal", "music_disc_strad", "music_disc_ward", "music_disc_11", "music_disc_wait"};
-                        if (const auto disc = itemRegistry().find(kDiscs[randomInt(12)])) host_.dropItem(ItemStack(*disc, 1), m.x, m.y + 0.3, m.z);
+                                                                 "music_disc_mellohi", "music_disc_stal", "music_disc_strad", "music_disc_ward", "music_disc_11", "music_disc_wait",
+                                                                 "music_disc_flurry"};
+                        std::vector<Item> available;
+                        for (const char* discName : kDiscs) {
+                            if (const auto disc = itemRegistry().find(discName)) available.push_back(*disc);
+                        }
+                        if (!available.empty()) host_.dropItem(ItemStack(available[static_cast<std::size_t>(randomInt(static_cast<int>(available.size())))], 1), m.x, m.y + 0.3, m.z);
                     }
                 }
                 for (const MobEffectSpec& spec : p.effects) addEffect(m.id, spec.id, spec.duration, spec.amplifier);

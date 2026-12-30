@@ -67,6 +67,14 @@ void ManageServerScreen::render(GuiGraphics& graphics, int mouseX, int mouseY, c
     Screen::render(graphics, mouseX, mouseY, time);
 }
 
+bool ManageServerScreen::keyPressed(int key, int mods) {
+    if ((key == 257 || key == 335) && isValidServerAddress(ipText_)) {
+        finish(true);
+        return true;
+    }
+    return Screen::keyPressed(key, mods);
+}
+
 void ManageServerScreen::finish(bool saved) {
     if (saved) {
         if (!isValidServerAddress(ipText_)) return;

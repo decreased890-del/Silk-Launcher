@@ -181,16 +181,17 @@ void GuiGraphics::blitSpriteFrame(const std::string& id, int x, int y, int width
 // ---- text -------------------------------------------------------------------------------
 
 void GuiGraphics::drawTextPass(std::string_view text, float x, float y, std::uint32_t argb,
-                               bool bold) {
+                               bool bold, bool italic) {
     float pen = x;
+    const float shear = italic ? 1.5f : 0.0f;
     for (const char32_t cp : decodeUtf8(text)) {
         const Glyph& g = font_.glyph(cp);
         if (g.texture != nullptr) {
-            renderer_.quad(*g.texture, pen + g.x0, y + g.y0, pen + g.x1, y + g.y1, g.u0, g.v0,
-                           g.u1, g.v1, argb);
+            renderer_.quadSheared(*g.texture, pen + g.x0, y + g.y0, pen + g.x1, y + g.y1, g.u0, g.v0,
+                                  g.u1, g.v1, shear, argb);
             if (bold) {  // bold = the same glyph again, one pixel to the right
-                renderer_.quad(*g.texture, pen + 1.0f + g.x0, y + g.y0, pen + 1.0f + g.x1, y + g.y1,
-                               g.u0, g.v0, g.u1, g.v1, argb);
+                renderer_.quadSheared(*g.texture, pen + 1.0f + g.x0, y + g.y0, pen + 1.0f + g.x1, y + g.y1,
+                                      g.u0, g.v0, g.u1, g.v1, shear, argb);
             }
         }
         pen += static_cast<float>(g.advance) + (bold ? 1.0f : 0.0f);
@@ -249,7 +250,7 @@ void GuiGraphics::renderTooltip() {
                 float pen = static_cast<float>(x);
                 for (const TextSpan& span : lines[i].styled) {
                     const std::uint32_t rgb = span.hasColor ? span.rgb : (lines[i].argb & 0xFFFFFFu);
-                    text(span.text, pen, static_cast<float>(lineY), (lines[i].argb & 0xFF000000u) | (rgb & 0xFFFFFFu), true, span.underlined, span.bold);
+                    text(span.text, pen, static_cast<float>(lineY), (lines[i].argb & 0xFF000000u) | (rgb & 0xFFFFFFu), true, span.underlined, span.bold, span.italic, span.strikethrough);
                     pen += static_cast<float>(font_.width(span.text, span.bold));
                 }
             }
@@ -343,18 +344,21 @@ bool GuiGraphics::containsPointInScissor(int x, int y) const {
 }
 
 void GuiGraphics::text(std::string_view text, float x, float y, std::uint32_t argb, bool shadow,
-                       bool underline, bool bold) {
+                       bool underline, bool bold, bool italic, bool strikethrough) {
     if ((argb & 0xFC000000u) == 0) return;  // effectively transparent: the game skips it too
     renderer_.setTextMode(true);
-    if (shadow) drawTextPass(text, x + 1.0f, y + 1.0f, shadowColor(argb), bold);
-    drawTextPass(text, x, y, argb, bold);
-    if (underline) {
+    if (shadow) drawTextPass(text, x + 1.0f, y + 1.0f, shadowColor(argb), bold, italic);
+    drawTextPass(text, x, y, argb, bold, italic);
+    if (underline || strikethrough) {
         const auto w = static_cast<float>(font_.width(text, bold));
-        // The underline is a 1px bar on the line below the baseline.
-        if (shadow) {
-            renderer_.fill(x + 1.0f, y + 9.0f, x + 1.0f + w, y + 10.0f, shadowColor(argb));
+        if (underline) {
+            if (shadow) renderer_.fill(x + 1.0f, y + 9.0f, x + 1.0f + w, y + 10.0f, shadowColor(argb));
+            renderer_.fill(x, y + 8.0f, x + w, y + 9.0f, argb);
         }
-        renderer_.fill(x, y + 8.0f, x + w, y + 9.0f, argb);
+        if (strikethrough) {
+            if (shadow) renderer_.fill(x + 1.0f, y + 5.0f, x + 1.0f + w, y + 6.0f, shadowColor(argb));
+            renderer_.fill(x, y + 4.0f, x + w, y + 5.0f, argb);
+        }
     }
     renderer_.setTextMode(false);
 }

@@ -22,6 +22,7 @@ struct SoundEntry {
 
 struct SoundEvent {
     std::vector<SoundEntry> entries;
+    std::string subtitle;  // translation key from sounds.json "subtitle" field
     bool replace = false;  // "replace": true - a pack's version replaces earlier ones instead of adding to them
 };
 

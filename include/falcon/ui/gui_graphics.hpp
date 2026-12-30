@@ -70,7 +70,7 @@ public:
     // Text with the game's default font. `shadow` adds the dark 1px drop shadow; `bold` draws every
     // glyph twice, one pixel apart (and one pixel wider).
     void text(std::string_view text, float x, float y, std::uint32_t argb, bool shadow = true,
-              bool underline = false, bool bold = false);
+              bool underline = false, bool bold = false, bool italic = false, bool strikethrough = false);
     [[nodiscard]] int textWidth(std::string_view text, bool bold = false) const {
         return font_.width(text, bold);
     }
@@ -115,7 +115,7 @@ private:
                    int dh, bool stretch, std::uint32_t color);
     void drawNineSlice(const Sprite& sprite, int x, int y, int width, int height,
                        std::uint32_t color);
-    void drawTextPass(std::string_view text, float x, float y, std::uint32_t argb, bool bold);
+    void drawTextPass(std::string_view text, float x, float y, std::uint32_t argb, bool bold, bool italic);
 
     GuiRenderer& renderer_;
     SpriteManager& sprites_;

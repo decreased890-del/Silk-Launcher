@@ -435,6 +435,7 @@ public:
     bool hurt(float amount, bool bypassCooldown = false, bool bypassArmor = false, DamageKind kind = DamageKind::Generic, const char* cause = nullptr);
     // "<name> drowned" for the last death (empty on a server, which sends its own).
     [[nodiscard]] const std::string& deathMessage() const { return deathMessage_; }
+    [[nodiscard]] int playerScore() const { return static_cast<int>(stat("custom/mob_kills") * 10 + vitals_.level * 100); }
     bool useTotem();  // a totem of undying in a hand is spent in place of a death: false when there is none
     // What the armor in the four armor slots adds up to (the armor bar) and its toughness.
     [[nodiscard]] float armorPoints();
@@ -1611,6 +1612,14 @@ private:
     bool sleeping_ = false;
     int sleepTicks_ = 0;
     int totemPopTicks_ = 0;
+    struct SubtitleEntry {
+        std::string text;
+        double x = 0.0, y = 0.0, z = 0.0;
+        bool positional = false;
+        double lastSeenMs = 0.0;
+    };
+    std::vector<SubtitleEntry> subtitles_;
+    double autosaveFlashUntilMs_ = 0.0;
     bool sleepSpawnSet_ = false;
     std::array<double, 3> sleepBed_{};
     void beginSleep(int x, int y, int z);

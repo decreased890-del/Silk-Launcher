@@ -1061,10 +1061,21 @@ void test_real_flow() {
     again.waitIdle();
     CHECK(parse(again.stateJson())["account"]["name"] == "Steve");
 
-    // a refresh token that has been revoked (with no cached vault entry): back to signed out, the saved sign-in is deleted
+    // a refresh token that has been revoked (with no cached vault entry or fresh accountCheck): back to signed out, saved sign-in deleted
     again.shutdown();
     std::error_code rmEc;
     fs::remove(home / "accounts.bin", rmEc);
+    {
+        std::string cfgText;
+        if (readFile(home / "launcher.json", cfgText)) {
+            json cfg = parse(cfgText);
+            if (cfg.is_object()) {
+                cfg.erase("accountCheck");
+                std::ofstream out(home / "launcher.json", std::ios::trunc);
+                out << cfg.dump();
+            }
+        }
+    }
     FakeHttp revoked;
     revoked.on("POST", kTokenUrl, {FakeHttp::reply(400, R"({"error":"invalid_grant"})")});
     Events events3;

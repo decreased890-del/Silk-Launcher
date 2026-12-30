@@ -269,7 +269,7 @@ void GameSession::renderLocalBoats(const std::array<double, 3>& camPos) {
         int sky = 15, block = 0;
         renderer_.lightAtWithCarried(static_cast<int>(std::floor(pose.position[0])), static_cast<int>(std::floor(pose.position[1] + 0.5)),
                                      static_cast<int>(std::floor(pose.position[2])), sky, block);
-        pose.light = entityLightColor(sky, block, static_cast<float>(services_.options.gamma));
+        pose.light = entityLightColor(sky, block, effectiveGamma());
         mobs_->render(viewProj, camPos, boat.type, pose, fogColor, fogRange, envFog);
     }
 }

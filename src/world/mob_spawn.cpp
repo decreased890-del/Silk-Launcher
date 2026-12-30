@@ -178,9 +178,12 @@ int Mobs::spawnGroup(const std::string& id, int count, int x, int y, int z, cons
                 setAge(made->id, kAnimalBabyAge);
             }
             if (id == "polar_bear" && placed > 1) setAge(made->id, kAnimalBabyAge);  // (PolarBear.finalizeSpawn: the rest of a group are cubs)
-            if (id == "frog") {  // (FrogVariants.selectVariant: by the biome's warmth)
-                const bool warm = biome.ends_with("mangrove_swamp") || biome.ends_with("desert") || biome.find("jungle") != std::string::npos || biome.find("savanna") != std::string::npos;
-                const bool cold = biome.find("snowy") != std::string::npos || biome.find("frozen") != std::string::npos;
+            if (id == "frog" || id == "pig" || id == "cow" || id == "chicken") {  // biome climate variants (26.3: dappled_forest -> cold)
+                const bool warm = biome.ends_with("mangrove_swamp") || biome.ends_with("desert") || biome.find("jungle") != std::string::npos ||
+                                  biome.find("savanna") != std::string::npos || biome.find("badlands") != std::string::npos;
+                const bool cold = biome.find("snowy") != std::string::npos || biome.find("frozen") != std::string::npos ||
+                                  biome.find("grove") != std::string::npos || biome.find("peaks") != std::string::npos ||
+                                  biome.find("taiga") != std::string::npos || biome.find("dappled_forest") != std::string::npos;
                 made->variant = warm ? 1 : cold ? 2 : 0;
             }
             // Spider.finalizeSpawn: one spider in a hundred carries a skeleton. Zombie.finalizeSpawn: one baby in twenty rides a chicken.

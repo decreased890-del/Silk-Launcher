@@ -132,6 +132,12 @@ void GameSession::tickSpawners() {
                 const Block feet = level.block(bx, by, bz), head = level.block(bx, by + 1, bz);
                 if (!(registry_->isAir(feet) || registry_->state(feet).has(kStateReplaceable)) || !registry_->isAir(head)) continue;
                 if (std::abs(sx - player_.x) < 0.8 && std::abs(sz - player_.z) < 0.8 && std::abs(sy - player_.y) < 1.8) continue;
+                // Vanilla Monster / Blaze spawner light-level checks.
+                int sky = 0, blk = 0;
+                renderer_.lightAt(bx, by, bz, sky, blk);
+                const bool isBlaze = sp.mob == "blaze";
+                const bool isPassive = sp.mob == "pig" || sp.mob == "cow" || sp.mob == "sheep" || sp.mob == "chicken";
+                if (!isPassive && (isBlaze ? (blk > 11) : (blk > 0 || sky > 7))) continue;
                 Mob* mob = mobSim_->spawn(sp.mob, sx, sy, sz, false);
                 if (mob == nullptr) break;
                 mob->yaw = mob->yawo = static_cast<float>(randomFloat() * 360.0 - 180.0);
