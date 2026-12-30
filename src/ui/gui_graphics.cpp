@@ -235,8 +235,9 @@ void GuiGraphics::renderTooltip() {
         // DefaultTooltipPositioner.
         int x = itemTooltipMouseX_ + 12;
         int y = itemTooltipMouseY_ - 12;
-        if (x + width > guiWidth_) x = std::max(x - 24 - width, 4);
+        if (x + width + 4 > guiWidth_) x = std::max(x - 24 - width, 4);
         if (y + height + 3 > guiHeight_) y = guiHeight_ - height - 3;
+        if (y < 4) y = 4;
         renderer_.flush();
         blitSprite("tooltip/background", x - 12, y - 12, width + 24, height + 24);
         blitSprite("tooltip/frame", x - 12, y - 12, width + 24, height + 24);

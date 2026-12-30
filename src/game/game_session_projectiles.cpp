@@ -184,7 +184,7 @@ bool GameSession::fireCrossbow(ItemStack& crossbow, bool offhand) {
         }
         shootArrowFromPlayer(arrow, projectiles::kCrossbowArrowSpeed, projectiles::kArrowBaseDamage + hooks.damageBonus,
                              static_cast<float>(projectiles::kArrowInaccuracy), hooks, /*crit=*/false, aside);
-        if (i == 0 && !creative() && hooks.pierce == 0 && !mobSim_->projectiles().empty()) mobSim_->projectiles().back().pickup = arrow;  // (multishot extras and piercing arrows are not pickupable)
+        if (i == 0 && !creative() && !mobSim_->projectiles().empty()) mobSim_->projectiles().back().pickup = arrow;  // (multishot extra arrows are not pickupable; piercing arrows are)
     }
     crossbow.charged = false;
     crossbow.loadedItem = Item::Air;
@@ -209,6 +209,7 @@ bool GameSession::releaseTrident(ItemStack& trident, bool offhand, int useTicks)
     (void)offhand;
     if (remote_ || trident.isEmpty() || trident.type().name != "trident") return false;
     if (useTicks < projectiles::kTridentMinUseTicks) return false;
+    if (!creative() && trident.isDamageable() && trident.damage >= trident.maxDamage() - 1) return false;  // vanilla: refuses throw/riptide at 1 durability left
     const int riptide = trident.enchantments.empty() ? 0 : enchantmentLevel(trident, "minecraft:riptide");
     // LivingEntity.isInWaterOrRain: the body in water, or the rain falling on the block it stands in.
     const bool wet = player_.inWater || rainsAt(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(player_.y)), static_cast<int>(std::floor(player_.z)));
@@ -221,6 +222,9 @@ bool GameSession::releaseTrident(ItemStack& trident, bool offhand, int useTicks)
         player_.vz += look[2] * speed;
         if (player_.onGround) player_.vy += projectiles::kRiptideLift;  // (the game's own push off the ground)
         player_.fallDistance = 0.0;
+        if (!creative() && trident.isDamageable() && !wearSkipped(trident)) {
+            ++trident.damage;
+        }
         playWorldSound("item.trident.riptide_" + std::to_string(std::clamp(riptide, 1, 3)), SoundSource::Players, 1.0f, 1.0f);
         log::line("trident: riptide %d launched the player at %.2f blocks a tick\n", riptide, speed);  // (a test aid)
     } else {
@@ -251,10 +255,10 @@ bool GameSession::releaseTrident(ItemStack& trident, bool offhand, int useTicks)
         shot.vz = dir[2];
         tridents_.push_back(std::move(shot));
         playWorldSound("item.trident.throw", SoundSource::Players, 1.0f, 1.0f);
-    }
-    if (!creative()) {  // the trident leaves the hand (a stack of one, which is all a trident is)
-        trident.shrink(1);
-        if (trident.isEmpty()) trident = ItemStack();
+        if (!creative()) {  // only a thrown trident leaves the hand; Riptide keeps it
+            trident.shrink(1);
+            if (trident.isEmpty()) trident = ItemStack();
+        }
     }
     return true;
 }
@@ -604,8 +608,9 @@ void GameSession::tickPlayerTridents() {
                                              faceToward(hitBlockX, hitBlockY, hitBlockZ, t.x, t.y, t.z), /*arrow=*/false);
                 }
             }
-            // minecraft:post_attack's channeling: requires thundering, rain at target biome, and open sky.
-            if (weatherState().thundering && !t.stack.enchantments.empty() && enchantmentLevel(t.stack, "minecraft:channeling") > 0) {
+            // minecraft:post_attack's channeling: requires thundering, rain, open sky, and hitting a mob or lightning rod.
+            const bool channelTarget = hitMob || (hitBlock && registry_->type(world.block(hitBlockX, hitBlockY, hitBlockZ)).name == "lightning_rod");
+            if (channelTarget && weatherState().thundering && !t.stack.enchantments.empty() && enchantmentLevel(t.stack, "minecraft:channeling") > 0) {
                 const int lx = static_cast<int>(std::floor(t.x)), ly = static_cast<int>(std::floor(t.y)), lz = static_cast<int>(std::floor(t.z));
                 int sky = 0, blk = 0;
                 renderer_.lightAtWithCarried(lx, ly + 1, lz, sky, blk);

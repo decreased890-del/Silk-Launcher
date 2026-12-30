@@ -1311,7 +1311,13 @@ int Client::run() {
             std::string address = *serverToJoin;
             serverToJoin.reset();
             int port = 25565;
-            if (const auto colon = address.rfind(':'); colon != std::string::npos) {
+            if (!address.empty() && address.front() == '[') {
+                const auto close = address.find(']');
+                if (close != std::string::npos) {
+                    if (close + 1 < address.size() && address[close + 1] == ':') port = std::atoi(address.c_str() + close + 2);
+                    address = address.substr(1, close - 1);
+                }
+            } else if (const auto colon = address.rfind(':'); colon != std::string::npos && address.find(':') == colon) {
                 port = std::atoi(address.c_str() + colon + 1);
                 address.erase(colon);
             }
@@ -1331,6 +1337,7 @@ int Client::run() {
                 } else {
                     services.session = session.get();
                     session->setSavingEnabled(false);
+                    music.setSituation(MusicManager::Situation::Survival);
                     screens.push_back(std::make_unique<InGameScreen>(navigator, services));
                     screens.back()->resize(guiWidth, guiHeight);
                 }
@@ -1853,7 +1860,7 @@ int Client::run() {
         markPhase(kFrameDraw);
         guiRenderer.begin(fbW, fbH, guiScale);
         graphics.beginFrame(guiWidth, guiHeight, fbW, fbH);
-        if (gameOptions.vignette && hasVignette && session != nullptr && !session->hudHidden()) {  // (the game draws it in Gui.render: over the world, under the HUD and any menu)
+        if (gameOptions.vignette && hasVignette && session != nullptr && session->ready() && !session->hudHidden()) {  // (the game draws it in Gui.render: over the world, under the HUD and any menu)
             graphics.blit(textures.get("falcon:vignette"), 0, 0, 0.0f, 0.0f, guiWidth, guiHeight, vignetteWidth, vignetteHeight, vignetteWidth, vignetteHeight);
         }
         screens.back()->render(graphics, static_cast<int>(std::floor(mouseX)),

@@ -208,7 +208,7 @@ struct InstrumentTable {
         };
         if (ends("_wool") || ends("_wool_stairs") || ends("_wool_slab") || ends("_carpet")) return "guitar";
         if (ends("_stained_glass") || ends("_stained_glass_pane")) return "hat";
-        if (ends("_terracotta") || ends("_glazed_terracotta") || ends("_concrete")) return "basedrum";
+        if (ends("_terracotta") || ends("_glazed_terracotta") || ends("_concrete") || ends("_concrete_stairs") || ends("_concrete_slab")) return "basedrum";
         if (ends("_concrete_powder")) return "snare";
         if (name == "copper_block") return "trumpet";
         if (name == "exposed_copper") return "trumpet_exposed";

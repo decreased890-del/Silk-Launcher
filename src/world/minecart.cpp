@@ -67,8 +67,7 @@ bool isRail(const BlockRegistry& registry, Block block) {
 }
 
 bool isPoweredRail(const BlockRegistry& registry, Block block) {
-    const std::string& name = registry.type(block).name;
-    return name == "powered_rail" || name == "activator_rail";
+    return registry.type(block).name == "powered_rail";
 }
 
 bool isDetectorRail(const BlockRegistry& registry, Block block) { return registry.type(block).name == "detector_rail"; }

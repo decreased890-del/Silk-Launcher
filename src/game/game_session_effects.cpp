@@ -38,7 +38,7 @@ void GameSession::addEffect(const std::string& id, int durationTicks, int amplif
     if (isInstant(id)) {
         if (!remote_ && !dead_) {
             if (id == "instant_health") vitals_.health = std::min(vitals_.maxHealth, vitals_.health + static_cast<float>(4 << std::min(amplifier, 10)));
-            else if (id == "instant_damage") hurt(static_cast<float>(6 << std::min(amplifier, 10)), true, false, DamageKind::Generic, "magic");
+            else if (id == "instant_damage") hurt(static_cast<float>(6 << std::min(amplifier, 10)), true, true, DamageKind::Generic, "magic");
             else {
                 vitals_.food = std::min(20, vitals_.food + amplifier + 1);
                 vitals_.saturation = std::min(static_cast<float>(vitals_.food), vitals_.saturation + static_cast<float>(amplifier + 1));

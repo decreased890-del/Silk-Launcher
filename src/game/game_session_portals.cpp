@@ -384,7 +384,7 @@ void GameSession::drawPortalOverlay(GuiGraphics& g, int guiWidth, int guiHeight)
     const Texture2D& tex = g.textures().get("block/nether_portal.png");
     if (tex.width() <= 0) return;
     float alpha = std::min(1.0f, strength);
-    if (alpha < 1.0f) alpha = alpha * alpha * 0.8f + 0.2f;
+    if (alpha < 1.0f) alpha = alpha * alpha * alpha * alpha * 0.8f + 0.2f;
     const std::uint32_t color = (static_cast<std::uint32_t>(alpha * 255.0f) << 24) | 0x00FFFFFFu;
     const int frames = std::max(1, tex.height() / tex.width());
     const int frame = static_cast<int>(static_cast<long long>(playerAgeTicks_ + partialTick_)) % frames;

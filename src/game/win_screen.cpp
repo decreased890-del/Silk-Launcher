@@ -185,8 +185,9 @@ bool WinScreen::keyPressed(int key, int mods) {
 }
 
 void WinScreen::onClose() {
-    // WinScreen.onClose (the "Back to Title Screen" label): the credits close to the title screen, not back into the world.
-    if (services_.quitWorld) services_.quitWorld();
+    // Vanilla WinScreen: pressing Escape or finishing credits returns to the Overworld spawn (already moved in leaveEnd).
+    if (services_.session != nullptr) navigator_.pop();
+    else if (services_.quitWorld) services_.quitWorld();
     else navigator_.pop();
 }
 

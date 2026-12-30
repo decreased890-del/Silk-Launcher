@@ -247,16 +247,7 @@ void GameSession::takeLoomResult() {
         if (stack.isEmpty()) stack = ItemStack();
         menu->slot(slot).setChanged();
     }
-    if (!pattern->noItemRequired && pattern->item != 0) {
-        ItemStack& patternStack = menu->slot(2).getItem();
-        if (!patternStack.isEmpty() && itemId(patternStack.item) == pattern->item) {
-            patternStack.shrink(1);
-            if (patternStack.isEmpty()) patternStack = ItemStack();
-            menu->slot(2).setChanged();
-        } else {
-            takeOneFromInventory(inventory_, pattern->item);  // (the game takes it from the pattern slot; a player who only carries it has it spent anyway)
-        }
-    }
+    // Vanilla LoomMenu: banner pattern items are reusable and never consumed when crafting a banner.
     updateLoomResult();
     if (stationPos_) {
         const std::array<double, 3> where = {(*stationPos_)[0] + 0.5, (*stationPos_)[1] + 0.5, (*stationPos_)[2] + 0.5};
@@ -308,7 +299,14 @@ void GameSession::takeGrindstoneResult() {
         menu->slot(slot).getItem() = ItemStack();
         menu->slot(slot).setChanged();
     }
-    if (experience > 0) addExperience(experience);
+    if (experience > 0) {
+        // GrindstoneMenu: vanilla grants random XP in [ceil(sum / 2), sum] as orbs.
+        const int minXp = (experience + 1) / 2;
+        std::uniform_int_distribution<int> dist(minXp, experience);
+        const int awarded = dist(rng_);
+        if (stationPos_) xpOrbs_.award(awarded, (*stationPos_)[0] + 0.5, (*stationPos_)[1] + 1.0, (*stationPos_)[2] + 0.5);
+        else addExperience(awarded);
+    }
     updateGrindstoneResult();
     if (stationPos_) {
         const std::array<double, 3> where = {(*stationPos_)[0] + 0.5, (*stationPos_)[1] + 0.5, (*stationPos_)[2] + 0.5};
@@ -389,6 +387,13 @@ void GameSession::takeSmithingResult() {
 
 int GameSession::beaconLevelAt(int x, int y, int z) const {
     if (!blockTags_) return 0;
+    // BeaconBlockEntity: requires an unobstructed sky beam (only non-opaque blocks or bedrock above).
+    for (int by = y + 1; by < kMaxY; ++by) {
+        const Block above = renderer_.level().block(x, by, z);
+        if (registry_->isAir(above)) continue;
+        const StateInfo& info = registry_->state(above);
+        if (info.has(kStateOpaqueCube) && registry_->type(above).name != "bedrock") return 0;
+    }
     const auto isBase = [this, x, y, z](int dx, int dy, int dz) {
         const Block block = renderer_.level().block(x + dx, y - dy, z + dz);
         return blockTags_->contains("#minecraft:beacon_base_blocks", static_cast<std::size_t>(registry_->state(block).block));

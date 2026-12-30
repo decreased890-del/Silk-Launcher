@@ -1381,7 +1381,7 @@ void WorldRenderer::drawSelection(const Camera& camera, int framebufferWidth, in
                 const float pushed = p > center[a] + 1.0e-4f ? p + e : p < center[a] - 1.0e-4f ? p - e : p;
                 lines.push_back(static_cast<float>(origin[a] + static_cast<double>(pushed)));
             }
-            for (const float c : {0.0f, 0.0f, 0.0f, 0.6f}) lines.push_back(c);  // (the outline is black, a little see-through)
+            for (const float c : {0.0f, 0.0f, 0.0f, 0.4f}) lines.push_back(c);  // (vanilla outline: black at 40% alpha)
         }
     }
     gl::Enable(gl::DEPTH_TEST);

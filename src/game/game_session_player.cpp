@@ -126,7 +126,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
                 if (std::atoi(gameRuleValue("players_sleeping_percentage").c_str()) <= 100) setDayTime((dayTime() / 24000 + 1) * 24000);
                 sleepSpawnSet_ = true;
             }
-            if (sleepTicks_ >= 60) {
+            if (sleepTicks_ >= 100) {
                 sleeping_ = false;
                 player_.setSleeping(false);
             }
@@ -245,7 +245,8 @@ void GameSession::tickPlayer(double seconds, bool steering) {
                                         for (int dx = -radius; dx <= radius; ++dx) {
                                             if (dx * dx + dz * dz > radius * radius) continue;  // (a disc, not the square)
                                             const int x = footX + dx, z = footZ + dz;
-                                            if (registry_->type(renderer_.level().block(x, by, z)).name != "water") continue;
+                                            const Block cell = renderer_.level().block(x, by, z);
+                                            if (registry_->type(cell).name != "water" || registry_->state(cell).fluidLevel != 0) continue;
                                             if (!registry_->isAir(renderer_.level().block(x, by + 1, z))) continue;
                                             setBlock(x, by, z, *ice);  // (through the world, so that it starts to melt)
                                         }
@@ -448,7 +449,9 @@ void GameSession::mobHitsPlayer(float amount, double fromX, double fromZ, float 
     if (mobSim_) {
         for (const Projectile& shot : mobSim_->projectiles()) {
             if (std::abs(shot.x - fromX) > 2.0 || std::abs(shot.z - fromZ) > 2.0) continue;
-            kind = shot.kind == Projectile::Kind::Arrow || shot.kind == Projectile::Kind::ShulkerBullet || shot.kind == Projectile::Kind::WindCharge || shot.kind == Projectile::Kind::WitherSkull || shot.kind == Projectile::Kind::Spit || shot.kind == Projectile::Kind::Trident ? DamageKind::Projectile : DamageKind::Fire;
+            kind = (shot.kind == Projectile::Kind::Arrow || shot.kind == Projectile::Kind::ShulkerBullet || shot.kind == Projectile::Kind::WindCharge || shot.kind == Projectile::Kind::WitherSkull || shot.kind == Projectile::Kind::Spit || shot.kind == Projectile::Kind::Trident) ? DamageKind::Projectile
+                 : (shot.kind == Projectile::Kind::Fangs) ? DamageKind::Generic
+                 : DamageKind::Fire;
             cause = shot.kind == Projectile::Kind::Trident ? "trident" : shot.kind == Projectile::Kind::Spit ? "spit" : shot.kind == Projectile::Kind::Arrow ? "arrow" : shot.kind == Projectile::Kind::Fangs ? "indirectMagic" : "fireball";
             if (shot.ownerId > 0) source = mobSim_->find(shot.ownerId);
             break;
@@ -468,7 +471,7 @@ void GameSession::mobHitsPlayer(float amount, double fromX, double fromZ, float 
     // piercing would go through it, and nothing a mob does bypasses a shield). What the shield takes it wears (Player.hurtCurrentlyUsedShield:
     // a point, and one more for every whole point of a blow of three or more), the attacker is pushed back half a block
     // (LivingEntity.blockUsingShield), and an axe blow takes the shield out of the fight for five seconds (Player.disableShield).
-    if (blockingWithShield() && projectiles::shieldCovers(fromX, fromZ, player_.x, player_.z, player_.yaw, kind == DamageKind::OutOfWorld || kind == DamageKind::Explosion)) {
+    if (blockingWithShield() && projectiles::shieldCovers(fromX, fromZ, player_.x, player_.z, player_.yaw, kind == DamageKind::OutOfWorld)) {
         playWorldSound("item.shield.block", SoundSource::Players, 1.0f, 0.8f + 0.4f * randomFloat());
         ItemStack& shield = inventory_.item(usedSlot_);
         const int wear = projectiles::shieldWear(amount);
@@ -694,11 +697,6 @@ float GameSession::armorToughness() {
 
 bool GameSession::hurt(float amount, bool bypassCooldown, bool bypassArmor, DamageKind kind, const char* cause) {
     if (!survivalBars() || dead_ || amount <= 0.0f) return false;  // creative and spectator players cannot be hurt
-    if (const int resistance = effectAmplifier("resistance"); resistance >= 0) {
-        // ResistanceMobEffect: the hit is cut by a fifth a level (level IV takes everything).
-        amount *= std::max(0.0f, 1.0f - 0.2f * static_cast<float>(std::min(resistance, 4) + 1));
-        if (amount <= 0.0f) return false;
-    }
     const float rawAmount = amount;
     if (!bypassArmor) {  // CombatRules.getDamageAfterAbsorb: armor takes up to four fifths of a hit (more of a small one), toughness helps against big ones
         const float armor = armorPoints();
@@ -707,6 +705,11 @@ bool GameSession::hurt(float amount, bool bypassCooldown, bool bypassArmor, Dama
             const float g = std::clamp(armor - amount / f, armor * 0.2f, 20.0f);
             amount *= 1.0f - g / 25.0f;
         }
+    }
+    if (const int resistance = effectAmplifier("resistance"); resistance >= 0) {
+        // ResistanceMobEffect: applied after armor in vanilla LivingEntity.getDamageAfterMagicAbsorb (level IV takes everything).
+        amount *= std::max(0.0f, 1.0f - 0.2f * static_cast<float>(std::min(resistance, 4) + 1));
+        if (amount <= 0.0f) return false;
     }
     // CombatRules.getDamageAfterMagicAbsorb with what the armor is enchanted with (EnchantmentHelper.getDamageProtection): a point of
     // protection takes 4 % off, and no more than 20 points are ever counted.

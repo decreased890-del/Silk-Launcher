@@ -12,7 +12,7 @@
 
 namespace falcon {
 
-// The protocol number of the game version this client reports to servers (777 for 26.3/26.4, 774 for 1.21.11).
+// Default protocol number for Minecraft 26.3; runtime activeProtocolVersion() returns 778 when running 26.4.
 inline constexpr int kProtocolVersion = 777;
 int activeProtocolVersion();
 void setActiveProtocolVersion(int version);

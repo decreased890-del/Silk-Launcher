@@ -324,6 +324,10 @@ void main() {
     }
     float t = clamp(d.y, 0.0, 1.0);
     vec3 color = mix(uHorizon, uZenith, sqrt(t));
+    // Vanilla sky occluder: softly darken the lower hemisphere below the horizon.
+    if (d.y < 0.0) {
+        color = mix(uHorizon, uHorizon * vec3(0.22, 0.22, 0.30), smoothstep(0.0, -0.35, d.y));
+    }
     // Most pixels are the plain gradient: no stars, no sunrise, and well away from the sun and the moon.
     if (uStars <= 0.0 && uGlow.a <= 0.0 && abs(dot(d, uSunDir)) < 0.9) {
         frag = vec4(color, 1.0);
@@ -355,20 +359,21 @@ void main() {
         // face of its phase, each added to the sky by its alpha (the game's OVERLAY blend). The squares lie across the east-west turn of the sky: their x axis is world z, their z axis
         // is x cross y with y towards the body, and the moon's picture is turned half round (so is its uv).
         vec3 across = vec3(0.0, 0.0, 1.0);
+        float horizonMask = smoothstep(-0.04, 0.04, d.y);
         float toSun = dot(d, uSunDir);
-        if (toSun > 0.9) {
+        if (toSun > 0.9 && horizonMask > 0.0) {
             vec2 q = vec2(dot(d, across), dot(d, cross(across, uSunDir))) * (100.0 / toSun) / 30.0;
             if (abs(q.x) < 1.0 && abs(q.y) < 1.0) {
                 vec4 t = textureLod(uCelestial, vec2(q.x * 0.5 + 0.5, (q.y * 0.5 + 0.5) / 9.0), 0.0);  // (inside an if: no derivatives wanted)
-                color += t.rgb * t.a;
+                color += t.rgb * t.a * horizonMask;
             }
         }
         float toMoon = -toSun;
-        if (toMoon > 0.95) {
+        if (toMoon > 0.95 && horizonMask > 0.0) {
             vec2 q = vec2(dot(d, across), dot(d, cross(across, -uSunDir))) * (100.0 / toMoon) / 20.0;
             if (abs(q.x) < 1.0 && abs(q.y) < 1.0) {
                 vec4 t = textureLod(uCelestial, vec2(0.5 - q.x * 0.5, (0.5 - q.y * 0.5 + 1.0 + uMoon) / 9.0), 0.0);
-                color += t.rgb * t.a;
+                color += t.rgb * t.a * horizonMask;
             }
         }
     }
@@ -792,9 +797,8 @@ void WorldRenderer::ensurePackCelestial() {
 }
 
 void WorldRenderer::setGameTime(double ticks) {
-    double phase = std::fmod(ticks, 24000.0);
-    if (phase < 0.0) phase += 24000.0;
-    endPortalTime_ = static_cast<float>(phase / 24000.0);
+    // Use continuous monotonic phase (no 24000-tick snap in End portal/gateway animation).
+    endPortalTime_ = static_cast<float>(ticks / 24000.0);
 }
 
 void WorldRenderer::setBlockTextureMipmaps(int levels) {

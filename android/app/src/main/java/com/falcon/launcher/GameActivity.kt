@@ -78,9 +78,14 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     private val editorLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         touchOverlay.setLayoutConfig(TouchLayoutConfig.load(this))
-        touchOverlay.setAndroidSettings(AndroidSettings.load(this))
+        val cfg = AndroidSettings.load(this)
+        cachedAndroidSettings = cfg
+        touchOverlay.setAndroidSettings(cfg)
         applyImmersiveMode()
     }
+
+    @Volatile
+    private var cachedAndroidSettings: AndroidSettings = AndroidSettings()
 
     private val screenCaptureLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         if (res.resultCode == RESULT_OK && res.data != null) {
@@ -172,7 +177,9 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val activeGameDir = detectActiveGameDir(launchArgs, dataDir)
         silkOverlay = SilkInGameOverlay(this, activeGameVersion, activeGameDir, object : SilkInGameOverlay.OverlayHost {
             override fun onApplyTouchSensitivity(sensitivity: Float) {
-                touchOverlay.setAndroidSettings(AndroidSettings.load(this@GameActivity).copy(sensitivity = sensitivity))
+                val updated = AndroidSettings.load(this@GameActivity).copy(sensitivity = sensitivity)
+                cachedAndroidSettings = updated
+                touchOverlay.setAndroidSettings(updated)
             }
 
             override fun onRequestStartRecording(width: Int, height: Int, fps: Int, withAudio: Boolean) {
@@ -568,8 +575,10 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
             val rx = event.getAxisValue(MotionEvent.AXIS_Z)
             val ry = event.getAxisValue(MotionEvent.AXIS_RZ)
             if (abs(rx) > 0.14f || abs(ry) > 0.14f) {
-                val sens = AndroidSettings.load(this).sensitivity * 14.0
-                NativeBridge.nativeInputCursorDelta(rx * sens, ry * sens)
+                val cfg = cachedAndroidSettings
+                val sens = cfg.sensitivity * 14.0
+                val lookY = if (cfg.invertLookY) -ry else ry
+                NativeBridge.nativeInputCursorDelta(rx * sens, lookY * sens)
             }
 
             val l2 = event.getAxisValue(MotionEvent.AXIS_LTRIGGER) > 0.4f || event.getAxisValue(MotionEvent.AXIS_BRAKE) > 0.4f
@@ -605,6 +614,7 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     override fun onResume() {
         super.onResume()
+        cachedAndroidSettings = AndroidSettings.load(this)
         applyImmersiveMode()
         NativeBridge.nativeGameSetPaused(false)
     }

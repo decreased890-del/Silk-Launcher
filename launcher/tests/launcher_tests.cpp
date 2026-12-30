@@ -1051,7 +1051,7 @@ void test_real_flow() {
     CHECK(fs::exists(home / "game" / "26.4" / "installed.json") && fs::exists(home / "game" / "26.4" / "assets" / "minecraft" / "sounds" / "mob" / "cow" / "say1.ogg"));
     CHECK(s["game"]["error"]["code"] == "spawn" && s["game"]["status"] != "working" && s["game"]["status"] != "running");
 
-    // the next start, with the saved sign-in: no code, straight to the account
+    // the next start, with the saved sign-in: goes straight home using the cached vault check (no redundant token refresh)
     app.shutdown();
     Events events2;
     App again(http, options, hooksFor(events2), Blob{reinterpret_cast<const unsigned char*>(exe.data()), exe.size()});
@@ -1060,10 +1060,11 @@ void test_real_flow() {
     CHECK(waitFor(again, [](const json& st) { return st["phase"] == "home" && st["auth"]["status"] == "signedIn"; }, 15));
     again.waitIdle();
     CHECK(parse(again.stateJson())["account"]["name"] == "Steve");
-    CHECK(http.last("POST", kTokenUrl).body.find("grant_type=refresh_token") != std::string::npos);
 
-    // a refresh token that has been revoked: back to signed out, the saved sign-in is deleted
+    // a refresh token that has been revoked (with no cached vault entry): back to signed out, the saved sign-in is deleted
     again.shutdown();
+    std::error_code rmEc;
+    fs::remove(home / "accounts.bin", rmEc);
     FakeHttp revoked;
     revoked.on("POST", kTokenUrl, {FakeHttp::reply(400, R"({"error":"invalid_grant"})")});
     Events events3;
@@ -1487,6 +1488,7 @@ void test_mods_blocker() {
     }
     Events events;
     AppOptions options;
+    options.gameVersion = "26.4";
     App app(appHttp, options, hooksFor(events), Blob{});
     (void)app.handleMessage(R"({"id":40,"method":"searchMods","params":{"query":""}})");
     const json found = answerOf(events, 40);

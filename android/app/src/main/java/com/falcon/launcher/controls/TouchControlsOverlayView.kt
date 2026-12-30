@@ -290,7 +290,7 @@ class TouchControlsOverlayView @JvmOverloads constructor(
 
         // Bottom Hotbar 1-9 touch strip aligned pixel-for-pixel to Minecraft Java's exact 182x22 * guiScale hotbar
         val mcGuiScale = max(1, min((w / 320f).toInt(), (h / 240f).toInt())).toFloat()
-        val totalW = 180f * mcGuiScale
+        val totalW = 182f * mcGuiScale
         val slotW = totalW / 9f
         val barH = max(24f * mcGuiScale, 36f * dp)
         val left = (w - totalW) * 0.5f

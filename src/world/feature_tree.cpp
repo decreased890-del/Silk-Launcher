@@ -420,34 +420,45 @@ void createFoliage(Tree& tree, const Attachment& attachment, int foliageHeight, 
                                         cornerHoleChance);
         return;
     }
-    // minecraft:poplar_foliage_placer (Dappled Forest poplars / autumn trees): tall, slender tapered rhombus canopy
-    // with cut corners so every leaf stays well within log-support distance (<= 5 blocks) instead of flattening into a
-    // giant wide disc whose outer leaves decay into floating saplings.
-    const int totalHeight = std::max(4, foliageHeight + attachHeight);
-    const int maxR = std::clamp(radius + attachRadius, 1, 3);
-    const int topY = offset;
-    const int bottomY = offset - totalHeight + 1;
-    for (int ly = topY; ly >= bottomY; --ly) {
-        const int fromTop = topY - ly;
-        const int fromBottom = ly - bottomY;
-        int r = maxR;
-        if (fromTop == 0) {
-            r = 0;
-        } else if (fromTop == 1) {
-            r = std::min(1, maxR);
-        } else if (fromTop == 2 && totalHeight >= 6) {
-            r = std::min(2, maxR);
-        } else if (fromBottom == 0 && totalHeight >= 5) {
-            r = std::max(1, maxR - 1);
+    if (type == "minecraft:poplar_foliage_placer") {
+        // minecraft:poplar_foliage_placer (Dappled Forest poplars / autumn trees): tall, slender tapered rhombus canopy
+        // with cut corners so every leaf stays well within log-support distance (<= 5 blocks).
+        const int totalHeight = std::max(4, foliageHeight + attachHeight);
+        const int maxR = std::clamp(radius + attachRadius, 1, 3);
+        const int topY = offset;
+        const int bottomY = offset - totalHeight + 1;
+        for (int ly = topY; ly >= bottomY; --ly) {
+            const int fromTop = topY - ly;
+            const int fromBottom = ly - bottomY;
+            int r = maxR;
+            if (fromTop == 0) {
+                r = 0;
+            } else if (fromTop == 1) {
+                r = std::min(1, maxR);
+            } else if (fromTop == 2 && totalHeight >= 6) {
+                r = std::min(2, maxR);
+            } else if (fromBottom == 0 && totalHeight >= 5) {
+                r = std::max(1, maxR - 1);
+            }
+            const int extra = doubleTrunk ? 1 : 0;
+            for (int dx = -r; dx <= r + extra; ++dx) {
+                for (int dz = -r; dz <= r + extra; ++dz) {
+                    const int adx = doubleTrunk ? std::min(std::abs(dx), std::abs(dx - 1)) : std::abs(dx);
+                    const int adz = doubleTrunk ? std::min(std::abs(dz), std::abs(dz - 1)) : std::abs(dz);
+                    if (r >= 2 && adx + adz > r + 1) continue;
+                    if (r >= 1 && adx == r && adz == r && (fromTop <= 1 || fromBottom == 0 || tree.random().nextInt(3) != 0)) continue;
+                    tree.tryPlaceLeaf(px + dx, py + ly, pz + dz);
+                }
+            }
         }
-        const int extra = doubleTrunk ? 1 : 0;
-        for (int dx = -r; dx <= r + extra; ++dx) {
-            for (int dz = -r; dz <= r + extra; ++dz) {
-                const int adx = doubleTrunk ? std::min(std::abs(dx), std::abs(dx - 1)) : std::abs(dx);
-                const int adz = doubleTrunk ? std::min(std::abs(dz), std::abs(dz - 1)) : std::abs(dz);
-                // Rhombus silhouette: trim outer corners on wider layers and give subtle natural variation.
-                if (r >= 2 && adx + adz > r + 1) continue;
-                if (r >= 1 && adx == r && adz == r && (fromTop <= 1 || fromBottom == 0 || tree.random().nextInt(3) != 0)) continue;
+        return;
+    }
+    // Generic blob fallback for unrecognized foliage placers.
+    for (int ly = offset; ly >= offset - std::max(1, foliageHeight) + 1; --ly) {
+        const int r = std::max(0, radius + attachRadius + (ly == offset ? -1 : 0));
+        for (int dx = -r; dx <= r; ++dx) {
+            for (int dz = -r; dz <= r; ++dz) {
+                if (std::abs(dx) == r && std::abs(dz) == r && tree.random().nextInt(2) == 0) continue;
                 tree.tryPlaceLeaf(px + dx, py + ly, pz + dz);
             }
         }
@@ -905,6 +916,8 @@ bool placeTree(Context& context, const nlohmann::json& config, int x, int y, int
         foliageHeight = 0;
     } else if (foliageType == "minecraft:dark_oak_foliage_placer") {
         foliageHeight = 4;
+    } else if (foliageType == "minecraft:poplar_foliage_placer") {
+        foliageHeight = providerAt(foliagePlacer, "height", 5).sample(context.random);
     } else {
         foliageHeight = intOf(foliagePlacer, "height", 3);  // blob, fancy, bush, jungle: a plain int, no draw
     }

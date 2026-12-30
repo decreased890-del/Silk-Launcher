@@ -915,7 +915,7 @@ class LauncherActivity : AppCompatActivity(), NativeBridge.LauncherHostCallbacks
         return try {
             val androidCfg = AndroidSettings.load(this)
             val finalArgs = args.toMutableList()
-            if (androidCfg.renderer != "opengl" && !finalArgs.contains("--graphics-api") && !finalArgs.contains("--graphics")) {
+            if (!finalArgs.contains("--graphics-api") && !finalArgs.contains("--graphics")) {
                 finalArgs.add("--graphics-api")
                 finalArgs.add(androidCfg.renderer)
             }

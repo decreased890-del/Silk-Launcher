@@ -98,8 +98,6 @@ std::string usageText() {
            "  --audio-devices         List the output devices, switch to each one silently, report, and exit\n"
            "  --language <code>       Start in this language (e.g. de_de, fr_fr, ja_jp)\n"
            "  --borderless            No title bar or frame; the top edge of the window moves it (F11 still toggles fullscreen)\n"
-           "  --data <dir>            The folder with Falcon's data tables (registries.json, gameplay-facts.json, ...) and the game's data/;\n"
-           "                          by default the folder that holds the assets folder\n"
            "  --username <name>       The player's name (shown in chat); the launcher passes the account's\n"
            "  --uuid <id>             The player's account id\n"
            "  --game-dir <dir>        The .minecraft folder to use (its resourcepacks/ folder lists the packs)\n"
@@ -116,7 +114,6 @@ std::string usageText() {
            "  --music-toast           Show the \"now playing\" toast when a track starts (game default: off)\n"
            "  --mute                  Do not output any sound\n"
            "  --audio                 Output sound even with --capture (captures are silent by default)\n"
-           "  --java-edition          Keep the original \"JAVA EDITION\" title badge (default: C++ EDITION)\n"
            "  --scroll <X>,<Y>,<DY>@<s>  Inject a mouse-wheel turn (DY > 0 = up) at that position\n"
            "  --type <text>@<s>       Inject typed characters\n"
            "  --key <code>@<s>        Inject a key press (GLFW code, e.g. 256 = Escape)\n"
@@ -305,10 +302,11 @@ ClientOptions parseOptions(int argc, const char* const* argv) {
         } else if (arg == "--graphics-api" || arg == "--graphics") {
             const std::string v = nextValue(i, argc, argv);
             // (any id the Graphics API setting knows: see the table in gfx/graphics_api.cpp. An id that is not one of them is a typo the run should not hide.)
-            if (parseGraphicsApi(v, GraphicsApi::OpenGL) != parseGraphicsApi(v, GraphicsApi::OpenGL) || graphicsApiId(parseGraphicsApi(v, GraphicsApi::OpenGL)) != v) {
+            const GraphicsApi parsedApi = parseGraphicsApi(v, GraphicsApi::OpenGL);
+            if (graphicsApiId(parsedApi) != v) {
                 throw std::invalid_argument("--graphics-api expects one of opengl, opengl31, vulkan, software, d3d11, d3d9, d3d12, got " + v);
             }
-            o.graphicsApi = parseGraphicsApi(v);
+            o.graphicsApi = parsedApi;
         } else if (arg == "--mem-report") {
             o.memReport = true;
         } else if (arg == "--music-toast") {

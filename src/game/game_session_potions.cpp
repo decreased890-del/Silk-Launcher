@@ -54,7 +54,7 @@ void GameSession::applyPotionEffects(const PotionContents& contents, double dist
             if (spec.id == "instant_health") {
                 vitals_.health = std::min(vitals_.maxHealth, vitals_.health + static_cast<float>(4 << amplifier) * scale);
             } else if (spec.id == "instant_damage") {
-                hurt(static_cast<float>(6 << amplifier) * scale, true, false, DamageKind::Generic, "magic");
+                hurt(static_cast<float>(6 << amplifier) * scale, true, true, DamageKind::Generic, "magic");
             } else {
                 vitals_.food = std::min(20, vitals_.food + static_cast<int>(static_cast<float>(amplifier + 1) * scale));
                 vitals_.saturation = std::min(static_cast<float>(vitals_.food), vitals_.saturation + static_cast<float>(amplifier + 1) * scale);
@@ -314,7 +314,7 @@ void GameSession::tickPotionClouds() {
                 if (spec.id == "instant_health") {
                     vitals_.health = std::min(vitals_.maxHealth, vitals_.health + static_cast<float>(4 << spec.amplifier) * 0.5f);
                 } else if (spec.id == "instant_damage") {
-                    hurt(static_cast<float>(6 << spec.amplifier) * 0.5f, true, false, DamageKind::Generic, "magic");
+                    hurt(static_cast<float>(6 << spec.amplifier) * 0.5f, true, true, DamageKind::Generic, "magic");
                 } else {
                     addEffect(spec.id, spec.duration / 4, spec.amplifier, spec.showIcon);
                 }

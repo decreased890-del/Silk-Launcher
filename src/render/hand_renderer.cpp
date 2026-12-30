@@ -197,8 +197,8 @@ void main() {
     vec4 c = texture(uSkin, vUv);
     if (c.a < 0.1) discard;
     frag = vec4(c.rgb * vShade * uLight, 1.0);
-    float fog = max(clamp((vDist - uFogRange.x) / (uFogRange.y - uFogRange.x), 0.0, 1.0),
-                    clamp((vDist - uEnvFog.x) / (uEnvFog.y - uEnvFog.x), 0.0, 1.0));
+    float fog = max(clamp((vDist - uFogRange.x) / max(0.001, uFogRange.y - uFogRange.x), 0.0, 1.0),
+                    clamp((vDist - uEnvFog.x) / max(0.001, uEnvFog.y - uEnvFog.x), 0.0, 1.0));
     frag = vec4(mix(frag.rgb, uFogColor, fog), frag.a);
 }
 )";
@@ -984,7 +984,8 @@ void HandRenderer::renderGroundItems(WorldRenderer& world, const Matrix4f& viewP
     gl::Enable(gl::CULL_FACE);
     gl::CullFace(gl::BACK);
     gl::FrontFace(gl::CCW);
-    gl::Disable(gl::BLEND);
+    gl::Enable(gl::BLEND);
+    gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
     // Frustum culling: an item outside the view is neither lit nor drawn (its simulation is not touched: ItemEntities::tick runs as before).
     // The planes come from the same camera-relative view-projection the items are drawn with, pushed out half a block, and the test is a
     // sphere of 1.5 blocks round the item's middle: the bob, the spin, a stack's scattered copies and the largest ground model (a trident)
@@ -1165,7 +1166,8 @@ void HandRenderer::renderBlockEntities(WorldRenderer& world, const Matrix4f& vie
     gl::Enable(gl::CULL_FACE);
     gl::CullFace(gl::BACK);
     gl::FrontFace(gl::CCW);
-    gl::Disable(gl::BLEND);
+    gl::Enable(gl::BLEND);
+    gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
     const BlockRegistry& registry = blockRegistry();
     const auto lit = [&](std::vector<MeshVertex> vertices, double x, double y, double z) {
         int sky = 15, block = 0;

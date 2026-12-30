@@ -33,10 +33,14 @@ void GameSession::tickContact() {
     }
     if (!survivalBars()) return;
     const bool fireHurts = gameRuleOn("fire_damage") && !hasEffect("fire_resistance");
-    // MagmaBlock.stepOn: whoever walks on it without sneaking is burnt (minecraft:hot_floor, one point).
+    // MagmaBlock.stepOn: whoever walks on it without sneaking or Frost Walker takes 1 fire damage (normal armor applies).
     if (player_.onGround && !player_.sneaking && fireHurts) {
-        const int x = static_cast<int>(std::floor(player_.x)), y = static_cast<int>(std::floor(player_.y - 0.2)), z = static_cast<int>(std::floor(player_.z));
-        if (registry_->type(renderer_.level().block(x, y, z)).name == "magma_block") hurt(1.0f, false, true, DamageKind::Fire, "hotFloor");
+        const ItemStack& boots = inventory_.item(Inventory::kFeet);
+        const bool hasFrostWalker = !boots.isEmpty() && (enchantmentLevel(boots, "minecraft:frost_walker") > 0 || enchantmentLevel(boots, "frost_walker") > 0);
+        if (!hasFrostWalker) {
+            const int x = static_cast<int>(std::floor(player_.x)), y = static_cast<int>(std::floor(player_.y - 0.2)), z = static_cast<int>(std::floor(player_.z));
+            if (registry_->type(renderer_.level().block(x, y, z)).name == "magma_block") hurt(1.0f, false, false, DamageKind::Fire, "hotFloor");
+        }
     }
     // LivingEntity.baseTick and Entity.isInWall: a head inside a block that suffocates (a full, solid cube: glass and leaves do not) takes a
     // point a tick, through armour. The box tested is flat, at eye height, and four fifths of the body wide.

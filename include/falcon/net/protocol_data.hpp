@@ -68,6 +68,7 @@ enum class ComponentKind : std::uint8_t {
     ItemTemplateList,
     ChargedProjectiles,  // the same list, but a crossbow with any of it is loaded (ItemStack::charged)
     UseCooldown,
+    UseEffects,
     Tool,
     Weapon,
     AttackRange,

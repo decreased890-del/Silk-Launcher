@@ -195,7 +195,7 @@ struct GameOptions {
     bool toggleUse = false;
     bool autoJump = false;
     int sprintWindow = 7;                 // ticks, 0 = off
-    bool quitShortcuts = true;
+    bool quitShortcuts = false;
     bool operatorItemsTab = false;
     double mouseSensitivity = 0.5;        // "Sensitivity: 100%"
     double mouseWheelSensitivity = 1.0;   // 0.01..10, stored as a value (the slider is logarithmic)

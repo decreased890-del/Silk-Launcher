@@ -172,10 +172,10 @@ int RemoteContainerScreen::beaconPowerAt(double x, double y) const {
 }
 
 bool RemoteContainerScreen::beaconConfirmAt(double x, double y) const {
-    return menu_.kind() == RemoteMenuKind::Beacon && x >= leftPos_ + 164 && x < leftPos_ + 182 && y >= topPos_ + 107 && y < topPos_ + 125;
+    return menu_.kind() == RemoteMenuKind::Beacon && x >= leftPos_ + 164 && x < leftPos_ + 186 && y >= topPos_ + 107 && y < topPos_ + 129;
 }
 bool RemoteContainerScreen::beaconCancelAt(double x, double y) const {
-    return menu_.kind() == RemoteMenuKind::Beacon && x >= leftPos_ + 190 && x < leftPos_ + 208 && y >= topPos_ + 107 && y < topPos_ + 125;
+    return menu_.kind() == RemoteMenuKind::Beacon && x >= leftPos_ + 190 && x < leftPos_ + 212 && y >= topPos_ + 107 && y < topPos_ + 129;
 }
 
 bool RemoteContainerScreen::mouseScrolled(double x, double y, double dy) {
@@ -372,7 +372,7 @@ void RemoteContainerScreen::slotClicked(const SlotView* view, int slotId, int bu
     // game's own screen answers the click on the little switch it draws in the slot's corner; a right click on the empty slot is the same
     // thing without having to hit a 12 pixel overlay, and a left click still puts an item there.)
     if (menu_.kind() == RemoteMenuKind::Crafter && view != nullptr && slotId >= 0 && slotId < 9 && !menu_.slot(slotId).hasItem() &&
-        type == ClickType::Pickup && button == 1) {
+        type == ClickType::Pickup && button == 0) {
         if (menu_.onCrafterToggle) menu_.onCrafterToggle(slotId);
         return;
     }
@@ -554,13 +554,14 @@ void RemoteContainerScreen::drawTrades(GuiGraphics& g, int mouseX, int mouseY) {
         const int share = std::max(0, static_cast<int>(std::floor(static_cast<float>(cost.count * offer.demand) * offer.priceMultiplier)));
         cost.count = std::clamp(cost.count + share + offer.specialPriceDiff, 1, std::max(1, cost.maxStackSize()));
         if (cost.count < offer.costA.count) {
-            // MerchantScreen: show the original price struck through beside the discounted cost.
-            const std::string base = std::to_string(offer.costA.count);
-            const int bw = g.textWidth(base);
-            drawItemStack(g, icons, offer.costA, x + 5, y + 2);
-            g.fill(x + 21 - bw, y + 12, x + 22, y + 13, 0xFF555555u);
-            g.text(base, static_cast<float>(x + 21 - bw), static_cast<float>(y + 8), 0xFF888888u, true);
-            drawItemStack(g, icons, cost, x + 15, y + 2);
+            // MerchantScreen: single icon at x+5 with discounted price, base count struck through neatly beside it.
+            drawItemStack(g, icons, cost, x + 5, y + 2);
+            if (offer.costB.isEmpty()) {
+                const std::string base = std::to_string(offer.costA.count);
+                const int bw = g.textWidth(base);
+                g.text(base, static_cast<float>(x + 25), static_cast<float>(y + 8), 0xFFAAAAAAu, true);
+                g.fill(x + 25, y + 12, x + 25 + bw, y + 13, 0xFFCCCCCCu);
+            }
         } else {
             drawItemStack(g, icons, cost, x + 5, y + 2);
         }
@@ -577,8 +578,8 @@ void RemoteContainerScreen::drawTrades(GuiGraphics& g, int mouseX, int mouseY) {
         }
     }
     // the scroller: 27 high, a travel of 113 over the list (disabled when it all fits)
-    const int extra = total - 6;
-    if (extra > 1) {
+    const int extra = total - 7;
+    if (extra > 0) {
         const int l = 139 - (27 + (extra - 1) * 139 / extra);
         const int step = 1 + l / extra + 139 / extra;
         int travel = std::min(113, scrollOff_ * step);
@@ -727,9 +728,6 @@ void RemoteContainerScreen::drawCrafter(GuiGraphics& g, int mouseX, int mouseY) 
     for (int i = 0; i < 9; ++i) {
         const int x = leftPos_ + 26 + (i % 3) * 18, y = topPos_ + 17 + (i / 3) * 18;
         const bool on = !menu_.crafterSlotDisabled(i);
-        // CrafterScreen draws the switch in the slot's corner: the lit sprite while the slot takes part in the craft, the dark one and the
-        // disabled overlay while it does not.
-        g.blitSprite(on ? "container/crafter/powered_redstone" : "container/crafter/unpowered_redstone", x + 1, y + 1, 12, 12);
         if (!on) g.blitSprite("container/crafter/disabled_slot", x, y, 18, 18);
     }
     // The arrow: the preview of the recipe the grid makes, on top of the arrow sprite the picture has, which turns red while a pulse is
@@ -778,8 +776,10 @@ void RemoteContainerScreen::drawBook(GuiGraphics& g, int mouseX, int mouseY) {
     const std::string indicator = formatText(text("book.pageIndicator"), {std::to_string(menu_.bookPage + 1), std::to_string(std::max(1, menu_.bookPages))});
     g.text(indicator, static_cast<float>(left + 192 / 2 - g.textWidth(indicator) / 2), static_cast<float>(top + 156), 0xFF000000u, false);
     const bool back = menu_.bookPage > 0, forward = menu_.bookPage < menu_.bookPages - 1;
-    g.blitSprite(back ? "widget/page_backward_highlighted" : "widget/page_backward", left + 110, top + 154, 23, 13);
-    g.blitSprite(forward ? "widget/page_forward_highlighted" : "widget/page_forward", left + 146, top + 154, 23, 13);
+    const bool overBack = mouseX >= left + 110 && mouseX < left + 133 && mouseY >= top + 154 && mouseY < top + 167;
+    const bool overForward = mouseX >= left + 146 && mouseX < left + 169 && mouseY >= top + 154 && mouseY < top + 167;
+    if (back) g.blitSprite(overBack ? "widget/page_backward_highlighted" : "widget/page_backward", left + 110, top + 154, 23, 13);
+    if (forward) g.blitSprite(overForward ? "widget/page_forward_highlighted" : "widget/page_forward", left + 146, top + 154, 23, 13);
     if (menu_.kind() == RemoteMenuKind::Lectern) {  // (the book's own title and who wrote it, over the page)
         if (!menu_.bookTitle.empty()) g.text(menu_.bookTitle, static_cast<float>(pageX), static_cast<float>(top + 20), 0xFF000000u, false);
         if (!menu_.bookAuthor.empty()) {

@@ -974,6 +974,7 @@ void GameSession::save(bool inBackground) {
         other.items = dim.items;
         other.orbs = dim.orbs;
         other.boats = dim.boats;
+        other.minecarts = dim.minecarts;
         other.hangings = dim.hangings;
         other.modEntities = dim.modEntities;
         other.containers = dim.containers;

@@ -79,8 +79,9 @@ int GameSession::hurtMobsOfType(const std::string& species, float amount) {
 GameSession::Blow GameSession::blowDamage() {
     const ItemStack& held = inventory_.selectedItem();
     Blow blow;
-    // MobEffects.DAMAGE_BOOST puts +3 on the ATTACK_DAMAGE attribute a level (the "effect.strength" modifier): it is part of the base the cooldown scales.
-    const float base = (held.isEmpty() ? 1.0f : held.type().attackDamage()) + effectAttackDamageBonus(effectAmplifier("strength"));
+    // MobEffects.DAMAGE_BOOST puts +3 and WEAKNESS puts -4 on ATTACK_DAMAGE a level; both are scaled by attack cooldown.
+    const float weaknessPenalty = effectAmplifier("weakness") >= 0 ? -4.0f * static_cast<float>(effectAmplifier("weakness") + 1) : 0.0f;
+    const float base = std::max(0.0f, (held.isEmpty() ? 1.0f : held.type().attackDamage()) + effectAttackDamageBonus(effectAmplifier("strength")) + weaknessPenalty);
     const float baseSpeed = held.isEmpty() ? 4.0f : held.type().attackSpeed();
     const float hasteMult = 1.0f + 0.1f * static_cast<float>(effectAmplifier("haste") + 1);
     const float fatigueMult = 1.0f - 0.1f * static_cast<float>(effectAmplifier("mining_fatigue") + 1);
@@ -153,9 +154,8 @@ void GameSession::attackMob(int id) {
     float knockback = 0.0f, igniteSeconds = 0.0f, sweeping = 0.0f;
     const EnchantmentRegistry* registry = held.enchantments.empty() ? nullptr : enchantments();
     if (registry != nullptr) {
-        // sharpness, smite and bane of arthropods add to the blow after the cooldown and a crit have scaled it; impaling answers the
-        // aquatic (#sensitive_to_impaling) the same way.
-        damage += enchantmentAttackBonus(held, species, *registry);
+        // Vanilla Player.attack: sharpness/smite/bane/impaling bonus is scaled linearly by attackStrengthScale.
+        damage += enchantmentAttackBonus(held, species, *registry) * blow.strength;
         // minecraft:knockback pushes a second time, away from the player (EnchantmentHelper.modifyKnockback, the game's 0.5 a level).
         knockback = enchantmentEffectValue(held, "minecraft:knockback", *registry) * 0.5f;
         // fire aspect's minecraft:post_attack ignite: four seconds a level, on the victim (its direct attacker being this player).
@@ -229,8 +229,6 @@ void GameSession::attackMob(int id) {
                 player_.fallDistance = 0.0;
                 const std::array<double, 3> burstPos = {player_.x, player_.y, player_.z};
                 playWorldSound("item.wind_charge.wind_burst", SoundSource::Players, 1.0f, 1.0f, &burstPos);
-            } else if (maceFallHeight >= 5.0f) {
-                player_.vy = std::max(player_.vy, 0.22);
             }
         }
         if (hurtLanded && damage > 2.0f) {  // Player.attack: a heart for every two points dealt
@@ -252,7 +250,7 @@ void GameSession::attackMob(int id) {
         const bool isSword = !held.isEmpty() && held.type().name.ends_with("_sword");
         if (isSword && strong && !player_.sprinting && !crit && player_.onGround) {
             const Aabb reach{victimBox.minX - 1.0, victimBox.minY - 0.25, victimBox.minZ - 1.0, victimBox.maxX + 1.0, victimBox.maxY + 0.25, victimBox.maxZ + 1.0};
-            const float sweepDamage = 1.0f + sweeping * (held.isEmpty() ? 1.0f : held.type().attackDamage());
+            const float sweepDamage = 1.0f + sweeping * blow.damage;
             std::vector<int> beside;  // (the ids first: a blow can take a mob out of the list the loop is walking)
             for (const Mob& m : mobSim_->mobs()) {
                 if (m.id != id && !m.dead() && m.box().intersects(reach)) beside.push_back(m.id);
@@ -663,10 +661,21 @@ void GameSession::interact(double dt, bool active) {
                                                 "lingering_potion", "glass_bottle", "honeycomb", "bone_meal"};
         for (const char* name : kUseItems) if (mainName == name) mainUse = true;
         if (mainName.ends_with("_boat") || mainName.ends_with("_raft") || mainName.ends_with("_minecart") || mainName.ends_with("_bucket") || mainName.ends_with("_spear")) mainUse = true;
-        // Minecraft 26.3: offhand shield takes precedence over shovels and hoes when no block target requires them.
+        // Shovels/hoes take precedence only when aiming at a convertible block; otherwise offhand shield blocks.
         if (mainName.ends_with("_shovel") || mainName.ends_with("_hoe")) {
             const bool offhandShield = !inventory_.offhand().isEmpty() && inventory_.offhand().type().name == "shield";
-            mainUse = !offhandShield;
+            bool blockToolTarget = false;
+            if (target_) {
+                const std::string& clicked = registry_->type(registry_->state(renderer_.level().block(target_->x, target_->y, target_->z)).block).name;
+                if (mainName.ends_with("_shovel")) {
+                    blockToolTarget = clicked == "grass_block" || clicked == "dirt" || clicked == "coarse_dirt" || clicked == "podzol" ||
+                                      clicked == "mycelium" || clicked == "rooted_dirt" || clicked == "campfire" || clicked == "soul_campfire";
+                } else {
+                    blockToolTarget = clicked == "grass_block" || clicked == "dirt" || clicked == "coarse_dirt" || clicked == "dirt_path" ||
+                                      clicked == "rooted_dirt";
+                }
+            }
+            mainUse = blockToolTarget || !offhandShield;
         }
         if (mainName == "bundle" || mainName.ends_with("_bundle")) mainUse = true;
         if (mainName.ends_with("_sword") || mainName.ends_with("_pickaxe") || mainName == "mace") mainUse = false;

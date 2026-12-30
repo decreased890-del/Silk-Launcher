@@ -442,7 +442,7 @@ ComponentKind componentKindOf(const std::string& rawName) {
     };
     std::string name = rawName;
     if (name.compare(0, 10, "minecraft:") == 0) name.erase(0, 10);
-    if (name == "use_effects") return ComponentKind::Unknown;  // (replaced below by its own layout)
+    if (name == "use_effects") return ComponentKind::UseEffects;
     const auto it = kTable.find(name);
     return it == kTable.end() ? ComponentKind::Unknown : it->second;
 }
@@ -555,6 +555,7 @@ bool readComponentKind(Reader& r, ComponentKind kind, const ComponentIds& ids, I
         case ComponentKind::Int4: r.i32(); return r.ok;
         case ComponentKind::Identifier: (void)r.string(); return r.ok;
         case ComponentKind::Bool: r.boolean(); return r.ok;
+        case ComponentKind::UseEffects: r.boolean(); r.f32(); r.boolean(); return r.ok;
         case ComponentKind::Component: (void)readComponent(r); return r.ok;
         case ComponentKind::CustomName: {
             // The whole component, colours and all: a server's custom name is most of what a player reads of an item, and

@@ -279,14 +279,22 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
     // (the main hand or the offhand: either one lights the way)
     const int carried = ready_ && info_.gameType != 3 ? std::max(carriedLightLevel(inventory_.selectedItem()), carriedLightLevel(inventory_.offhand())) : 0;
     renderer_.setCarriedLight(static_cast<int>(std::floor(cam.x)), static_cast<int>(std::floor(cam.y)), static_cast<int>(std::floor(cam.z)), carried);
-    // Under water the sky is gone and the world fades into the biome's water fog (see water_fog.hpp).
+    // Under water, lava, or powder snow, the sky is gone and the world fades into the fluid's fog (FogRenderer.setupFog).
+    const int eyeBx = static_cast<int>(std::floor(cam.x)), eyeBy = static_cast<int>(std::floor(cam.y)), eyeBz = static_cast<int>(std::floor(cam.z));
     const bool eyesInWater = ready_ && player_.isUnderWater();
+    const bool eyesInLava = ready_ && !eyesInWater && isBlockNamed(renderer_.level().block(eyeBx, eyeBy, eyeBz), "lava");
+    const bool eyesInPowderSnow = ready_ && !eyesInWater && !eyesInLava && isBlockNamed(renderer_.level().block(eyeBx, eyeBy, eyeBz), "powder_snow");
     if (eyesInWater) {
-        const std::string_view biome = activeGenerator() ? activeGenerator()->biomeNameAt(static_cast<int>(std::floor(cam.x)), static_cast<int>(std::floor(cam.y)), static_cast<int>(std::floor(cam.z)))
+        const std::string_view biome = activeGenerator() ? activeGenerator()->biomeNameAt(eyeBx, eyeBy, eyeBz)
                                                   : std::string_view();
         const WaterFog& fog = waterFogs_.forBiome(biome);
         const float vision = waterVision(waterVisionTicks_, true);
         renderer_.setUnderwater(true, underwaterFogColor(fog.color, vision), kWaterFogStart, underwaterFogEnd(fog.endFactor, vision));
+    } else if (eyesInLava) {
+        const bool fireRes = hasEffect("fire_resistance");
+        renderer_.setUnderwater(true, {0.6f, 0.1f, 0.0f}, fireRes ? 0.0f : 0.25f, info_.gameType == 3 ? 64.0f : (fireRes ? 5.0f : 1.0f));
+    } else if (eyesInPowderSnow) {
+        renderer_.setUnderwater(true, {0.623f, 0.734f, 0.785f}, 0.0f, info_.gameType == 3 ? 64.0f : 2.0f);
     } else {
         renderer_.setUnderwater(false);
     }
@@ -304,8 +312,10 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
         skyNow.horizon = {0.0f, 0.0f, 0.0f};
         skyNow.zenith = {0.0f, 0.0f, 0.0f};
     } else if (hasEffect("darkness")) {
-        fogStart = 2.0f;
-        fogEnd = 8.0f;
+        // DarknessFogFunction: gentle pulsing between ~11 and 15 blocks (start = 0.75 * end).
+        const float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(playerAgeTicks_ + partialTick_) * 0.08f);
+        fogEnd = 11.0f + 4.0f * pulse;
+        fogStart = fogEnd * 0.75f;
         skyNow.horizon = {0.0f, 0.0f, 0.0f};
         skyNow.zenith = {0.0f, 0.0f, 0.0f};
     }
@@ -915,7 +925,7 @@ void GameSession::drawFireOverlay(GuiGraphics& g, int guiWidth, int guiHeight) {
     if (fire.width() <= 0 || fire.height() < fire.width()) return;
     const int frames = fire.height() / fire.width();
     const int frame = static_cast<int>(static_cast<long long>(playerAgeTicks_ + partialTick_)) % frames;
-    const double tanHalf = std::tan(static_cast<double>(services_.options.fov) * 0.5 * 3.14159265358979 / 180.0);
+    const double tanHalf = std::tan(static_cast<double>(services_.options.fov * fovModifier_) * 0.5 * 3.14159265358979 / 180.0);
     const double aspect = static_cast<double>(guiWidth) / static_cast<double>(guiHeight);
     for (int i = 0; i < 2; ++i) {
         const double side = i * 2 - 1, angle = side * 10.0 * 3.14159265358979 / 180.0;

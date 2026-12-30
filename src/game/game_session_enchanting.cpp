@@ -184,26 +184,25 @@ bool GameSession::enchantItem(int button) {
     return true;
 }
 
-// Player.giveExperiencePoints' repair_with_xp: every item the player wears or holds that has mending is repaired by the experience
-// before the player is given any, two points of durability a point of experience, the most damaged first.
+// Player.giveExperiencePoints' repair_with_xp: pick randomly among worn armor and held main/offhand items with Mending
+// (2 durability per XP point), rather than repairing the entire backpack deterministically.
 void GameSession::repairWithMending(int& points) {
     if (points <= 0 || remote_) return;
-    std::vector<ItemStack*> worn;
-    for (int slot = 0; slot < Inventory::kSize; ++slot) {
+    if (enchantments() == nullptr) return;
+    std::vector<ItemStack*> eligible;
+    for (const int slot : {Inventory::kFeet, Inventory::kLegs, Inventory::kChest, Inventory::kHead, Inventory::kOffhand, inventory_.selected}) {
         ItemStack& stack = inventory_.item(slot);
         if (stack.isEmpty() || !stack.isDamageable() || stack.damage <= 0 || stack.enchantments.empty()) continue;
         if (enchantmentLevel(stack, "minecraft:mending") <= 0) continue;
-        worn.push_back(&stack);
+        eligible.push_back(&stack);
     }
-    if (worn.empty()) return;  // (nothing enchanted: the game's data files are not read for nothing)
-    if (enchantments() == nullptr) return;
-    std::sort(worn.begin(), worn.end(), [](const ItemStack* a, const ItemStack* b) { return a->damage > b->damage; });
-    for (ItemStack* stack : worn) {
-        if (points <= 0) break;
-        const int repaired = std::min(stack->damage, points * 2);
-        stack->damage -= repaired;
-        points -= (repaired + 1) / 2;
-    }
+    if (eligible.empty()) return;
+    std::uniform_int_distribution<std::size_t> pick(0, eligible.size() - 1);
+    ItemStack* chosen = eligible[pick(rng_)];
+    const int repaired = std::min(chosen->damage, points * 2);
+    chosen->damage -= repaired;
+    points -= (repaired + 1) / 2;
+    if (points > 0 && chosen->damage == 0) repairWithMending(points);
 }
 
 }  // namespace falcon

@@ -1,5 +1,7 @@
 #include "falcon/shaderpacks/iris_uniforms.hpp"
 
+#include "falcon/game_version.hpp"
+
 #include "falcon/gfx/iris_pipeline.hpp"
 
 #include <algorithm>
@@ -8,6 +10,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <map>
+#include <string_view>
 #include <vector>
 
 namespace falcon {
@@ -345,7 +348,8 @@ std::string trim(std::string text) {
 // and the dimension. (What IrisFrame carries is added by evaluateIrisValues.)
 Variables baseVariables() {
     Variables variables;
-    variables.named["MC_VERSION"] = 260300;  // (Minecraft 26.3)
+    const std::string_view gv = activeGameVersionName();
+    variables.named["MC_VERSION"] = gv == "26.4" ? 260400.0 : 260300.0;
     variables.named["MC_GL_VERSION"] = 330;
     variables.named["MC_GLSL_VERSION"] = 330;
     variables.named["IS_IRIS"] = 1;
