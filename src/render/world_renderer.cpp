@@ -1404,7 +1404,7 @@ void WorldRenderer::requestSectionMesh(const SectionKey& key, float priority) {
     const std::uint32_t gen = ++meshGen_[key];
     ++meshing_;
     meshPending_.insert(key);  // until its result is applied (uploadMesh): what sectionReady() looks at
-    auto job = [this, key, gen, merge = iris_ == nullptr, stamp = stampOf({key.x, key.z}), around = snapshotNeighborhood(level_, key.x, key.y, key.z)] {
+    auto job = [this, key, gen, merge = iris_ == nullptr, stamp = stampOf({key.x, key.z}), around = meshSnapshot(key)] {
         MeshResult result{key, stamp, {}, 0, 0, 0, gen, {}, {}, kVisibilityOpen, {}, false};
         const int ddx = key.x - playerChunkX_.load();
         const int ddz = key.z - playerChunkZ_.load();

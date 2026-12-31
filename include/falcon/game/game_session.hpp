@@ -1767,6 +1767,15 @@ private:
     };
     std::vector<BrokenShulker> brokenShulkers_;
     void packBrokenShulkers();
+    // The chests whose lids are up or moving (ChestLidController): each is left out of the mesh and drawn by itself.
+    struct ChestLid {
+        float open = 0.0f, previous = 0.0f;
+        bool wanted = true;
+    };
+    std::map<std::array<int, 3>, ChestLid> chestLids_;
+    void openChestLids(const std::array<int, 3>& at);
+    void tickChestLids();
+    void renderChestLids(const std::array<double, 3>& camPos);
     std::optional<std::array<int, 3>> openStoragePos_;      // the block whose window is open (a furnace's numbers follow it)
     // The enchanting table that is open (its bookshelves are counted where it stands) and the world's enchanting: the enchantments
     // of the data files, and the player's seed, which the save keeps and every offer that is used changes.

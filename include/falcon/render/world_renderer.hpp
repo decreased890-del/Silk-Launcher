@@ -30,6 +30,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -380,6 +381,8 @@ public:
     // Changes a block and remeshes the sections it touches at once.
     bool setBlock(int x, int y, int z, Block block);
     void remeshSectionAt(int x, int y, int z);
+    // Leaves a block out of its section's mesh (a chest drawn by itself while its lid moves), or puts it back; shows at once.
+    void setHidden(const std::array<int, 3>& at, bool hidden);
     // Between these two, setBlock only records what it touched and the meshes and the light are redone once, at the end (an explosion changes hundreds of blocks).
     void beginBatch() { ++batchDepth_; }
     void endBatch();
@@ -465,6 +468,8 @@ private:
     void uploadMesh(MeshResult&& result);
     void dropSections(ChunkPos pos);
     void meshNow(const SectionKey& key);
+    std::set<std::array<int, 3>> hidden_;
+    [[nodiscard]] SectionNeighborhood meshSnapshot(const SectionKey& key) const;  // snapshotNeighborhood without the hidden blocks
     // The same section, made by a worker thread (for the end of a big batch). The old mesh is drawn until the new one is back; if an edit in the same chunk
     // makes that mesh stale (the stamp is per chunk), retryEditRemesh asks again, and after a few tries makes it here and now, so no section is left old.
     void meshLater(const SectionKey& key);

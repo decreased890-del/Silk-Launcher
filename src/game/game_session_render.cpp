@@ -327,6 +327,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
     renderer_.setEnvironmentFog(fogStart, fogEnd);
     renderer_.setSky(skyNow);
     renderer_.setGameTime(skyTime);
+    renderer_.setLevelGameTime(static_cast<double>(gameTime_));
     renderer_.setSkyElements(services_.options.skyEnabled, services_.options.sunEnabled, services_.options.moonEnabled, services_.options.starsEnabled);
     // (the Nether and the End have no sky to hang clouds in: the game draws them only under an open Overworld sky)
     renderer_.setClouds(dimension_ == 0 && services_.options.cloudStatus != CloudStatus::Off, services_.options.cloudStatus == CloudStatus::Fancy, services_.options.cloudRange);
@@ -399,6 +400,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
         finishEntityCull();
         const std::array<double, 3> camPos = {cam.x, cam.y, cam.z};
         hand_.renderGroundItems(renderer_, renderer_.viewProjection(), camPos, itemEntities_.items(), partialTick_, pickups_);
+        renderChestLids(camPos);
         if (mobs_ != nullptr) mobs_->renderExperienceOrbs(renderer_.viewProjection(), camPos, xpOrbs_.orbs(), partialTick_, cameraFogColor, cameraFogRange, renderer_.envFog());
         renderRemotePlayers(camPos);
         renderLocalMobs(camPos);
@@ -418,7 +420,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
         // (a pack can turn the beams off in shaders.properties: "beacon=off")
         if (renderer_.iris() == nullptr || renderer_.iris()->packSwitch("beacon")) renderBeaconBeams(camPos);  // the columns of light of the beacons of this world, under the terrain drawn after them
         if (physics_) hand_.renderBlockEntities(renderer_, renderer_.viewProjection(), physics_->fallingBlocks(), physics_->primedTnt(), camPos, partialTick_);
-        if (!animatedChests_.empty()) hand_.renderAnimatedChests(renderer_, renderer_.viewProjection(), animatedChests_, camPos, partialTick_);
+        hand_.renderWorldBlockEntities(renderer_, renderer_.viewProjection(), camPos, partialTick_, openStoragePos_ ? &*openStoragePos_ : nullptr, cam.look.yaw, cam.look.pitch);
         if (perspective_ != 0 && body_ && info_.gameType != 3) {  // F5: the player seen from outside
             const float t = static_cast<float>(partialTick_);
             const auto wrap = [](float degrees) {

@@ -218,6 +218,62 @@ void GameSession::awardFurnaceExperience(BlockStorage& storage) {
     addExperience(collectFurnaceExperience(storage.furnace, recipes.get(), randomFloat()));
 }
 
+void GameSession::openChestLids(const std::array<int, 3>& at) {
+    const auto open = [this](const std::array<int, 3>& pos) {
+        chestLids_[pos].wanted = true;
+        renderer_.setHidden(pos, true);
+    };
+    open(at);
+    const Block block = renderer_.level().block(at[0], at[1], at[2]);
+    const std::string_view type = registry_->get(block, "type");
+    if (type != "left" && type != "right") return;
+    // ChestBlock.getConnectedDirection: a left half's partner is clockwise of the way it faces, a right half's the other way.
+    const std::string_view facing = registry_->get(block, "facing");
+    int dx = facing == "north" ? 1 : facing == "south" ? -1 : 0, dz = facing == "east" ? 1 : facing == "west" ? -1 : 0;
+    if (type == "right") dx = -dx, dz = -dz;
+    open({at[0] + dx, at[1], at[2] + dz});
+}
+
+void GameSession::tickChestLids() {
+    for (auto it = chestLids_.begin(); it != chestLids_.end();) {
+        ChestLid& lid = it->second;
+        lid.previous = lid.open;
+        lid.open = std::clamp(lid.open + (lid.wanted ? 0.1f : -0.1f), 0.0f, 1.0f);
+        const Block block = renderer_.level().block(it->first[0], it->first[1], it->first[2]);
+        const bool gone = !registry_->type(block).name.ends_with("chest");
+        if (gone || (!lid.wanted && lid.previous <= 0.0f)) {
+            renderer_.setHidden(it->first, false);
+            it = chestLids_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+void GameSession::renderChestLids(const std::array<double, 3>& camPos) {
+    if (mobs_ == nullptr) return;
+    for (const auto& [at, lid] : chestLids_) {
+        const Block block = renderer_.level().block(at[0], at[1], at[2]);
+        const std::string& name = registry_->type(block).name;
+        const std::string_view type = registry_->get(block, "type"), facing = registry_->get(block, "facing");
+        const bool half = type == "left" || type == "right";
+        std::string picture = name == "ender_chest" ? "ender" : name == "trapped_chest" ? "trapped" : "normal";
+        if (name.ends_with("copper_chest")) {
+            picture = "copper";
+            for (const char* stage : {"exposed", "weathered", "oxidized"}) {
+                if (name.find(stage) != std::string::npos) picture += std::string("_") + stage;
+            }
+        }
+        if (half) picture += "_" + std::string(type);
+        const int turn = facing == "west" ? 90 : facing == "north" ? 180 : facing == "east" ? 270 : 0;
+        int sky = 15, light = 0;
+        renderer_.lightAtWithCarried(at[0], at[1] + 1, at[2], sky, light);
+        mobs_->renderChest(renderer_.viewProjection(), camPos, at, turn, half ? "double_chest_" + std::string(type) : std::string("chest"), picture,
+                           lid.previous + (lid.open - lid.previous) * static_cast<float>(partialTick_), entityLightColor(sky, light, effectiveGamma()), renderer_.fogColor(),
+                           renderer_.fogRange(static_cast<float>(renderDistance()) * 16.0f), renderer_.envFog());
+    }
+}
+
 void GameSession::openLocalMenu(RemoteMenuKind kind, int rows, Container* storage, bool local, const std::string& title, StorageKind storageKind, const std::array<int, 3>* at) {
     remoteMenu_.reset();
     remoteMenu_ = std::make_unique<RemoteMenu>(inventoryMenu_->player(), kind, rows, 1, storage, local);
@@ -232,6 +288,7 @@ void GameSession::openLocalMenu(RemoteMenuKind kind, int rows, Container* storag
     remoteMenu_->onRemoved = [this, soundBase, where, menuAt, storageKind] {
         remoteMenuOpen_ = false;
         openStoragePos_.reset();
+        for (auto& [pos, lid] : chestLids_) lid.wanted = false;
         // ChestBlockEntity.signalOpenCount: a trapped chest tells its neighbours that its window shut (its signal is how many are open).
         if (redstone_ && menuAt) redstone_->blockChanged((*menuAt)[0], (*menuAt)[1], (*menuAt)[2]);
         if (menuAt && (storageKind == StorageKind::Chest || storageKind == StorageKind::EnderChest)) {
@@ -239,6 +296,7 @@ void GameSession::openLocalMenu(RemoteMenuKind kind, int rows, Container* storag
         }
         if (!soundBase.empty()) playWorldSound(soundBase + ".close", SoundSource::Blocks, 0.5f, randomFloat() * 0.1f + 0.9f, &where);
     };
+    if (at != nullptr && (storageKind == StorageKind::Chest || storageKind == StorageKind::EnderChest)) openChestLids(*at);
     remoteMenu_->experienceLevel = [this] { return vitals_.level; };
     if (isFurnaceKind(storageKind) && at != nullptr) {
         const std::array<int, 3> pos = *at;

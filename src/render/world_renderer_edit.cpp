@@ -40,12 +40,30 @@ void WorldRenderer::meshNow(const SectionKey& key) {
     editRemesh_.erase(key);  // (this is the newest mesh of the section: a worker's older one is dropped by its generation)
     MeshResult result{key, stampOf(pos), {}, 0, 0, 0, ++meshGen_[key], {}, {}, kVisibilityOpen, {}, false};
     if (level_.chunk(pos)->sections[static_cast<std::size_t>(key.y)]) {
-        SectionMesh mesh = meshSection(snapshotNeighborhood(level_, key.x, key.y, key.z), models_, key.x * 16, kMinY + key.y * 16, key.z * 16, smoothLighting_, cutoutLeaves_, iris_ == nullptr);
+        SectionMesh mesh = meshSection(meshSnapshot(key), models_, key.x * 16, kMinY + key.y * 16, key.z * 16, smoothLighting_, cutoutLeaves_, iris_ == nullptr);
         result.visibility = mesh.visibility;
         packMesh(result, std::move(mesh));
     }
     meshRequested_.insert(key);
     uploadMesh(std::move(result));
+}
+
+SectionNeighborhood WorldRenderer::meshSnapshot(const SectionKey& key) const {
+    SectionNeighborhood around = snapshotNeighborhood(level_, key.x, key.y, key.z);
+    SectionPtr& middle = around.sections[static_cast<std::size_t>(SectionNeighborhood::slot(0, 0, 0))];
+    for (const std::array<int, 3>& at : hidden_) {
+        if ((at[0] >> 4) != key.x || (at[2] >> 4) != key.z || ((at[1] - kMinY) >> 4) != key.y) continue;
+        SectionBuilder builder;
+        builder.load(middle);
+        builder.set(at[0] & 15, (at[1] - kMinY) & 15, at[2] & 15, Block::Air);
+        middle = builder.build();
+    }
+    return around;
+}
+
+void WorldRenderer::setHidden(const std::array<int, 3>& at, bool hidden) {
+    if (hidden ? !hidden_.insert(at).second : hidden_.erase(at) == 0) return;
+    meshNow(SectionKey{at[0] >> 4, at[2] >> 4, (at[1] - kMinY) >> 4});
 }
 
 void WorldRenderer::meshLater(const SectionKey& key) {

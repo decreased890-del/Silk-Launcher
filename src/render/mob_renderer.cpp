@@ -924,6 +924,35 @@ void MobRenderer::renderModPart(const Matrix4f& viewProj, const std::array<doubl
     gl::BindVertexArray(0);
 }
 
+void MobRenderer::renderChest(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::array<int, 3>& block, int turn, const std::string& model,
+                              const std::string& picture, float openness, const std::array<float, 3>& light, const std::array<float, 3>& fogColor,
+                              const std::array<float, 2>& fogRange, const std::array<float, 2>& envFog) {
+    auto it = chestModels_.find(model);
+    if (it == chestModels_.end()) {
+        std::string error;
+        it = chestModels_.emplace(model, loadEntityModel(dataDir_, "minecraft:" + model + "#main", error)).first;
+    }
+    const Texture2D* texture = entityPicture("chest/" + picture, false);
+    if (!it->second || texture == nullptr) return;
+    EntityPart chest = *it->second;
+    // ChestRenderer: f = 1 - (1 - openness)^3, and the lid (with its latch) swings back by f quarter turns.
+    const float shut = 1.0f - openness;
+    const float angle = -(1.0f - shut * shut * shut) * 1.5707964f;
+    for (const char* name : {"lid", "lock"}) {
+        if (EntityPart* part = chest.find(name)) part->rotation[0] = angle;
+    }
+    // renderModPart draws a mob's y-down model dropped 1.501 blocks; a chest is in the block's own space, so it is turned over and put back first.
+    EntityPart centred;
+    centred.offset = {-8.0f, 0.0f, -8.0f};
+    centred.children.push_back(std::move(chest));
+    EntityPart root;
+    root.offset = {0.0f, 1.501f * 16.0f, 0.0f};
+    root.scale = {-1.0f, -1.0f, 1.0f};
+    root.children.push_back(std::move(centred));
+    renderModPart(viewProj, cam, root, *texture, {block[0] + 0.5, static_cast<double>(block[1]), block[2] + 0.5}, 180.0f + static_cast<float>(turn), 1.0f, {1.0f, 1.0f, 1.0f},
+                  light, 0.0f, fogColor, fogRange, envFog);
+}
+
 // The model of an item frame (block/template_item_frame: a few boxes) with its two pictures, read the first time one is drawn.
 void MobRenderer::loadFrame(FrameModel& frame, bool glow) {
     frame.tried = true;

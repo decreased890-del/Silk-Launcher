@@ -108,6 +108,10 @@ public:
     void renderModPart(const Matrix4f& viewProj, const std::array<double, 3>& cam, const EntityPart& part, const Texture2D& texture, const std::array<double, 3>& position, float yaw,
                        float scale, const std::array<float, 3>& tint, const std::array<float, 3>& light, float hurt, const std::array<float, 3>& fogColor,
                        const std::array<float, 2>& fogRange, const std::array<float, 2>& envFog);
+    // A chest whose lid is moving (ChestRenderer): the game's chest model ("chest", "double_chest_left" or "double_chest_right") with entity/chest/<picture>,
+    // on the block at `block`, turned `turn` degrees clockwise from facing south, the lid `openness` (0..1) of the way up.
+    void renderChest(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::array<int, 3>& block, int turn, const std::string& model, const std::string& picture,
+                     float openness, const std::array<float, 3>& light, const std::array<float, 3>& fogColor, const std::array<float, 2>& fogRange, const std::array<float, 2>& envFog);
     // An item frame: its wooden frame (the glow one has a different back) with the picture of what is in it, turned by `rotation` eighths of a turn; `position` is where the entity is
     // (the middle of the frame's plane), `yaw` the way it faces (0 is south). `icon` may be null for an empty frame. `itemLight` (null: the frame's own light) is the light the item
     // is drawn with: a glow item frame draws what it holds at full brightness (ItemFrameRenderer's 0xF000F0).
@@ -180,6 +184,7 @@ private:
     std::filesystem::path dataDir_;
     IrisPipeline* pack_ = nullptr;
     std::map<std::string, Loaded> loaded_;
+    std::map<std::string, std::optional<EntityPart>> chestModels_;
     struct FrameFace {
         std::array<std::array<float, 5>, 4> v;  // x, y, z (in sixteenths, 0..16 across the block the frame is in) and u, v (0..1)
         bool back = false;                      // the picture of the back panel rather than the wood
