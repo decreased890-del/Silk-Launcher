@@ -2195,7 +2195,7 @@ struct MobBrain final : MobActs {
 
     void wander() override {
         // FleeSunGoal: burning undead actively seek nearby shade or water when not chasing the player.
-        if ((sp().traits & kMobBurnsInDaylight) != 0 && m.burn > 0 && m.pathIndex >= m.path.size() && mobs.host_.light && mobs.pathBudget_ > 0) {
+        if ((sp().traits & kMobBurnsInDaylight) != 0 && m.burn > 0 && m.pathIndex >= m.path.size() && mobs.host_.light) {
             for (int tries = 0; tries < 8; ++tries) {
                 const int tx = fl(m.x) + mobs.randomInt(15) - 7;
                 const int tz = fl(m.z) + mobs.randomInt(15) - 7;
@@ -2205,9 +2205,7 @@ struct MobBrain final : MobActs {
                 mobs.host_.light(tx, ty + 1, tz, sky, blk);
                 const bool wet = blockRegistry().state(level.block(tx, ty, tz)).has(kStateWater);
                 if (sky < 14 || wet) {
-                    --mobs.pathBudget_;
-                    const std::array<int, 3> goal{tx, ty, tz};
-                    takePath(findMobPath(level, {fl(m.x), fl(m.y + 0.05), fl(m.z)}, goal, m.width, m.height, mobPathBudget(sp()), false), goal);
+                    walkTo(tx, ty, tz, 1.0f);
                     break;
                 }
             }
