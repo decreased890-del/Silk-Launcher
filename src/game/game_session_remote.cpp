@@ -567,7 +567,7 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->chatReceived(line, std::string());  // (who said it is not in the packet this reads)
     };
     h.health = [this](float health, int food, float saturation) {
-        if (health < vitals_.health) {  // hurt: the view tilts for half a second (the server does not say from where)
+        if (health < vitals_.health && hurtTime_ == 0) {  // fallback tilt if the server only sent set_health
             invulnerableTime_ = 20;
             hurtTime_ = 10;
             hurtDirection_ = 0.0f;
@@ -576,6 +576,22 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         vitals_.food = food;
         vitals_.saturation = saturation;
         if (health <= 0.0f && !dead_) die();
+    };
+    h.selfHurt = [this](float yaw) {
+        invulnerableTime_ = 20;
+        hurtTime_ = 10;
+        hurtDirection_ = yaw;
+    };
+    h.selfDamage = [this](const std::string& effects) {
+        invulnerableTime_ = 20;
+        hurtTime_ = 10;
+        if (dead_ || vitals_.health <= 0.0f) return;
+        const char* cry = effects == "drowning" ? "entity.player.hurt_drown"
+                          : effects == "freezing" ? "entity.player.hurt_freeze"
+                          : effects == "poking" ? "entity.player.hurt_sweet_berry_bush"
+                          : effects == "burning" ? "entity.player.hurt_on_fire"
+                                                 : "entity.player.hurt";
+        playWorldSound(cry, SoundSource::Players, 1.0f, 1.0f + (randomFloat() - randomFloat()) * 0.2f);
     };
     h.experience = [this](float progress, int level) {
         vitals_.progress = progress;

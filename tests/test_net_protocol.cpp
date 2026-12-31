@@ -1552,6 +1552,63 @@ void test_server_world_state() {
         client.injectPlayPacket(118, w.data, h);
         CHECK(sound.calls == 1);
     }
+    {   // sound_entity (118) targeting the local player resolves the player's own position via h.self
+        h.self = [] { return MoveState{12.5, 64.0, -8.25, 0.0f, 0.0f, true, false}; };
+        Writer w;
+        w.varint(1);
+        w.varint(7);  // players
+        w.varint(7);  // selfEntity_ from join_game(7, ...)
+        w.f32(1.0f);
+        w.f32(0.95f);
+        w.i64(0);
+        client.injectPlayPacket(118, w.data, h);
+        CHECK(sound.calls == 2);
+        CHECK(sound.name == "entity.player.hurt");
+        CHECK(sound.x == 12.5 && sound.y == 64.0 && sound.z == -8.25);
+    }
+    {   // hurt_animation (43) and damage_event (25) targeting the local player deliver yaw and damage effects
+        float hurtYaw = -1.0f;
+        int hurtCalls = 0;
+        std::string damageEffects;
+        int damageCalls = 0;
+        h.selfHurt = [&](float yaw) {
+            hurtYaw = yaw;
+            ++hurtCalls;
+        };
+        h.selfDamage = [&](const std::string& damageKind) {
+            damageEffects = damageKind;
+            ++damageCalls;
+        };
+        client.setDamageTypeEffects({"hurt", "burning", "drowning"});
+        Writer ha;
+        ha.varint(7);
+        ha.f32(135.0f);
+        client.injectPlayPacket(43, ha.data, h);
+        CHECK(hurtCalls == 1 && std::abs(hurtYaw - 135.0f) < 1.0E-6f);
+
+        Writer de;
+        de.varint(7);
+        de.varint(1);  // burning
+        de.varint(0);
+        de.varint(0);
+        de.boolean(false);
+        client.injectPlayPacket(25, de.data, h);
+        CHECK(damageCalls == 1 && damageEffects == "burning");
+
+        // Another entity's packets do not trigger self callbacks
+        Writer otherHa;
+        otherHa.varint(42);
+        otherHa.f32(45.0f);
+        client.injectPlayPacket(43, otherHa.data, h);
+        Writer otherDe;
+        otherDe.varint(42);
+        otherDe.varint(2);
+        otherDe.varint(0);
+        otherDe.varint(0);
+        otherDe.boolean(false);
+        client.injectPlayPacket(25, otherDe.data, h);
+        CHECK(hurtCalls == 1 && damageCalls == 1);
+    }
 
     // command_suggestions (15): the number of the question, the range in the command text, and the suggestions (each with an optional tooltip).
     {

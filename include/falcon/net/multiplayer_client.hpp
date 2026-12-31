@@ -288,6 +288,10 @@ struct RemoteHandler {
     std::function<void(double x, double y, double z, double dx, double dy, double dz, float yaw, float pitch, int relative)> teleport;
     std::function<void(const StyledText&, bool overlay)> chat;
     std::function<void(float health, int food, float saturation)> health;
+    // ClientboundHurtAnimationPacket (43) on the player's own entity: the yaw the blow came from (LivingEntity.animateHurt).
+    std::function<void(float yaw)> selfHurt;
+    // ClientboundDamageEventPacket (25) on the player's own entity: the damage type's effects name ("hurt", "burning", "drowning", "freezing", "poking").
+    std::function<void(const std::string& effects)> selfDamage;
     std::function<void(float progress, int level)> experience;
     std::function<void(int gameType)> gameMode;
     // ClientboundEntityEventPacket 24..28 on the player's own entity: the permission level (0 everybody, 1 moderators, 2 gamemasters, 3 admins,
@@ -411,6 +415,7 @@ public:
     // The names of the status effects by their number ("regeneration"), from the game's mob_effect registry: what the effect packets carry is a number.
     void setEffectNames(std::vector<std::string> names) { effectNames_ = std::move(names); }
     void setSoundNames(std::vector<std::string> names) { soundNames_ = std::move(names); }  // by the number the game gives each sound event
+    void setDamageTypeEffects(std::vector<std::string> effects) { damageTypeEffects_ = std::move(effects); }  // the effects string of each minecraft:damage_type entry
     // The chunk radius the server said it keeps round the player (ClientboundSetChunkCacheRadiusPacket, 0 before it has said):
     // how far the chunks it sends will reach. The loading screen needs it, since the chunks beyond it are never coming.
     [[nodiscard]] int chunkRadius() const { return serverChunkRadius_; }
@@ -588,6 +593,7 @@ private:
     LastSeenTracker lastSeen_;  // the signed messages of others that were seen (every message of ours says which)
     std::map<int, int> containerStates_;  // the state of each menu as the server last said it (a click must carry it)
     std::vector<std::string> soundNames_;
+    std::vector<std::string> damageTypeEffects_;
     int sequence_ = 0;
     int positionReminder_ = 0;
     ClientInformation clientInformation_;

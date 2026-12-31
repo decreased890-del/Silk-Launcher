@@ -579,9 +579,11 @@ void MultiplayerClient::handleConfiguration(const Packet& p, RemoteHandler& h) {
             const bool paintings = registry == "minecraft:painting_variant", enchantments = registry == "minecraft:enchantment";
             const bool biomes = registry == "minecraft:worldgen/biome";
             const bool clocks = registry == "minecraft:world_clock";
+            const bool damageTypes = registry == "minecraft:damage_type";
             if (paintings) paintingVariants_.clear();
             if (enchantments) enchantments_.clear();
             if (biomes) biomeIds_.clear();
+            if (damageTypes) damageTypeEffects_.clear();
             if (clocks) {
                 worldClockNames_.clear();
                 overworldClock_ = -1;
@@ -600,6 +602,11 @@ void MultiplayerClient::handleConfiguration(const Packet& p, RemoteHandler& h) {
                 NbtTag data;
                 const bool hasData = r.boolean();
                 if (hasData) data = readNetworkNbt(r);
+                if (damageTypes && r.ok) {
+                    std::string effects = hasData ? data.getString("effects") : std::string();
+                    if (effects.empty()) effects = "hurt";
+                    damageTypeEffects_.push_back(std::move(effects));
+                }
                 if (paintings && r.ok) {
                     PaintingVariantInfo info;
                     info.asset = data.getString("asset_id");
@@ -1708,7 +1715,13 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             r.i64();  // the seed
             double x = 0.0, y = 0.0, z = 0.0;
             bool known = false;
-            if (const auto it = players_.find(entity); it != players_.end()) {
+            if (entity == selfEntity_ && selfEntity_ >= 0 && h.self) {
+                const MoveState me = h.self();
+                x = me.x;
+                y = me.y;
+                z = me.z;
+                known = true;
+            } else if (const auto it = players_.find(entity); it != players_.end()) {
                 x = it->second.x;
                 y = it->second.y;
                 z = it->second.z;
@@ -2246,14 +2259,26 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             }
             break;
         }
-        case 43: {  // hurt_animation
+        case 43: {  // hurt_animation: the entity and the yaw the blow came from
             const int id = r.varint();
-            if (const auto it = players_.find(id); it != players_.end() && r.ok) it->second.hurtTime = 10;
+            const float yaw = r.f32();
+            if (!r.ok) break;
+            if (id == selfEntity_ && selfEntity_ >= 0 && h.selfHurt) h.selfHurt(yaw);
+            else if (const auto it = players_.find(id); it != players_.end()) it->second.hurtTime = 10;
             break;
         }
-        case 25: {  // damage_event
+        case 25: {  // damage_event: the entity and its damage type in the minecraft:damage_type registry
             const int id = r.varint();
-            if (const auto it = players_.find(id); it != players_.end() && r.ok) it->second.hurtTime = 10;
+            const int typeId = r.varint();
+            if (!r.ok) break;
+            if (id == selfEntity_ && selfEntity_ >= 0 && h.selfDamage) {
+                const std::string effects = typeId >= 0 && static_cast<std::size_t>(typeId) < damageTypeEffects_.size()
+                                                ? damageTypeEffects_[static_cast<std::size_t>(typeId)]
+                                                : std::string("hurt");
+                h.selfDamage(effects);
+            } else if (const auto it = players_.find(id); it != players_.end()) {
+                it->second.hurtTime = 10;
+            }
             break;
         }
         case 85: {  // rotate_head
