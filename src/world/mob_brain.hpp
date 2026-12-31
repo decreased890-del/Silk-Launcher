@@ -25,6 +25,17 @@ struct MobActs {
     [[nodiscard]] virtual float random() = 0;        // 0..1
     [[nodiscard]] virtual int randomInt(int bound) = 0;  // 0..bound-1
     virtual void walkTo(double tx, double ty, double tz, float speed) = 0;
+    // PathNavigation.moveTo(Entity, reachRange, speed) for an entity standing at (tx, ty, tz): a null createPath leaves the current path and
+    // speed untouched. True when moveTo(Entity) did — the path is non-null and not done (MeleeAttackGoal adds 15 ticks when it is not).
+    // MeleeAttackGoal passes reachRange 0; the plain moveTo(Entity, speed) callers keep 1.
+    virtual bool walkToEntity(double tx, double ty, double tz, float speed, int reachRange = 1) = 0;
+    // MeleeAttackGoal: one tick of the goal against a living target whose feet are at (tx, ty, tz), eyes at eyeY, hitbox tw by th,
+    // `visible` being Sensing.hasLineOfSight, `targetMob` its id (0: the player), `followEvenIfNotSeen` the goal's flag and `speed` its
+    // speedModifier. True while the goal runs; `attack` is set on the tick canPerformAttack holds, and the caller then lands its blow
+    // and calls resetAttackCooldown().
+    virtual bool meleeGoal(double tx, double ty, double tz, double eyeY, double tw, double th, int targetMob, bool visible, bool followEvenIfNotSeen, float speed, bool& attack) = 0;
+    virtual void resetAttackCooldown() = 0;
+    [[nodiscard]] virtual bool canSeeMob(const Mob& other) const = 0;
     virtual void turnBody(float target, float maxStep) = 0;
     virtual void lookAt(double tx, double ty, double tz) = 0;
     virtual void lookAhead() = 0;

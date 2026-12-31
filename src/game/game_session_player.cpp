@@ -365,7 +365,9 @@ void GameSession::tickPlayer(double seconds, bool steering) {
 // The water and the lava that flow: the updates that are due this tick, and then what the blocks they changed do to their neighbours (lava meeting water sets, water in the Nether boils).
 void GameSession::tickFluids() {
     const auto set = [this](int bx, int by, int bz, Block b) {
+        const Block old = renderer_.level().block(bx, by, bz);
         if (!renderer_.setBlock(bx, by, bz, b)) return false;
+        if (mobSim_ && old != b) mobSim_->blockUpdated(bx, by, bz, old, b);  // (flowing water/lava changes collision shapes: navigators re-plan)
         fluidTouched_.push_back({bx, by, bz});
         return true;
     };

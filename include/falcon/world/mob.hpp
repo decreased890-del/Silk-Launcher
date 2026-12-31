@@ -66,6 +66,40 @@ struct MobDrop {
     float chance = 1.0f;
 };
 
+// One node's block path type (26.4.1 PathType in declaration order, the worst type wins in a footprint).
+enum class MobPathKind : std::uint8_t {
+    Blocked, Open, Walkable, WalkableDoor, DropDown, PowderSnow, OnTopOfPowderSnow, Fence, Lava, Water, WaterBorder, Rail, UnpassableRail,
+    FireInNeighbor, Fire, DamagingInNeighbor, Damaging, DoorOpen, DoorWoodClosed, DoorIronClosed, Breach, Leaves, Sticky, AvoidInAir,
+    DamageCautious, OnTopOfDropDown, BigMobsCloseToDanger,
+    Count,
+};
+inline constexpr int kMobPathKindCount = static_cast<int>(MobPathKind::Count);
+
+// The path rules a species' 26.4.1 constructors install on its PathNavigation/NodeEvaluator (Mob.setPathfindingMalus, setCanOpenDoors, setCanFloat,
+// setCanWalkOverFences, FloatGoal, AmphibiousPathNavigation): its NodeEvaluator flags and its per-PathType malus overrides.
+struct MobSpeciesPath {
+    bool canFloat = false;                 // NodeEvaluator.canFloat: FloatGoal or setCanFloat in the constructor/createNavigation
+    bool canOpenDoors = false;             // NodeEvaluator.canOpenDoors: setCanOpenDoors (Villager, CopperGolem, AbstractPiglin, Vindicator)
+    bool canPassDoors = true;              // NodeEvaluator.canPassDoors (only WaterBoundPathNavigation sets false, on its SwimNodeEvaluator)
+    bool canWalkOverFences = false;        // Camel: GroundPathNavigation.setCanWalkOverFences(true)
+    bool amphibious = false;               // AmphibiousPathNavigation: AmphibiousNodeEvaluator and its temp pos/ground Y/direct move/stable destination rules
+    bool frog = false;                     // Frog$FrogPathNavigation / FrogNodeEvaluator: frog_prefer_jump_to, shallow-water preference, WATER_BORDER corners
+    bool prefersShallowSwimming = false;   // FrogNodeEvaluator(true)
+    bool canStandOnFluid = false;          // Strider: stands on lava
+    bool snifferWater = false;             // Sniffer.onPathfindingStart/Done: WATER 0 while on fire or in water, -1 otherwise
+    std::array<float, kMobPathKindCount> malus{};
+    std::uint32_t malusMask = 0;
+    void setMalus(MobPathKind kind, float value) {
+        const int i = static_cast<int>(kind);
+        malus[static_cast<std::size_t>(i)] = value;
+        malusMask |= (1u << i);
+    }
+    [[nodiscard]] std::optional<float> malusOverride(MobPathKind kind) const {
+        const int i = static_cast<int>(kind);
+        return (malusMask & (1u << i)) != 0 ? std::optional<float>(malus[static_cast<std::size_t>(i)]) : std::nullopt;
+    }
+};
+
 struct MobSpecies {
     const char* id;  // "zombie"
     MobKind kind;
@@ -76,6 +110,9 @@ struct MobSpecies {
     std::uint32_t traits;
     int xp;
     std::array<MobDrop, 4> drops;
+    // PathNavigation.setRequiredPathLength: the floor under getMaxPathLength() = max(FOLLOW_RANGE, requiredPathLength).
+    float requiredPathLength = 16.0f;
+    MobSpeciesPath path{};
 };
 
 [[nodiscard]] const MobSpecies* mobSpecies(const std::string& id);
@@ -186,13 +223,35 @@ struct Mob {
 
     // goals
     std::vector<std::array<int, 3>> path;
+    std::vector<MobPathKind> pathKinds;            // the block path type of every cell (empty: treat as walkable, e.g. a path set by a test)
     std::size_t pathIndex = 0;
-    std::array<int, 3> pathGoal{0, 0, 0};
+    std::array<int, 3> pathGoal{0, 0, 0};          // the adjusted target cell of the current path (vanilla Path.targetPos)
     int repathTimer = 0;
-    int stuckTimer = 0;                            // ticks the current path has been followed (the goal gives up on it after a hundred)
-    int stuckCheckTimer = 0;                       // ticks to the next "has it moved?" check (PathNavigation.doStuckDetection)
-    double stuckCheckX = 0.0, stuckCheckZ = 0.0;   // where it stood at the last one
+    int stuckTimer = 0;                            // ticks the current path has been followed (kept for callers that age a path)
+    int stuckCheckTimer = 0;                       // ticks to the next "has it moved?" check (the old fixed timer is retired)
+    double stuckCheckX = 0.0, stuckCheckZ = 0.0;
+    // PathNavigation / GroundPathNavigation state (world/mob.cpp): the search cache, the moved-distance and per-node timeout checks, and the doors a villager opened.
+    int navTick = 0;                               // PathNavigation.tick
+    int navFollowedTick = -1;                      // the tick followThePath last ran (one node advance a tick at most)
+    int lastStuckCheck = 0;
+    double lastStuckCheckX = 0.0, lastStuckCheckY = 0.0, lastStuckCheckZ = 0.0;
+    std::array<int, 3> timeoutCachedNode{0, 0, 0};
+    long long timeoutTimer = 0;
+    long long lastTimeoutCheck = 0;
+    double timeoutLimit = 0.0;
+    bool navStuck = false;
+    bool hasDelayedRecomputation = false;          // PathNavigation.hasDelayedRecomputation
+    long long timeLastRecompute = 0;               // PathNavigation.timeLastRecompute (world gameTime)
+    bool hasTargetPos = false;                     // PathNavigation.targetPos != null (only a successful createPath sets it; moveTo(Path) does not)
+    int reachRange = 1;                            // PathNavigation.reachRange stored with targetPos by the last successful createPath
+    bool canPathToTargetsBelowSurface = false;     // GroundPathNavigation.canPathToTargetsBelowSurface (skips findSurfacePosition when true)
+    float maxVisitedNodesMultiplier = 1.0f;        // PathNavigation.maxVisitedNodesMultiplier handed to PathFinder.findPath
+    std::vector<std::array<int, 3>> doorsToClose;  // InteractWithDoor's DOORS_TO_CLOSE memory
+    std::array<int, 3> lastDoorNode{0, 0, 0};
+    bool hasLastDoorNode = false;
+    int doorCooldown = 0;
     float moveSpeed = 0.0f;  // the speed modifier of the goal that moves it (0: standing)
+    float navSpeed = 0.0f;   // PathNavigation.speedModifier: kept when a goal's path search returns null (airborne) or is skipped
     bool wantsJump = false;
     int wanderTimer = 0;
     int panic = 0;
@@ -200,6 +259,13 @@ struct Mob {
     int angry = 0;        // ticks of anger left (neutral mobs)
     int unseen = 0;       // ticks the target has been out of sight
     int attackCooldown = 0;
+    // MeleeAttackGoal (world/mob.cpp): whether the goal runs, its target (a mob's id; 0: the player), the ticks to the next path
+    // recalculation, the target position it last pathed to (pathedTargetX/Y/Z) and the tick its once-a-second canUse check last passed.
+    bool meleeRunning = false;
+    int meleeTargetMob = 0;
+    int meleePathTimer = 0;
+    double meleePathedX = 0.0, meleePathedY = 0.0, meleePathedZ = 0.0;
+    int meleeLastCanUse = -20;
     int shootCooldown = 0;
     int burn = 0;         // ticks it will burn
     int idle = 0;         // ticks without a player near (despawning)
@@ -241,6 +307,8 @@ struct Mob {
     // 6000 (the five minutes before they can be asked again). Animal's love is 600 ticks, and only a grown animal that is not in a cooldown has it.
     int growingAge = 0;
     int love = 0;
+    int breedPartner = 0;    // BreedGoal.partner (entity id, 0: none)
+    int breedLoveTime = 0;   // BreedGoal.loveTime (goal ticks spent walking to the partner)
     // TamableAnimal: tamed ones keep near the player, sit down when told to, and wear a collar; a sheep's wool is its dye and whether it was shorn.
     bool tamed = false;
     bool sitting = false;
@@ -255,6 +323,9 @@ struct Mob {
 
     [[nodiscard]] bool dead() const { return health <= 0.0f; }
     [[nodiscard]] bool baby() const { return animalIsBaby(growingAge); }
+    void setCanPathToTargetsBelowSurface(bool value) { canPathToTargetsBelowSurface = value; }
+    void setMaxVisitedNodesMultiplier(float value) { maxVisitedNodesMultiplier = value; }
+    void resetMaxVisitedNodesMultiplier() { maxVisitedNodesMultiplier = 1.0f; }
     // What the renderer draws it at: a slime's model is the smallest size's, a baby's is half.
     [[nodiscard]] float renderScale() const { return size > 1 ? static_cast<float>(size) : animalScale(growingAge); }
     [[nodiscard]] float speedValue() const {
@@ -371,6 +442,9 @@ public:
     Mob* spawn(const std::string& type, double x, double y, double z, bool persistent = false);
     // One game tick for every mob and shot, then the coming and going of mobs.
     void tick(const MobTick& in);
+    // ServerLevel.sendBlockUpdated: when a block's collision shape changed, a mob whose active path runs near that
+    // block re-plans towards its target (PathNavigation.shouldRecomputePath + recomputePath).
+    void blockUpdated(int x, int y, int z, Block before, Block after);
 
     [[nodiscard]] std::vector<Mob>& mobs() { return mobs_; }
     [[nodiscard]] const std::vector<Mob>& mobs() const { return mobs_; }
@@ -493,19 +567,76 @@ private:
     std::mt19937 tradeRng_;  // the offers a villager draws (world/trading.hpp wants a 32-bit source)
     std::uniform_real_distribution<float> uniform_{0.0f, 1.0f};
     int nextId_ = 1;
-    int pathBudget_ = 0;  // paths that may still be found this tick
     int kitDifficulty_ = 2;  // the difficulty a mob spawned between ticks is equipped at (the world's, once one has ticked; Normal until then)
     long long tickCount_ = 0;
     std::array<double, 2> playerAt_{};  // where the player stood at the last tick (a blow from there is one struck by hand)
     int ownerFoe_ = 0;  // the creature the player last struck: tamed wolves go for it (OwnerHurtTargetGoal)
     bool chargedBlast_ = false;  // a charged creeper's explosion is running: the next creature it kills leaves its head
+    const Level* level_ = nullptr;      // the level of the last tick (ServerLevel of the navigating mobs, for block updates between ticks)
+    long long gameTime_ = 0;            // Level.getGameTime of the last tick
 };
 
-// A path over the blocks (Falcon's own A*, not the game's PathNavigation): the cells a mob of this size can stand on from its feet to near `goal`, the nearest it could get if the goal is
-// out of reach. Empty when it is already there or nothing is walkable. `maxNodes` bounds the search. Diagonal steps need both cells beside them open (no walking through a corner);
-// water and the blocks beside lava and fire cost extra, as PathFinder's malus table does, so a mob swims or skirts a hazard only when there is no other way.
+// The walking rules of WalkNodeEvaluator / GroundPathNavigation, beside the mob's body size: a villager opens wooden doors and floats through water, a zombie opens none, and every
+// ground mob can pass through open doors. `maxDistance` is PathNavigation.getMaxPathLength = max(FOLLOW_RANGE, requiredPathLength), the search's maxPathLength
+// (0: no range limit beyond `maxNodes`); `maxUpStep` is the mob's step height.
+struct MobPathOptions {
+    bool canFloat = false;
+    bool canOpenDoors = false;
+    bool canPassDoors = true;
+    bool canWalkOverFences = false;
+    bool avoidsDamageFire = false;  // AbstractVillager: DANGER_FIRE costs 16 instead of 8, DAMAGE_FIRE is impassable
+    bool amphibious = false;        // AmphibiousNodeEvaluator: WATER 0, WALKABLE 6, WATER_BORDER 4, vertical water neighbours
+    bool prefersShallowSwimming = false;  // AmphibiousNodeEvaluator: water below seaLevel - 10 costs one more
+    bool frog = false;              // Frog$FrogNodeEvaluator: a cell over frog_prefer_jump_to is OPEN
+    bool canStandOnFluid = false;   // Mob.canStandOnFluid: the start is the top of the fluid column the mob stands in
+    int seaLevel = 63;
+    int reachRange = 1;
+    float maxDistance = 0.0f;
+    float maxVisitedNodesMultiplier = 1.0f;
+    float maxUpStep = 0.6f;
+    std::array<float, kMobPathKindCount> malus{};  // Mob.setPathfindingMalus overrides, indexed by MobPathKind
+    std::uint32_t malusMask = 0;
+    void setMalus(MobPathKind kind, float value) {
+        const int i = static_cast<int>(kind);
+        malus[static_cast<std::size_t>(i)] = value;
+        malusMask |= (1u << i);
+    }
+    [[nodiscard]] std::optional<float> malusOverride(MobPathKind kind) const {
+        const int i = static_cast<int>(kind);
+        return (malusMask & (1u << i)) != 0 ? std::optional<float>(malus[static_cast<std::size_t>(i)]) : std::nullopt;
+    }
+};
+
+// The MobPathOptions a species' 26.4.1 navigation carries: NodeEvaluator flags and PathType malus overrides, plus the Sniffer's
+// onPathfindingStart/onPathfindingDone WATER toggle (`onFireOrInWater`: isOnFire() || isInWater() when a search begins).
+[[nodiscard]] MobPathOptions mobSpeciesPathOptions(const MobSpecies& species, bool onFireOrInWater = false);
+
+struct MobPathResult {
+    std::vector<std::array<int, 3>> cells;  // Path nodes from the start cell to the target's best node (PathFinder.reconstructPath keeps the start node)
+    std::vector<MobPathKind> kinds;         // the block path type of each cell, same order
+    std::array<int, 3> target{0, 0, 0};     // Path.getTarget: the requested/adjusted goal cell (reused to skip identical searches)
+};
+// A path over the blocks (PathFinder + WalkNodeEvaluator rules): the cells a mob of this size can stand on from its start cell to within `reachRange` (Manhattan distance) of `goal`,
+// or the node nearest the goal when it is out of reach. Empty when the start is invalid or nothing is walkable. `maxNodes` bounds the search. The footprint is floor(width + 1) cells
+// across and floor(height + 1) high; closed wooden doors are passable only with `canOpenDoors`, closed iron doors never, fence gates and fences follow their open state, leaves and
+// hazards are avoided, water and standing next to hazards carry the game's malus, and diagonal steps follow WalkNodeEvaluator.isDiagonalValid.
+[[nodiscard]] MobPathResult findMobPathDetailed(const Level& level, const std::array<int, 3>& from, const std::array<int, 3>& goal, float width, float height, int maxNodes,
+                                                 bool canSwim, int maxFall = 3, const MobPathOptions& options = {});
 [[nodiscard]] std::vector<std::array<int, 3>> findMobPath(const Level& level, const std::array<int, 3>& from, const std::array<int, 3>& goal, float width, float height, int maxNodes,
-                                                          bool canSwim, int maxFall = 4);
+                                                          bool canSwim, int maxFall = 3, const MobPathOptions& options = {});
+// WalkNodeEvaluator.getStart: the cell a mob of this body at (x, y, z) starts from: the water column's top cell for a floating mob in water, floor(y + 0.5) on the ground, or the
+// first pathfindable cell below one in the air; when that cell cannot start a path the bounding box's four corners are tried (canStartAt).
+[[nodiscard]] std::array<int, 3> mobPathStart(const Level& level, double x, double y, double z, float width, float height, bool onGround, bool inWater,
+                                              const MobPathOptions& options = {});
+// The same search from a mob's real feet: the start cell comes from mobPathStart, the rail check from the mob's block position, collision sweeps from its real bounding box.
+// `goal` is the already adjusted target (mobPathAdjustGoal).
+[[nodiscard]] MobPathResult findMobPathFrom(const Level& level, double x, double y, double z, bool onGround, bool inWater, float width, float height,
+                                            const std::array<int, 3>& goal, int maxNodes, const MobPathOptions& options = {}, int maxFall = 3);
+// GroundPathNavigation.createPath(BlockPos, accuracy): an air target moves to the cell above the first non-air block under it (or the first non-air cell above the
+// build floor), a solid target to the first non-solid cell above it. Nullopt when the goal's chunk is not loaded.
+[[nodiscard]] std::optional<std::array<int, 3>> mobPathAdjustGoal(const Level& level, const std::array<int, 3>& goal);
+// DoorBlock.type().canOpenByHand: whether a mob with door opening can open this door block.
+[[nodiscard]] bool mobDoorOpensByHand(std::string_view blockName);
 // How many nodes one search may expand for this species: the game bounds it by the mob's follow range (PathNavigation.maxVisitedNodes).
 [[nodiscard]] int mobPathBudget(const MobSpecies& species);
 // Whether a cell stops a walking mob (a full block) and whether it hurts one (lava, fire, a cactus ...).

@@ -186,7 +186,7 @@ void axolotl(MobActs& a) {
     });
     if (prey != nullptr) {
         if (m.inWater) swimTo(a, prey->x, prey->y, prey->z, 0.15);
-        else a.walkTo(prey->x, prey->y, prey->z, 0.6f);
+        else a.walkToEntity(prey->x, prey->y, prey->z, 0.6f);
         const double x = prey->x - m.x, y = prey->y - m.y, z = prey->z - m.z;
         if (x * x + y * y + z * z < 1.5 && m.attackCooldown <= 0) {
             m.attackCooldown = 20;
@@ -209,7 +209,7 @@ void frog(MobActs& a) {
         a.turnBody(yawTowards(x, z), 30.0f);
         if (x * x + z * z > 4.0) {
             if (m.inWater) swimTo(a, prey->x, prey->y, prey->z, 0.12);
-            else a.walkTo(prey->x, prey->y, prey->z, 1.0f);
+            else a.walkToEntity(prey->x, prey->y, prey->z, 1.0f);
         } else if (m.stateTicks == 0) {
             m.stateTicks = 30;
             a.sound("entity.frog.tongue", 1.0f, 1.0f);
@@ -400,7 +400,7 @@ void brute(MobActs& a) {
     m.target = hunting && other == nullptr ? 1 : 0;
     const double reach = static_cast<double>(m.width) * 0.5 + 1.0;
     if (other != nullptr) {
-        a.walkTo(other->x, other->y, other->z, 1.0f);
+        a.walkToEntity(other->x, other->y, other->z, 1.0f);
         const double x = other->x - m.x, z = other->z - m.z;
         if (x * x + z * z < reach * reach && std::abs(other->y - m.y) < 2.0 && m.attackCooldown <= 0) {
             m.attackCooldown = 40;
@@ -409,7 +409,7 @@ void brute(MobActs& a) {
             a.sound("entity.zoglin.attack", 1.0f, 1.0f);
         }
     } else if (hunting) {
-        a.walkTo(a.in.player[0], a.in.player[1], a.in.player[2], 1.0f);
+        a.walkToEntity(a.in.player[0], a.in.player[1], a.in.player[2], 1.0f);
         a.lookAt(a.in.player[0], a.in.playerEyeY, a.in.player[2]);
         if (a.distSq < reach * reach && m.attackCooldown <= 0) {
             m.attackCooldown = ravager ? 20 : 40;
@@ -734,7 +734,7 @@ void witch(MobActs& a) {
     }
     a.turnBody(yawTowards(a.dx, a.dz), 30.0f);
     a.lookAt(a.in.player[0], a.in.playerEyeY, a.in.player[2]);
-    if (a.distSq > 100.0) a.walkTo(a.in.player[0], a.in.player[1], a.in.player[2], 1.0f);
+    if (a.distSq > 100.0) a.walkToEntity(a.in.player[0], a.in.player[1], a.in.player[2], 1.0f);
     else a.stop();
     if (m.shootCooldown > 0) --m.shootCooldown;
     if (m.stateTicks > 0 || m.shootCooldown > 0 || a.distSq > 100.0) return;
@@ -809,7 +809,7 @@ void creaking(MobActs& a) {
     }
     if (m.action != 0.0f) a.sound("entity.creaking.unfreeze", 1.0f, 1.0f);
     m.action = 0.0f;
-    a.walkTo(a.in.player[0], a.in.player[1], a.in.player[2], 1.0f);
+    a.walkToEntity(a.in.player[0], a.in.player[1], a.in.player[2], 1.0f);
     a.lookAt(a.in.player[0], a.in.playerEyeY, a.in.player[2]);
     if (a.distSq < 4.0 && m.attackCooldown <= 0) {
         m.attackCooldown = 40;

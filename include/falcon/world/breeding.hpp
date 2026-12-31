@@ -4,8 +4,8 @@
 // AgeableMob's age and growth, TamableAnimal's taming, and the wool of a Sheep. What an animal eats is the game's own item tags
 // (data/minecraft/tags/item/<species>_food.json), read at run time rather than written into the code.
 //
-// The numbers are the game's: Animal.setInLove's 600 ticks, Animal.aiStep's hearts and its eight-block search for a partner (getBreedingPartner, which
-// BreedGoal follows), the block and a half the two have to be within (BreedGoal's 2.25 squared distance), AgeableMob.getBabyStartAge's -24000, the 6000
+// The numbers are the game's: Animal.setInLove's 600 ticks, Animal.aiStep's hearts and BreedGoal's eight-block search for a free partner, the three
+// blocks the two have to be within (BreedGoal's 9.0 squared distance) after thirty of its ticks, AgeableMob.getBabyStartAge's -24000, the 6000
 // both parents are given (spawnChildFromBreeding), the 1 to 7 experience that pays the player, and TamableAnimal's one-in-three taming (wolf, cat,
 // ocelot, the horses) and one in ten (parrot).
 
@@ -28,7 +28,8 @@ inline constexpr int kAnimalLoveTicks = 600;         // Animal.setInLove: half a
 inline constexpr int kAnimalBreedCooldown = 6000;    // the age both parents take after a baby (five minutes)
 inline constexpr int kAnimalBabyAge = -24000;        // AgeableMob.getBabyStartAge: twenty minutes to grow up
 inline constexpr double kAnimalLoveRange = 8.0;      // Animal.getBreedingPartner: the box a partner is looked for in
-inline constexpr double kAnimalBreedDistance = 1.5;  // BreedGoal: nearer than this and the baby is made
+inline constexpr double kAnimalBreedDistance = 3.0;  // BreedGoal: nearer than this (distanceToSqr < 9.0) and the baby is made
+inline constexpr int kAnimalBreedLoveTicks = 60;      // BreedGoal: loveTime < 60 to keep going; adjustedTickDelay(60) = 30 goal ticks to breed
 inline constexpr double kAnimalBabyScale = 0.5;      // a baby's model and its box
 inline constexpr int kAnimalBreedXpMin = 1;          // spawnChildFromBreeding: an orb of 1 to 7
 inline constexpr int kAnimalBreedXpMax = 7;

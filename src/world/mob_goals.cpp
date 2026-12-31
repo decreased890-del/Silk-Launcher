@@ -39,15 +39,17 @@ void fleeFrom(MobActs& a, double fromX, double fromZ, float speed) {
     a.lookAhead();
 }
 
-// MeleeAttackGoal against another creature: it walks up and strikes once a second.
+// MeleeAttackGoal against another creature: it walks up and strikes once a second. The prey is the goal's target entity, kept after
+// even out of sight (followingTargetEvenIfNotSeen true), as the hunting goals of the game do.
 void strike(MobActs& a, Mob& victim, float damage) {
     Mob& m = a.m;
-    a.walkTo(victim.x, victim.y, victim.z, 1.0f);
-    a.lookAt(victim.x, victim.eyeY(), victim.z);
-    if (m.attackCooldown > 0) --m.attackCooldown;
-    const double reach = static_cast<double>(m.width) * 2.0, x = victim.x - m.x, z = victim.z - m.z;
-    if (x * x + z * z > reach * reach + static_cast<double>(victim.width) || std::abs(victim.y - m.y) >= 1.6 || m.attackCooldown > 0) return;
-    m.attackCooldown = 20;
+    bool attack = false;
+    if (!a.meleeGoal(victim.x, victim.y, victim.z, victim.eyeY(), static_cast<double>(victim.width), static_cast<double>(victim.height), victim.id,
+                     a.canSeeMob(victim), true, 1.0f, attack)) {
+        return;
+    }
+    if (!attack) return;
+    a.resetAttackCooldown();
     a.mobs.hurt(victim.id, damage, m.x, m.z, 0.4f, false);
 }
 
@@ -190,7 +192,8 @@ bool tickGoals(MobActs& a) {
             closest = d2;
         }
         if (threat != nullptr) {
-            fleeFrom(a, threat->x, threat->z, 0.75f);
+            // (A villager's panic package walks away from a hostile at f * 1.5 = 0.75; a wandering trader's AvoidEntityGoals all use 0.5.)
+            fleeFrom(a, threat->x, threat->z, id == "wandering_trader" ? 0.5f : 0.75f);
             return true;
         }
         if (id == "villager" && villagerRest(a)) return true;

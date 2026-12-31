@@ -21,14 +21,21 @@ constexpr float kDegrees = 57.29577951308232f;
 
 int fl(double v) { return static_cast<int>(std::floor(v)); }
 
+// Knockback resistance (KNOCKBACK_RESISTANCE): the ravager shrugs off three quarters of a blow's knockback, the zoglin a little over half.
+float meleeKnockbackResistance(std::string_view species) {
+    if (species == "ravager") return 0.75f;
+    if (species == "zoglin") return 0.6f;
+    return 0.0f;
+}
+
 // The mobs Falcon knows. Health, speed, damage, follow range and drops are the game's.
-const std::vector<MobSpecies>& makeSpecies() {
-    static const std::vector<MobSpecies> table = {
+std::vector<MobSpecies> buildSpeciesTable() {
+    std::vector<MobSpecies> table = {
         {"pig", MobKind::Passive, 10.0f, 0.25f, 0.0f, 16.0f, 0, 1, {{{"porkchop", 1, 3, 1.0f}}}},
         {"cow", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"beef", 1, 3, 1.0f}, {"leather", 0, 2, 1.0f}}}},
         {"sheep", MobKind::Passive, 8.0f, 0.23f, 0.0f, 16.0f, 0, 1, {{{"mutton", 1, 2, 1.0f}, {"white_wool", 1, 1, 1.0f}}}},
         {"chicken", MobKind::Passive, 4.0f, 0.25f, 0.0f, 16.0f, kMobNoFallDamage | kMobLaysEggs | kMobSlowFall, 1, {{{"chicken", 1, 1, 1.0f}, {"feather", 0, 2, 1.0f}}}},
-        {"copper_golem", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"copper_ingot", 0, 1, 1.0f}}}},
+        {"copper_golem", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"copper_ingot", 0, 1, 1.0f}}}, 48.0f},
         {"zombie", MobKind::Hostile, 20.0f, 0.23f, 3.0f, 35.0f, kMobBurnsInDaylight, 5, {{{"rotten_flesh", 0, 2, 1.0f}, {"iron_ingot", 1, 1, 0.025f}}}},
         {"husk", MobKind::Hostile, 20.0f, 0.23f, 3.0f, 35.0f, 0, 5, {{{"rotten_flesh", 0, 2, 1.0f}, {"iron_ingot", 1, 1, 0.025f}}}},
         {"skeleton", MobKind::Hostile, 20.0f, 0.25f, 2.0f, 16.0f, kMobBurnsInDaylight | kMobArcher, 5, {{{"arrow", 0, 2, 1.0f}, {"bone", 0, 2, 1.0f}}}},
@@ -44,12 +51,12 @@ const std::vector<MobSpecies>& makeSpecies() {
         {"piglin_brute", MobKind::Hostile, 50.0f, 0.23f, 7.0f, 35.0f, kMobFireImmune, 20, {{}}},
         {"drowned", MobKind::Hostile, 20.0f, 0.23f, 3.0f, 35.0f, 0, 5, {{{"rotten_flesh", 0, 2, 1.0f}, {"copper_ingot", 1, 1, 0.11f}}}},
         {"zombie_villager", MobKind::Hostile, 20.0f, 0.23f, 3.0f, 35.0f, kMobBurnsInDaylight, 5, {{{"rotten_flesh", 0, 2, 1.0f}}}},
-        {"villager", MobKind::Passive, 20.0f, 0.24f, 0.0f, 16.0f, 0, 1, {{}}},
-        {"wandering_trader", MobKind::Passive, 20.0f, 0.24f, 0.0f, 16.0f, 0, 1, {{}}},
-        {"pillager", MobKind::Hostile, 24.0f, 0.27f, 5.0f, 35.0f, kMobArcher, 5, {{{"arrow", 0, 2, 1.0f}, {"emerald", 0, 1, 1.0f}}}},
-        {"vindicator", MobKind::Hostile, 24.0f, 0.27f, 5.0f, 35.0f, 0, 5, {{{"emerald", 0, 1, 1.0f}}}},
-        {"evoker", MobKind::Hostile, 24.0f, 0.26f, 5.0f, 35.0f, kMobFangs, 10, {{{"totem_of_undying", 1, 1, 1.0f}, {"emerald", 0, 1, 1.0f}}}},
-        {"illusioner", MobKind::Hostile, 32.0f, 0.26f, 5.0f, 35.0f, 0, 5, {{}}},
+        {"villager", MobKind::Passive, 20.0f, 0.5f, 0.0f, 16.0f, 0, 1, {{}}, 48.0f},
+        {"wandering_trader", MobKind::Passive, 20.0f, 0.7f, 0.0f, 16.0f, 0, 1, {{}}},  // (WanderingTrader leaves Attributes.MOVEMENT_SPEED at its default 0.7)
+        {"pillager", MobKind::Hostile, 24.0f, 0.35f, 5.0f, 35.0f, kMobArcher, 5, {{{"arrow", 0, 2, 1.0f}, {"emerald", 0, 1, 1.0f}}}},
+        {"vindicator", MobKind::Hostile, 24.0f, 0.35f, 5.0f, 35.0f, 0, 5, {{{"emerald", 0, 1, 1.0f}}}},
+        {"evoker", MobKind::Hostile, 24.0f, 0.5f, 5.0f, 35.0f, kMobFangs, 10, {{{"totem_of_undying", 1, 1, 1.0f}, {"emerald", 0, 1, 1.0f}}}},
+        {"illusioner", MobKind::Hostile, 32.0f, 0.5f, 5.0f, 35.0f, 0, 5, {{}}},
         {"witch", MobKind::Hostile, 26.0f, 0.25f, 0.0f, 35.0f, 0, 5, {{{"glowstone_dust", 0, 1, 0.5f}, {"redstone", 0, 1, 0.5f}}}},
         {"mooshroom", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"beef", 1, 3, 1.0f}, {"leather", 0, 2, 1.0f}}}},
         {"wolf", MobKind::Neutral, 8.0f, 0.3f, 3.0f, 16.0f, kMobAngryWhenHurt, 1, {{}}},
@@ -57,7 +64,7 @@ const std::vector<MobSpecies>& makeSpecies() {
         {"donkey", MobKind::Passive, 15.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"leather", 0, 2, 1.0f}}}},
         {"mule", MobKind::Passive, 15.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"leather", 0, 2, 1.0f}}}},
         {"goat", MobKind::Neutral, 10.0f, 0.2f, 2.0f, 16.0f, kMobAngryWhenHurt, 1, {{{"mutton", 1, 2, 1.0f}}}},
-        {"fox", MobKind::Passive, 10.0f, 0.3f, 0.0f, 16.0f, kMobNoFallDamage, 1, {{}}},
+        {"fox", MobKind::Passive, 10.0f, 0.3f, 0.0f, 16.0f, kMobNoFallDamage, 1, {{}}, 32.0f},
         {"ocelot", MobKind::Passive, 10.0f, 0.3f, 0.0f, 16.0f, kMobNoFallDamage, 1, {{}}},
         {"cat", MobKind::Passive, 10.0f, 0.3f, 0.0f, 16.0f, kMobNoFallDamage, 1, {{}}},
         {"llama", MobKind::Neutral, 30.0f, 0.2f, 2.0f, 16.0f, kMobAngryWhenHurt, 1, {{{"leather", 0, 2, 1.0f}}}},
@@ -88,13 +95,13 @@ const std::vector<MobSpecies>& makeSpecies() {
         {"camel", MobKind::Passive, 32.0f, 0.09f, 0.0f, 16.0f, 0, 1, {{}}},
         {"armadillo", MobKind::Passive, 12.0f, 0.14f, 0.0f, 16.0f, 0, 1, {{}}},
         {"sniffer", MobKind::Passive, 14.0f, 0.1f, 0.0f, 16.0f, 0, 1, {{}}},
-        {"allay", MobKind::Passive, 20.0f, 0.1f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 0, {{}}},
-        {"breeze", MobKind::Hostile, 30.0f, 0.30f, 3.0f, 24.0f, kMobNoFallDamage, 10, {{{"breeze_rod", 1, 2, 1.0f}}}},
-        {"creaking", MobKind::Hostile, 1.0f, 0.28f, 3.0f, 32.0f, 0, 0, {{}}},
+        {"allay", MobKind::Passive, 20.0f, 0.1f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 0, {{}}, 48.0f},
+        {"breeze", MobKind::Hostile, 30.0f, 0.63f, 3.0f, 24.0f, kMobNoFallDamage, 10, {{{"breeze_rod", 1, 2, 1.0f}}}},
+        {"creaking", MobKind::Hostile, 1.0f, 0.4f, 3.0f, 32.0f, 0, 0, {{}}},
         {"tadpole", MobKind::Passive, 6.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 0, {{}}},
         {"turtle", MobKind::Passive, 30.0f, 0.1f, 0.0f, 16.0f, 0, 1, {{{"seagrass", 0, 2, 1.0f}}}},
         {"parrot", MobKind::Passive, 6.0f, 0.3f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 1, {{{"feather", 1, 2, 1.0f}}}},
-        {"bee", MobKind::Neutral, 10.0f, 0.3f, 2.0f, 16.0f, kMobFlies | kMobNoFallDamage | kMobAngryWhenHurt, 1, {{}}},
+        {"bee", MobKind::Neutral, 10.0f, 0.3f, 2.0f, 16.0f, kMobFlies | kMobNoFallDamage | kMobAngryWhenHurt, 1, {{}}, 48.0f},
         {"strider", MobKind::Passive, 20.0f, 0.2f, 0.0f, 16.0f, kMobFireImmune | kMobHurtByWater, 1, {{{"string", 2, 5, 1.0f}}}},
         {"phantom", MobKind::Hostile, 20.0f, 0.3f, 2.0f, 35.0f, kMobFlies | kMobNoFallDamage | kMobBurnsInDaylight, 5, {{{"phantom_membrane", 0, 1, 1.0f}}}},
         {"warden", MobKind::Hostile, 500.0f, 0.3f, 30.0f, 35.0f, 0, 5, {{{"sculk_catalyst", 1, 1, 1.0f}}}},
@@ -111,6 +118,157 @@ const std::vector<MobSpecies>& makeSpecies() {
         {"pufferfish", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1, {{{"pufferfish", 1, 1, 1.0f}}}},
         {"tropical_fish", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1, {{}}},
     };
+
+    // 26.4.1 species path profiles, taken from the client's constructors, class hierarchy and createNavigation:
+    // Animal (FIRE_IN_NEIGHBOR 16, FIRE -1) is inherited by every Animal subclass; FloatGoal and createNavigation install
+    // NodeEvaluator flags; Mob.setPathfindingMalus overrides sit on top of the default PathType table.
+    auto set = [&table](const char* id, auto&& fn) {
+        for (MobSpecies& s : table) {
+            if (std::string_view(s.id) == id) {
+                fn(s);
+                return;
+            }
+        }
+    };
+    const auto animalFire = [](MobSpecies& s) {
+        s.path.setMalus(MobPathKind::FireInNeighbor, 16.0f);
+        s.path.setMalus(MobPathKind::Fire, -1.0f);
+    };
+    const auto floatGoal = [](MobSpecies& s) { s.path.canFloat = true; };
+    const auto malus = [](MobPathKind k, float v) { return [k, v](MobSpecies& s) { s.path.setMalus(k, v); }; };
+
+    // Animal constructor: every Animal subclass carries the two fire malus overrides.
+    for (const char* id : {"pig", "cow", "sheep", "chicken", "mooshroom", "wolf", "horse", "donkey", "mule", "goat", "fox", "ocelot", "cat",
+                           "llama", "polar_bear", "panda", "hoglin", "rabbit", "axolotl", "frog", "sniffer", "skeleton_horse", "zombie_horse",
+                           "camel", "armadillo", "parrot", "turtle", "bee", "strider"}) {
+        set(id, animalFire);
+    }
+    // FloatGoal(FloatGoal sets navigation.canFloat) / explicit setCanFloat in the constructor or createNavigation.
+    for (const char* id : {"pig", "cow", "sheep", "chicken", "creeper", "spider", "cave_spider", "mooshroom", "wolf", "horse", "donkey", "mule",
+                           "goat", "fox", "ocelot", "cat", "llama", "polar_bear", "panda", "rabbit", "wandering_trader", "pillager", "evoker",
+                           "illusioner", "witch", "vindicator", "ravager", "enderman", "silverfish", "endermite", "slime", "magma_cube", "vex",
+                           "skeleton_horse", "zombie_horse", "camel", "armadillo", "sniffer", "allay", "wither", "creaking", "warden", "parrot",
+                           "bee", "villager"}) {
+        set(id, floatGoal);
+    }
+    set("chicken", malus(MobPathKind::Water, 0.0f));
+    for (const char* id : {"wolf", "goat"}) {
+        set(id, malus(MobPathKind::PowderSnow, -1.0f));
+        set(id, malus(MobPathKind::OnTopOfPowderSnow, -1.0f));
+    }
+    set("fox", malus(MobPathKind::DamagingInNeighbor, 0.0f));
+    set("fox", malus(MobPathKind::Damaging, 0.0f));
+    set("strider", [&](MobSpecies& s) {
+        s.path.canStandOnFluid = true;
+        s.path.setMalus(MobPathKind::Water, -1.0f);
+        s.path.setMalus(MobPathKind::Lava, 0.0f);
+        s.path.setMalus(MobPathKind::FireInNeighbor, 0.0f);
+        s.path.setMalus(MobPathKind::Fire, 0.0f);
+    });
+    set("frog", [&](MobSpecies& s) {
+        s.path.amphibious = true;
+        s.path.frog = true;
+        s.path.prefersShallowSwimming = true;  // Frog$FrogPathNavigation.createPathFinder: new FrogNodeEvaluator(true)
+        s.path.setMalus(MobPathKind::Water, 4.0f);
+        s.path.setMalus(MobPathKind::DropDown, -1.0f);
+    });
+    set("sniffer", [&](MobSpecies& s) {
+        s.path.snifferWater = true;
+        s.path.setMalus(MobPathKind::Water, -1.0f);
+        s.path.setMalus(MobPathKind::OnTopOfPowderSnow, -1.0f);
+        s.path.setMalus(MobPathKind::DamageCautious, -1.0f);
+    });
+    set("turtle", [&](MobSpecies& s) {
+        s.path.amphibious = true;
+        s.path.setMalus(MobPathKind::Water, 0.0f);
+        s.path.setMalus(MobPathKind::DoorIronClosed, -1.0f);
+        s.path.setMalus(MobPathKind::DoorWoodClosed, -1.0f);
+        s.path.setMalus(MobPathKind::DoorOpen, -1.0f);
+    });
+    set("axolotl", [&](MobSpecies& s) {
+        s.path.amphibious = true;
+        s.path.setMalus(MobPathKind::Water, 0.0f);
+    });
+    set("parrot", [&](MobSpecies& s) {
+        s.path.setMalus(MobPathKind::FireInNeighbor, -1.0f);
+        s.path.setMalus(MobPathKind::Fire, -1.0f);
+        s.path.setMalus(MobPathKind::AvoidInAir, -1.0f);
+    });
+    set("bee", [&](MobSpecies& s) {
+        s.path.canOpenDoors = false;  // createNavigation runs before registerGoals: FloatGoal's setCanFloat(true) stands after setCanFloat(false)
+        s.path.setMalus(MobPathKind::Water, -1.0f);
+        s.path.setMalus(MobPathKind::WaterBorder, 16.0f);
+        s.path.setMalus(MobPathKind::AvoidInAir, -1.0f);
+        s.path.setMalus(MobPathKind::Fence, -1.0f);
+        s.path.setMalus(MobPathKind::Fire, -1.0f);
+    });
+    set("camel", [](MobSpecies& s) { s.path.canWalkOverFences = true; });
+    set("llama", [](MobSpecies& s) { s.requiredPathLength = 40.0f; });  // Llama constructor: setRequiredPathLength(40.0f)
+
+    // Non-Animal species: constructors, createNavigation and pathfinding malus.
+    set("copper_golem", [&](MobSpecies& s) {
+        s.path.canOpenDoors = true;
+        s.path.setMalus(MobPathKind::FireInNeighbor, 16.0f);
+        s.path.setMalus(MobPathKind::DamagingInNeighbor, 16.0f);
+        s.path.setMalus(MobPathKind::Fire, -1.0f);
+    });
+    set("villager", [&](MobSpecies& s) {
+        s.path.canOpenDoors = true;
+        animalFire(s);  // AbstractVillager
+    });
+    set("wandering_trader", animalFire);  // AbstractVillager
+    for (const char* id : {"piglin", "piglin_brute"}) {  // AbstractPiglin.applyOpenDoorsAbility + constructor malus
+        set(id, [&](MobSpecies& s) {
+            s.path.canOpenDoors = true;
+            s.path.setMalus(MobPathKind::FireInNeighbor, 16.0f);
+            s.path.setMalus(MobPathKind::Fire, -1.0f);
+        });
+    }
+    set("vindicator", [](MobSpecies& s) { s.path.canOpenDoors = true; });  // finalizeSpawn: setCanOpenDoors(true)
+    set("drowned", [&](MobSpecies& s) {
+        s.path.amphibious = true;  // AmphibiousPathNavigation
+        s.path.setMalus(MobPathKind::Water, 0.0f);
+    });
+    set("wither_skeleton", malus(MobPathKind::Lava, 8.0f));
+    set("zombified_piglin", malus(MobPathKind::Lava, 8.0f));
+    set("enderman", malus(MobPathKind::Water, -1.0f));
+    set("blaze", [&](MobSpecies& s) {
+        s.path.setMalus(MobPathKind::Water, -1.0f);
+        s.path.setMalus(MobPathKind::Lava, 8.0f);
+        s.path.setMalus(MobPathKind::FireInNeighbor, 0.0f);
+        s.path.setMalus(MobPathKind::Fire, 0.0f);
+    });
+    set("ravager", malus(MobPathKind::Leaves, 0.0f));
+    set("breeze", [&](MobSpecies& s) {
+        s.path.setMalus(MobPathKind::OnTopOfDropDown, -1.0f);
+        s.path.setMalus(MobPathKind::Fire, -1.0f);
+    });
+    set("creaking", [&](MobSpecies& s) {  // setTransient(pos)
+        s.path.setMalus(MobPathKind::Damaging, 8.0f);
+        s.path.setMalus(MobPathKind::PowderSnow, 8.0f);
+        s.path.setMalus(MobPathKind::Lava, 8.0f);
+        s.path.setMalus(MobPathKind::Fire, 0.0f);
+        s.path.setMalus(MobPathKind::FireInNeighbor, 0.0f);
+    });
+    set("warden", [&](MobSpecies& s) {
+        s.path.setMalus(MobPathKind::UnpassableRail, 0.0f);
+        s.path.setMalus(MobPathKind::Damaging, 8.0f);
+        s.path.setMalus(MobPathKind::PowderSnow, 8.0f);
+        s.path.setMalus(MobPathKind::Lava, 8.0f);
+        s.path.setMalus(MobPathKind::Fire, 0.0f);
+        s.path.setMalus(MobPathKind::FireInNeighbor, 0.0f);
+    });
+    set("allay", [](MobSpecies& s) { s.path.canOpenDoors = false; });  // FlyingPathNavigation (canFloat true from list above)
+    set("wither", [](MobSpecies& s) { s.path.canOpenDoors = false; });
+    // Water creatures (AgeableWaterCreature / WaterAnimal / Guardian constructors): WATER 0.
+    for (const char* id : {"guardian", "elder_guardian", "squid", "glow_squid", "dolphin", "cod", "salmon", "pufferfish", "tropical_fish", "tadpole"}) {
+        set(id, malus(MobPathKind::Water, 0.0f));
+    }
+    return table;
+}
+
+const std::vector<MobSpecies>& makeSpecies() {
+    static const std::vector<MobSpecies> table = buildSpeciesTable();
     return table;
 }
 
@@ -190,6 +348,28 @@ const MobSpecies* mobSpecies(const std::string& id) {
     return nullptr;
 }
 const std::vector<MobSpecies>& allMobSpecies() { return makeSpecies(); }
+
+MobPathOptions mobSpeciesPathOptions(const MobSpecies& species, bool onFireOrInWater) {
+    MobPathOptions o;
+    const MobSpeciesPath& p = species.path;
+    o.canFloat = p.canFloat;
+    o.canOpenDoors = p.canOpenDoors;
+    o.canPassDoors = p.canPassDoors;
+    o.canWalkOverFences = p.canWalkOverFences;
+    o.amphibious = p.amphibious;
+    o.frog = p.frog;
+    o.prefersShallowSwimming = p.prefersShallowSwimming;
+    o.canStandOnFluid = p.canStandOnFluid;
+    o.reachRange = 1;
+    o.maxDistance = std::max(species.follow, species.requiredPathLength);  // PathNavigation.getMaxPathLength: max(FOLLOW_RANGE, requiredPathLength)
+    o.maxUpStep = 0.6f;
+    for (int i = 0; i < kMobPathKindCount; ++i) {
+        if ((p.malusMask & (1u << i)) != 0) o.setMalus(static_cast<MobPathKind>(i), p.malus[static_cast<std::size_t>(i)]);
+    }
+    // Sniffer.onPathfindingStart sets WATER 0 while on fire or in water; onPathfindingDone restores -1.
+    if (p.snifferWater) o.setMalus(MobPathKind::Water, onFireOrInWater ? 0.0f : -1.0f);
+    return o;
+}
 
 // MobBucketItem's own pairs (the item a fish is carried in) and their way back.
 namespace {
@@ -592,7 +772,7 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
     if (byPlayer && knockback > 0.0f && (kind == "guardian" || kind == "elder_guardian") && std::abs(fromX - playerAt_[0]) < 0.6 && std::abs(fromZ - playerAt_[1]) < 0.6 && host_.hurtPlayer) {
         host_.hurtPlayer(2.0f, m->x, m->z, 0.0f);
     }
-    knockback *= kind == "ravager" ? 0.25f : kind == "zoglin" ? 0.4f : kind == "warden" ? 0.0f : 1.0f;  // (KNOCKBACK_RESISTANCE)
+    knockback *= 1.0f - meleeKnockbackResistance(kind);  // (KNOCKBACK_RESISTANCE)
     if (knockback > 0.0f && !dragon) push(id, knockback, fromX - m->x, fromZ - m->z);  // (pushed away from where the blow came from; the dragon keeps its course)
     const bool hostile = m->species->kind != MobKind::Passive;
     const std::string base = std::string("entity.") + m->species->id + ".";
@@ -1026,77 +1206,537 @@ struct MobBrain final : MobActs {
         return lineClear(level, m.x, m.eyeY(), m.z, in.player[0], in.playerEyeY, in.player[2]);
     }
 
+    struct TempPos {
+        double x = 0.0, y = 0.0, z = 0.0;
+    };
+
+    [[nodiscard]] bool isVillager() const { return std::string_view(sp().id) == "villager"; }
+    [[nodiscard]] bool isWanderingTrader() const { return std::string_view(sp().id) == "wandering_trader"; }
+
+    // NodeEvaluator flags and malus map of the species' 26.4.1 navigation: species constructors/createNavigation install them, and the
+    // Sniffer's onPathfindingStart/Done toggles WATER 0 while burning or in water (else -1). PathFinder budget uses FOLLOW_RANGE.
+    [[nodiscard]] MobPathOptions pathOptions() const {
+        MobPathOptions options = mobSpeciesPathOptions(sp(), m.burn > 0 || m.inWater);
+        options.maxVisitedNodesMultiplier = m.maxVisitedNodesMultiplier;
+        return options;
+    }
+
+    // GroundPathNavigation.createPath(BlockPos, reachRange): an unloaded goal chunk yields null, then findSurfacePosition runs unless
+    // canPathToTargetsBelowSurface was set (TransportItemsBetweenContainers). PathNavigation's own y guard is checked by the callers.
+    [[nodiscard]] std::optional<std::array<int, 3>> createPathTarget(const std::array<int, 3>& goal) const {
+        if (!level.isLoaded(goal[0], goal[2])) return std::nullopt;
+        if (m.canPathToTargetsBelowSurface) return goal;
+        return mobPathAdjustGoal(level, goal);
+    }
+
+    // GroundPathNavigation.getSurfaceY: a floating mob in water starts from the top of the water column it is in (up to sixteen blocks), else floor(y + 0.5).
+    [[nodiscard]] int surfaceY() const {
+        if (m.inWater && pathOptions().canFloat) {
+            int y = fl(m.y);
+            const BlockRegistry& reg = blockRegistry();
+            int guard = 0;
+            while (reg.state(level.block(fl(m.x), y, fl(m.z))).has(kStateWater)) {
+                ++y;
+                if (++guard > 16) return fl(m.y);
+            }
+            return y;
+        }
+        return fl(m.y + 0.5);
+    }
+
+    // AmphibiousPathNavigation.getTempMobPos is Entity.getY(0.5): the middle of the body, wherever it is. GroundPathNavigation uses the surface Y.
+    [[nodiscard]] TempPos tempPos() const {
+        if (sp().path.amphibious) return {m.x, m.y + static_cast<double>(m.height) * 0.5, m.z};
+        return {m.x, static_cast<double>(surfaceY()), m.z};
+    }
+
+    // GroundPathNavigation.canUpdatePath: on the ground, in a liquid, or riding. AmphibiousPathNavigation overrides it to always true.
+    [[nodiscard]] bool canUpdatePath() const {
+        if (sp().path.amphibious) return true;
+        return m.onGround || m.inWater || m.inLava || m.vehicle != 0;
+    }
+
+    void resetStuckTimeout() {
+        m.timeoutCachedNode = {0, 0, 0};
+        m.timeoutTimer = 0;
+        m.timeoutLimit = 0.0;
+        m.navStuck = false;
+    }
+
+    void resetStuckCheck() {
+        const TempPos pos = tempPos();
+        m.lastStuckCheck = m.navTick;
+        m.lastStuckCheckX = pos.x;
+        m.lastStuckCheckY = pos.y;
+        m.lastStuckCheckZ = pos.z;
+    }
+
+    // PathNavigation.stop: only the path goes; the doors a villager opened stay in its close list.
     void stop() override {
         m.moveSpeed = 0.0f;
         m.path.clear();
-    }
-
-    // A path was found: the walk starts from here, and the stuck check starts counting from here too.
-    void takePath(std::vector<std::array<int, 3>> path, const std::array<int, 3>& goal) {
-        m.path = std::move(path);
+        m.pathKinds.clear();
         m.pathIndex = 0;
-        m.pathGoal = goal;
-        m.stuckCheckTimer = 0;
-        m.stuckCheckX = m.x;
-        m.stuckCheckZ = m.z;
     }
 
-    // Walks towards a cell with a path, found again now and then (a path takes some time to make: only a few are made each tick).
-    void walkTo(double tx, double ty, double tz, float speed) override {
-        const std::array<int, 3> goal{fl(tx), fl(ty), fl(tz)};
-        const double goalMoved = std::abs(goal[0] - m.pathGoal[0]) + std::abs(goal[1] - m.pathGoal[1]) + std::abs(goal[2] - m.pathGoal[2]);
-        const bool done = m.pathIndex >= m.path.size();
-        if (--m.repathTimer <= 0 || (done && goalMoved > 0) || goalMoved > 3) {
-            if (mobs.pathBudget_ > 0) {
-                --mobs.pathBudget_;
-                takePath(findMobPath(level, {fl(m.x), fl(m.y + 0.05), fl(m.z)}, goal, m.width, m.height, mobPathBudget(sp()), false), goal);
-                m.repathTimer = 10 + mobs.randomInt(10);
-            } else {
-                m.repathTimer = 1;
-            }
-        }
-        follow(speed);
-        // Nothing left of the path but the goal is close: straight at it.
-        if (m.pathIndex >= m.path.size() && std::abs(tx - m.x) + std::abs(tz - m.z) < 3.0) {
-            const double ddx = tx - m.x, ddz = tz - m.z;
-            if (ddx * ddx + ddz * ddz > 0.04) {
-                m.moveSpeed = speed;
-                turnBody(yawTo(ddx, ddz), 22.0f);
-                if (m.horizontalCollision && m.onGround) m.wantsJump = true;
+    // PathNavigation.trimPath: a path node inside a cauldron climbs onto its rim, and so does the node after it if it was not higher already.
+    void trimPath() {
+        const BlockRegistry& reg = blockRegistry();
+        for (std::size_t i = 0; i < m.path.size(); ++i) {
+            const auto node = m.path[i];
+            const std::string& name = reg.type(level.block(node[0], node[1], node[2])).name;
+            if (name != "cauldron" && name != "water_cauldron" && name != "lava_cauldron" && name != "powder_snow_cauldron") continue;
+            m.path[i][1] = node[1] + 1;
+            if (i + 1 < m.path.size() && node[1] >= m.path[i + 1][1]) {
+                m.path[i + 1][1] = node[1] + 1;
             }
         }
     }
 
-    void follow(float speed) {
-        // PathNavigation.doStuckDetection: every five seconds, a mob that has not got a block and a half away from where it was has its path thrown away and thinks again
-        // (it is pushing against something the path did not know about).
-        if (++m.stuckCheckTimer > 100) {
-            const double sx = m.x - m.stuckCheckX, sz = m.z - m.stuckCheckZ;
-            m.stuckCheckTimer = 0;
-            m.stuckCheckX = m.x;
-            m.stuckCheckZ = m.z;
-            if (sx * sx + sz * sz < 2.25) {
-                stop();
-                m.repathTimer = 0;
-                return;
-            }
-        }
-        while (m.pathIndex < m.path.size()) {
-            const auto& node = m.path[m.pathIndex];
-            const double nx = node[0] + 0.5, nz = node[2] + 0.5;
-            const double ddx = nx - m.x, ddz = nz - m.z;
-            if (ddx * ddx + ddz * ddz < 0.25 && std::abs(node[1] - m.y) < 1.1) {
-                ++m.pathIndex;
+    [[nodiscard]] MobPathKind pathKindAt(std::size_t i) const {
+        return i < m.pathKinds.size() ? m.pathKinds[i] : MobPathKind::Walkable;
+    }
+
+    static bool canCutCorner(MobPathKind k) { return k != MobPathKind::FireInNeighbor && k != MobPathKind::DamagingInNeighbor && k != MobPathKind::WalkableDoor; }
+
+    // A segment against one block's collision box (world space): true when it meets the box at all, endpoints included.
+    static bool segmentHitsBox(const double p[3], const double delta[3], const Aabb& box, int bx, int by, int bz) {
+        const double lo[3] = {bx + box.minX, by + box.minY, bz + box.minZ};
+        const double hi[3] = {bx + box.maxX, by + box.maxY, bz + box.maxZ};
+        double t0 = 0.0, t1 = 1.0;
+        for (int a = 0; a < 3; ++a) {
+            if (std::abs(delta[a]) < 1.0e-12) {
+                if (p[a] < lo[a] || p[a] > hi[a]) return false;
                 continue;
             }
-            m.moveSpeed = speed;
-            // Smooth vanilla BodyRotationControl turning (~22 deg/tick instead of instant 90-deg robotic snaps).
-            turnBody(yawTo(ddx, ddz), 22.0f);
-            // Jump when a wall stops it, or when the next cell is a block higher and it is nearly there (a mob climbs one block; a step of 0.6 needs no jump).
-            const bool stepUp = node[1] > m.y + 0.5;
-            if (m.onGround && (m.horizontalCollision || (stepUp && ddx * ddx + ddz * ddz < 2.25))) m.wantsJump = true;
+            double u0 = (lo[a] - p[a]) / delta[a], u1 = (hi[a] - p[a]) / delta[a];
+            if (u0 > u1) std::swap(u0, u1);
+            t0 = std::max(t0, u0);
+            t1 = std::min(t1, u1);
+            if (t0 > t1) return false;
+        }
+        return true;
+    }
+
+    // PathNavigation.isClearForMovementBetween with Block.COLLIDER and Fluid.NONE: true when no block collision shape lies on the segment.
+    [[nodiscard]] bool clearColliderSegment(const TempPos& from, const TempPos& to) const {
+        double delta[3] = {to.x - from.x, to.y - from.y, to.z - from.z};
+        const double length = std::sqrt(delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]);
+        if (length < 1.0e-12) return true;
+        const double p[3] = {from.x, from.y, from.z};
+        const double dir[3] = {delta[0] / length, delta[1] / length, delta[2] / length};
+        int cell[3] = {fl(from.x), fl(from.y), fl(from.z)};
+        int step[3];
+        double tMax[3], tDelta[3];
+        for (int a = 0; a < 3; ++a) {
+            step[a] = dir[a] > 0.0 ? 1 : dir[a] < 0.0 ? -1 : 0;
+            if (step[a] == 0) {
+                tMax[a] = std::numeric_limits<double>::infinity();
+                tDelta[a] = std::numeric_limits<double>::infinity();
+            } else {
+                const double boundary = step[a] > 0 ? cell[a] + 1 : cell[a];
+                tMax[a] = (boundary - p[a]) / dir[a];
+                tDelta[a] = std::abs(1.0 / dir[a]);
+            }
+        }
+        double travelled = 0.0;
+        std::vector<Aabb> boxes;
+        while (travelled <= length) {
+            if (cell[1] >= kMinY && cell[1] < kMaxY) {
+                const Block block = level.block(cell[0], cell[1], cell[2]);
+                const VoxelShape shape = collisionShapes().shape(block);
+                if (!shape.empty()) {
+                    boxes.clear();
+                    shape.boxes(boxes);
+                    for (const Aabb& box : boxes) {
+                        if (segmentHitsBox(p, delta, box, cell[0], cell[1], cell[2])) return false;
+                    }
+                }
+            }
+            int axis = 0;
+            if (tMax[1] < tMax[axis]) axis = 1;
+            if (tMax[2] < tMax[axis]) axis = 2;
+            if (tMax[axis] == std::numeric_limits<double>::infinity()) break;
+            travelled = tMax[axis];
+            if (travelled > length) break;
+            cell[axis] += step[axis];
+            tMax[axis] += tDelta[axis];
+        }
+        return true;
+    }
+
+    // AmphibiousPathNavigation.canMoveDirectly: in a liquid, a collider-clear segment from the mob to the next node's entity position.
+    [[nodiscard]] bool canMoveDirectly(const TempPos& start, const TempPos& stop) const {
+        if (!sp().path.amphibious) return false;
+        if (!m.inWater && !m.inLava) return false;  // (Entity.isInLiquid)
+        const TempPos to{stop.x, stop.y + static_cast<double>(m.height) * 0.5, stop.z};
+        return clearColliderSegment(start, to);
+    }
+
+    // PathNavigation.shouldTargetNextNodeInDirection: the amphibious direct segment wins if clear; otherwise the next-vs-next2 dot rule.
+    [[nodiscard]] bool shouldTargetNextNodeInDirection(const TempPos& pos) const {
+        if (m.pathIndex + 1 >= m.path.size()) return false;
+        const auto& next = m.path[m.pathIndex];
+        const auto& next2 = m.path[m.pathIndex + 1];
+        const double cx = next[0] + 0.5, cy = static_cast<double>(next[1]), cz = next[2] + 0.5;
+        const double ax = cx - pos.x, ay = cy - pos.y, az = cz - pos.z;
+        const double d = ax * ax + ay * ay + az * az;
+        if (d >= 4.0) return false;  // (closerThan(center, 2.0))
+        const int offset = static_cast<int>(m.width + 1.0f);
+        const TempPos nextEntity{static_cast<double>(next[0]) + static_cast<double>(offset) * 0.5, cy,
+                                 static_cast<double>(next[2]) + static_cast<double>(offset) * 0.5};
+        if (canMoveDirectly(pos, nextEntity)) return true;
+        const double bx = next2[0] + 0.5 - pos.x, by = static_cast<double>(next2[1]) - pos.y, bz = next2[2] + 0.5 - pos.z;
+        const double e = bx * bx + by * by + bz * bz;
+        if (!(e < d || d < 0.5)) return false;
+        // (Vec3.normalize: a vector shorter than 1.0E-5f (9.999999747378752E-6) becomes ZERO; dot(ZERO, anything) is 0.)
+        const double la = std::sqrt(d), lb = std::sqrt(e);
+        constexpr double kNormalizeMin = 1.0e-5f;
+        const double nax = la < kNormalizeMin ? 0.0 : ax / la, nay = la < kNormalizeMin ? 0.0 : ay / la, naz = la < kNormalizeMin ? 0.0 : az / la;
+        const double nbx = lb < kNormalizeMin ? 0.0 : bx / lb, nby = lb < kNormalizeMin ? 0.0 : by / lb, nbz = lb < kNormalizeMin ? 0.0 : bz / lb;
+        return nbx * nax + nby * nay + nbz * naz < 0.0;
+    }
+
+    // PathNavigation.doStuckDetection: every hundred ticks the mob must have got a quarter of its speed's square times a hundred away from where it was, in three
+    // dimensions; and a path that spends three times its expected travel time on the same node is thrown away.
+    void doStuckDetection(const TempPos& pos) {
+        if (m.navTick - m.lastStuckCheck > 100) {
+            const float sp = m.speedValue();
+            const float f = sp >= 1.0f ? sp : sp * sp;
+            const float g = f * 100.0f * 0.25f;
+            const double dx = pos.x - m.lastStuckCheckX, dy = pos.y - m.lastStuckCheckY, dz = pos.z - m.lastStuckCheckZ;
+            if (dx * dx + dy * dy + dz * dz < static_cast<double>(g) * static_cast<double>(g)) {
+                m.navStuck = true;
+                stop();
+            } else {
+                m.navStuck = false;
+            }
+            m.lastStuckCheck = m.navTick;
+            m.lastStuckCheckX = pos.x;
+            m.lastStuckCheckY = pos.y;
+            m.lastStuckCheckZ = pos.z;
+        }
+        if (m.path.empty() || m.pathIndex >= m.path.size()) return;
+        const auto& node = m.path[m.pathIndex];
+        const long long now = in.gameTime;
+        if (m.timeoutCachedNode == node) {
+            m.timeoutTimer += now - m.lastTimeoutCheck;
+        } else {
+            m.timeoutCachedNode = node;
+            const double dx = pos.x - (node[0] + 0.5), dy = pos.y - node[1], dz = pos.z - (node[2] + 0.5);
+            const double dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+            const float sp = m.speedValue();
+            m.timeoutLimit = sp > 0.0f ? dist / static_cast<double>(sp) * 20.0 : 0.0;
+        }
+        if (m.timeoutLimit > 0.0 && static_cast<double>(m.timeoutTimer) > m.timeoutLimit * 3.0) {
+            resetStuckTimeout();
+            stop();
+        }
+        m.lastTimeoutCheck = now;
+    }
+
+    [[nodiscard]] double groundY(const TempPos& pos) const {
+        if (sp().path.amphibious) return pos.y;  // AmphibiousPathNavigation.getGroundY: the target itself
+        const int bx = fl(pos.x), by = fl(pos.y), bz = fl(pos.z);
+        const Block below = level.block(bx, by - 1, bz);
+        if (blockRegistry().state(below).has(kStateAir)) return pos.y;
+        // WalkNodeEvaluator.getFloorLevel(level, pos): the top of the block below's collision shape.
+        const VoxelShape shape = collisionShapes().shape(below);
+        if (shape.empty()) return static_cast<double>(by - 1);
+        return static_cast<double>(by - 1) + shape.bounds().maxY;
+    }
+
+    // PathNavigation.followThePath: one node advance at most, then the path's own stuck checks.
+    void followThePath(const TempPos& pos) {
+        const float waypoint = m.width > 0.75f ? m.width / 2.0f : 0.75f - m.width / 2.0f;
+        const auto node = m.path[m.pathIndex];
+        const double dx = std::abs(m.x - (node[0] + 0.5)), dy = std::abs(m.y - node[1]), dz = std::abs(m.z - (node[2] + 0.5));
+        const bool reached = dx < static_cast<double>(waypoint) && dz < static_cast<double>(waypoint) && dy < 1.0;
+        if (reached || (canCutCorner(pathKindAt(m.pathIndex)) && shouldTargetNextNodeInDirection(pos))) {
+            ++m.pathIndex;
+            resetStuckCheck();
+        }
+        doStuckDetection(pos);
+    }
+
+    // ---- villager doors: InteractWithDoor (brain/behavior/InteractWithDoor.java) ----
+    static bool woodenDoorForInteraction(std::string_view name) {
+        if (name.size() < 5 || name.compare(name.size() - 5, 5, "_door") != 0) return false;
+        return mobDoorOpensByHand(name);  // 26.4.1 mob_interactable_doors: wooden/copper families, never iron or gold
+    }
+
+    static std::string doorSound(std::string_view name, bool open) {
+        std::string_view family = "wooden";
+        if (name.find("iron") != std::string_view::npos) family = "iron";
+        else if (name.find("copper") != std::string_view::npos) family = "copper";
+        else if (name.rfind("bamboo", 0) == 0) family = "bamboo_wood";
+        else if (name.rfind("cherry", 0) == 0) family = "cherry_wood";
+        else if (name.rfind("crimson", 0) == 0 || name.rfind("warped", 0) == 0) family = "nether_wood";
+        return "block." + std::string(family) + "_door." + (open ? "open" : "close");
+    }
+
+    // DoorBlock.setOpen: both halves, open flag set, powered cleared, and the wooden door sound.
+    void setDoorOpen(int x, int y, int z, bool open) {
+        const BlockRegistry& reg = blockRegistry();
+        const Block b = level.block(x, y, z);
+        const std::string& name = reg.type(b).name;
+        if (!woodenDoorForInteraction(name)) return;
+        if ((reg.get(b, "open") == "true") == open) return;
+        const auto apply = [&](Block from) { return reg.with(reg.with(from, "open", open ? "true" : "false"), "powered", "false"); };
+        setBlock(x, y, z, apply(b));
+        const int oy = reg.get(b, "half") == "lower" ? y + 1 : y - 1;
+        const Block other = level.block(x, oy, z);
+        if (reg.state(other).block == reg.state(b).block) setBlock(x, oy, z, apply(other));
+        const std::string snd = doorSound(name, open);
+        sound(snd.c_str(), 1.0f, 0.9f + random() * 0.1f);
+    }
+
+    [[nodiscard]] bool otherMobComingThroughDoor(const std::array<int, 3>& door) const {
+        const double cx = door[0] + 0.5, cy = door[1] + 0.5, cz = door[2] + 0.5;
+        for (const Mob& other : mobs.mobs_) {
+            if (&other == &m || other.dead() || other.species != m.species) continue;
+            const double dx = cx - other.x, dy = cy - other.y, dz = cz - other.z;
+            if (dx * dx + dy * dy + dz * dz >= 4.0) continue;
+            if (other.path.empty() || other.pathIndex >= other.path.size() || other.pathIndex == 0) continue;
+            const auto& prev = other.path[other.pathIndex - 1];
+            const auto& next = other.path[other.pathIndex];
+            if (prev == door || next == door) return true;
+        }
+        return false;
+    }
+
+    void closeDoorsPassedThrough(const std::array<int, 3>* prev, const std::array<int, 3>* next) {
+        const BlockRegistry& reg = blockRegistry();
+        for (std::size_t i = 0; i < m.doorsToClose.size();) {
+            const auto door = m.doorsToClose[i];
+            if ((prev != nullptr && *prev == door) || (next != nullptr && *next == door)) {
+                ++i;
+                continue;
+            }
+            const double dx = door[0] + 0.5 - m.x, dy = door[1] + 0.5 - m.y, dz = door[2] + 0.5 - m.z;
+            if (dx * dx + dy * dy + dz * dz >= 9.0) {  // (too far away: more than three blocks from its center)
+                m.doorsToClose.erase(m.doorsToClose.begin() + static_cast<std::ptrdiff_t>(i));
+                continue;
+            }
+            const Block b = level.block(door[0], door[1], door[2]);
+            if (!woodenDoorForInteraction(reg.type(b).name) || reg.get(b, "open") != "true" || otherMobComingThroughDoor(door)) {
+                m.doorsToClose.erase(m.doorsToClose.begin() + static_cast<std::ptrdiff_t>(i));
+                continue;
+            }
+            setDoorOpen(door[0], door[1], door[2], false);
+            m.doorsToClose.erase(m.doorsToClose.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+    }
+
+    void rememberDoor(const std::array<int, 3>& door) {
+        if (std::find(m.doorsToClose.begin(), m.doorsToClose.end(), door) == m.doorsToClose.end()) m.doorsToClose.push_back(door);
+    }
+
+    // InteractWithDoor: on reaching a path node (after the first), a mob whose NodeEvaluator.canOpenDoors is set opens an
+    // interactable door (wooden or copper family) at the previous or next node and remembers it; then close the remembered
+    // doors it has passed and is no longer using, unless another mob of its kind is walking through it.
+    void interactWithDoor() {
+        if (!pathOptions().canOpenDoors) return;
+        if (m.path.empty() || m.pathIndex == 0 || m.pathIndex >= m.path.size()) return;
+        const auto& prevNode = m.path[m.pathIndex - 1];
+        const auto& nextNode = m.path[m.pathIndex];
+        if (m.hasLastDoorNode && m.lastDoorNode == nextNode) {
+            m.doorCooldown = 20;
+        } else if (--m.doorCooldown > 0) {
             return;
         }
+        m.lastDoorNode = nextNode;
+        m.hasLastDoorNode = true;
+        const BlockRegistry& reg = blockRegistry();
+        const auto consider = [&](const std::array<int, 3>& node) {
+            const Block b = level.block(node[0], node[1], node[2]);
+            if (!woodenDoorForInteraction(reg.type(b).name)) return;
+            if (reg.get(b, "open") != "true") setDoorOpen(node[0], node[1], node[2], true);
+            rememberDoor(node);
+        };
+        consider(prevNode);
+        consider(nextNode);
+        closeDoorsPassedThrough(&prevNode, &nextNode);
+    }
+
+    [[nodiscard]] bool pathActive() const { return !m.path.empty() && m.pathIndex < m.path.size(); }
+
+    // PathNavigation.shouldRecomputePath(BlockPos): a changed block within the remaining path's node-count radius of the midpoint between
+    // the mob and the path's end node asks for the path to be rebuilt (while no recompute is already delayed).
+    [[nodiscard]] bool shouldRecomputePath(const std::array<int, 3>& pos) const {
+        if (m.hasDelayedRecomputation) return false;
+        if (m.path.empty() || m.pathIndex >= m.path.size()) return false;
+        const auto& target = m.path.back();
+        const double mx = (static_cast<double>(target[0]) + m.x) / 2.0;
+        const double my = (static_cast<double>(target[1]) + m.y) / 2.0;
+        const double mz = (static_cast<double>(target[2]) + m.z) / 2.0;
+        const double dx = (static_cast<double>(pos[0]) + 0.5) - mx;
+        const double dy = (static_cast<double>(pos[1]) + 0.5) - my;
+        const double dz = (static_cast<double>(pos[2]) + 0.5) - mz;
+        const double distance = static_cast<double>(m.path.size() - m.pathIndex);
+        return dx * dx + dy * dy + dz * dz < distance * distance;
+    }
+
+    // PathNavigation.recomputePath: at most every 21 ticks, rebuild the path towards the retained targetPos/reachRange; otherwise mark the
+    // recomputation as delayed for the next tick (tick() retries while the flag is set). Without a targetPos (a path placed by moveTo(Path)
+    // never sets one) nothing is rebuilt and the flag is left as it was. The old path is dropped even when the new search fails.
+    void recomputePath() {
+        const long long now = in.gameTime;
+        if (now - m.timeLastRecompute > 20 && canUpdatePath()) {
+            if (m.hasTargetPos) {
+                m.path.clear();
+                m.pathKinds.clear();
+                m.pathIndex = 0;
+                if (m.y >= static_cast<double>(kMinY)) {
+                    MobPathOptions opts = pathOptions();
+                    opts.reachRange = m.reachRange;
+                    MobPathResult found;
+                    if (const auto adjusted = createPathTarget(m.pathGoal)) {
+                        found = findMobPathFrom(level, m.x, m.y, m.z, m.onGround, m.inWater, m.width, m.height, *adjusted, mobPathBudget(sp()), opts);
+                    }
+                    if (!found.cells.empty()) {
+                        m.path = std::move(found.cells);
+                        m.pathKinds = std::move(found.kinds);
+                        m.pathGoal = found.target;
+                        resetStuckTimeout();
+                    }
+                }
+                m.timeLastRecompute = now;
+                m.hasDelayedRecomputation = false;
+            }
+        } else {
+            m.hasDelayedRecomputation = true;
+        }
+    }
+
+    // PathNavigation.tick: advance the walked path by one node (or in the air, when the next node lies below), then steer at the next node's center.
+    void follow() {
+        if (m.navFollowedTick == m.navTick) return;
+        m.navFollowedTick = m.navTick;
+        if (m.hasDelayedRecomputation) recomputePath();
+        if (!pathActive()) return;
+        const TempPos pos = tempPos();
+        if (canUpdatePath()) {
+            interactWithDoor();
+            if (!pathActive()) return;
+            followThePath(pos);
+        } else {
+            const auto& node = m.path[m.pathIndex];
+            const int offset = static_cast<int>(m.width + 1.0f);
+            const TempPos next{static_cast<double>(node[0]) + static_cast<double>(offset) * 0.5, static_cast<double>(node[1]),
+                               static_cast<double>(node[2]) + static_cast<double>(offset) * 0.5};
+            if (pos.y > next.y && !m.onGround && fl(pos.x) == fl(next.x) && fl(pos.z) == fl(next.z)) {
+                ++m.pathIndex;
+                resetStuckCheck();
+            }
+        }
+        if (!pathActive()) return;
+        const auto& node = m.path[m.pathIndex];
+        const int offset = static_cast<int>(m.width + 1.0f);
+        const TempPos next{static_cast<double>(node[0]) + static_cast<double>(offset) * 0.5, static_cast<double>(node[1]),
+                           static_cast<double>(node[2]) + static_cast<double>(offset) * 0.5};
+        m.moveSpeed = m.navSpeed;  // (MoveControl.setWantedPosition gets the stored speedModifier)
+        const double ddx = next.x - m.x, ddz = next.z - m.z;
+        if (ddx * ddx + ddz * ddz > 1.0e-8) turnBody(yawTo(ddx, ddz), 90.0f);
+        (void)groundY(next);  // (the ground height the game feeds its MoveControl; Falcon's walking code only needs the horizontal cell)
+        // MoveControl / JumpControl: jump when a wall stops it, or when the next cell is higher and it is nearly there.
+        const bool stepUp = node[1] > m.y + 0.5;
+        if (m.onGround && (m.horizontalCollision || (stepUp && ddx * ddx + ddz * ddz < 2.25))) m.wantsJump = true;
+    }
+
+    // PathNavigation.moveTo(Path, speed): the active path receives the new speed modifier and, only when its nodes changed, a fresh stuck-check origin.
+    bool resumePath(float speed, bool pathChanged) {
+        if (!pathActive()) return false;
+        trimPath();
+        if (!pathActive()) return false;
+        m.navSpeed = speed;
+        if (pathChanged) resetStuckCheck();
+        return true;
+    }
+
+    // PathNavigation.createPath's new-path branch followed by moveTo(Path, speed): keep every node PathFinder returned, starting at the start cell
+    // (index 0). moveTo(Path) compares node coordinates only (Path.sameAs): when the new path walks the same cells as the stored one, the old Path
+    // object stays in place (nextNodeIndex, target, node kinds), and if it is already done moveTo returns false without touching the speed.
+    bool installPath(MobPathResult&& found, float speed, int reachRange) {
+        if (found.cells.empty()) return false;
+        const bool pathChanged = found.cells != m.path;
+        m.pathGoal = found.target;  // (createPath stores the target it was asked for before moveTo is called)
+        m.hasTargetPos = true;
+        m.reachRange = reachRange;
+        resetStuckTimeout();  // (createPath's resetTimeout runs whenever a path has a target)
+        if (pathChanged) {
+            m.path = std::move(found.cells);
+            m.pathKinds = std::move(found.kinds);
+            m.pathIndex = 0;
+        } else if (m.pathIndex >= m.path.size()) {
+            return false;  // (isDone on the unchanged Path object)
+        }
+        return resumePath(speed, pathChanged);
+    }
+
+    // PathNavigation.moveTo(double,double,double,double) -> createPath(BlockPos, 1): a dry goal is moved above the floor, the active path is reused while
+    // its target is the same, and a null path (airborne, unloaded chunk, no route) clears the current one.
+    void walkTo(double tx, double ty, double tz, float speed) override {
+        if (m.y < static_cast<double>(kMinY)) {  // PathNavigation.createPath: mob below the build floor returns null
+            stop();
+            return;
+        }
+        if (!canUpdatePath()) {  // createPath returns null when the navigator cannot update (GroundPathNavigation.canUpdatePath)
+            stop();
+            return;
+        }
+        const auto adjusted = createPathTarget({fl(tx), fl(ty), fl(tz)});
+        if (!adjusted) {
+            stop();
+            return;
+        }
+        if (pathActive() && m.hasTargetPos && m.pathGoal == *adjusted) {
+            if (resumePath(speed, false)) follow();
+            return;
+        }
+        MobPathResult found = findMobPathFrom(level, m.x, m.y, m.z, m.onGround, m.inWater, m.width, m.height, *adjusted, mobPathBudget(sp()), pathOptions());
+        if (found.cells.empty()) {  // moveTo(null, speed) drops the path
+            stop();
+            return;
+        }
+        if (!installPath(std::move(found), speed, 1)) return;  // (the new path is empty once trimmed: it is done, nothing to follow)
+        follow();
+    }
+
+    // PathNavigation.moveTo(Entity, speed) -> createPath(Entity, 1): the target is the entity's block cell below its surface, and a null path (airborne,
+    // unloaded chunk, no route) leaves the existing path and speed alone instead of clearing them — the navigation keeps ticking along what it had.
+    bool walkToEntity(double tx, double ty, double tz, float speed, int reachRange = 1) override {
+        if (m.y < static_cast<double>(kMinY)) {  // PathNavigation.createPath: mob below the build floor returns null
+            follow();
+            return false;
+        }
+        if (!canUpdatePath()) {
+            follow();
+            return false;
+        }
+        const auto adjusted = createPathTarget({fl(tx), fl(ty), fl(tz)});
+        if (!adjusted) {
+            follow();
+            return false;
+        }
+        if (pathActive() && m.hasTargetPos && m.pathGoal == *adjusted) {
+            const bool ready = resumePath(speed, false);
+            follow();
+            return ready;
+        }
+        MobPathOptions options = pathOptions();
+        options.reachRange = reachRange;
+        MobPathResult found = findMobPathFrom(level, m.x, m.y, m.z, m.onGround, m.inWater, m.width, m.height, *adjusted, mobPathBudget(sp()), options);
+        if (found.cells.empty()) {  // createPath returned null: PathNavigation.moveTo(Entity) does not touch the old path
+            follow();
+            return false;
+        }
+        if (!installPath(std::move(found), speed, reachRange)) {  // moveTo(path, speed) is false when the new path is already done
+            follow();
+            return false;
+        }
+        follow();
+        return true;
     }
 
     void turnBody(float target, float maxStep) override {
@@ -1117,6 +1757,92 @@ struct MobBrain final : MobActs {
         m.headPitch *= 0.8f;
     }
 
+    // MeleeAttackGoal, from its 26.3 bytecode: canUse checks at most once every 20 ticks (COOLDOWN_BETWEEN_CAN_USE_CHECKS) and asks
+    // navigation.createPath(target, 0) — starting when that path exists or the target is already inside the attack box. start() calls
+    // navigation.moveTo(path, speed) and zeroes both timers. tick() looks at the target's eyes (30°, 30°), counts the repath timer down
+    // and, while the target is in sight (or followingTargetEvenIfNotSeen), recalculates at zero: it skips 5 % of recalculations when the
+    // target has not moved a block from the last pathed spot, otherwise sets 4 + rand(7) ticks, +10 past 32 blocks, +5 past 16, +15 when
+    // moveTo fails (adjustedTickDelay leaves it unchanged: requiresUpdateEveryTick is true). Then it counts the attack timer down and
+    // strikes when that is zero, the target is in the attack box and in sight; the caller resets the timer to 20. canContinueToUse fails
+    // when the navigation is done (with followingTargetEvenIfNotSeen false): the goal stops, navigation and all, and the caller drops
+    // its target, as stop() sets the mob's target to null for anything but a creative or spectating player.
+    bool meleeGoal(double tx, double ty, double tz, double eyeY, double tw, double th, int targetMob, bool visible, bool followEvenIfNotSeen, float speed, bool& attack) override {
+        attack = false;
+        if (m.meleeRunning && m.meleeTargetMob != targetMob) {  // (another target: the old goal stops first)
+            stop();
+            m.meleeRunning = false;
+        }
+        // Mob.isWithinMeleeAttackRange: getAttackBoundingBox() = own bounding box inflated by DEFAULT_ATTACK_REACH = sqrt(2.04F) - 0.6F
+        // horizontally (nothing vertically), intersecting the target's box.
+        const auto inRange = [&] {
+            constexpr double kDefaultAttackReach = 0.8283;  // sqrt(2.04) - 0.6
+            const double reach = (static_cast<double>(m.width) + tw) * 0.5 + kDefaultAttackReach;
+            return std::abs(tx - m.x) < reach && std::abs(tz - m.z) < reach && ty < m.y + static_cast<double>(m.height) && ty + th > m.y;
+        };
+        if (!m.meleeRunning) {
+            if (m.age - m.meleeLastCanUse < 20) return false;  // canUse's COOLDOWN_BETWEEN_CAN_USE_CHECKS
+            m.meleeLastCanUse = m.age;
+            bool hasPath = false;
+            bool existing = false;
+            if (m.y >= static_cast<double>(kMinY) && canUpdatePath()) {  // createPath is null below the floor, when the navigator cannot update, and for an unloaded goal chunk
+                const auto adjusted = createPathTarget({fl(tx), fl(ty), fl(tz)});
+                if (adjusted) {
+                    if (pathActive() && m.hasTargetPos && m.pathGoal == *adjusted) {  // createPath reuses only a live path whose stored targetPos matches
+                        hasPath = true;
+                        existing = true;
+                    } else {
+                        MobPathOptions options = pathOptions();
+                        options.reachRange = 0;  // (MeleeAttackGoal: navigation.createPath(target, 0))
+                        MobPathResult found = findMobPathFrom(level, m.x, m.y, m.z, m.onGround, m.inWater, m.width, m.height, *adjusted, mobPathBudget(sp()), options);
+                        if (!found.cells.empty()) hasPath = installPath(std::move(found), speed, 0);
+                    }
+                }
+            }
+            if (!hasPath && !inRange()) return false;  // canUse: no path and not within reach
+            // start(): navigation.moveTo(path, speed); setAggressive(true); ticksUntilNextPathRecalculation = 0; ticksUntilNextAttack = 0
+            if (hasPath && existing) hasPath = resumePath(speed, false);
+            if (hasPath) follow();  // (tick(): path timer 0, but the goal's own tick starts on the next tick)
+            else stop();                 // (moveTo(null, speed) or a done path: the navigation is left without a live path)
+            m.meleeRunning = true;
+            m.meleeTargetMob = targetMob;
+            m.meleePathTimer = 0;
+            m.attackCooldown = 0;
+            return true;
+        }
+        // canContinueToUse: the target is alive (the caller's business); followingTargetEvenIfNotSeen false needs a live navigation.
+        if (!followEvenIfNotSeen && !pathActive()) {
+            stop();
+            m.meleeRunning = false;
+            return false;
+        }
+        lookAt(tx, eyeY, tz);
+        m.meleePathTimer = std::max(m.meleePathTimer - 1, 0);
+        if ((followEvenIfNotSeen || visible) && m.meleePathTimer <= 0) {
+            const double px = tx - m.meleePathedX, py = ty - m.meleePathedY, pz = tz - m.meleePathedZ;
+            const bool unchanged = (m.meleePathedX != 0.0 || m.meleePathedY != 0.0 || m.meleePathedZ != 0.0) && px * px + py * py + pz * pz < 1.0 && random() < 0.05f;
+            if (!unchanged) {
+                m.meleePathedX = tx;
+                m.meleePathedY = ty;
+                m.meleePathedZ = tz;
+                int timer = 4 + randomInt(7);
+                const double ox = tx - m.x, oy = ty - m.y, oz = tz - m.z;
+                const double targetDistSq = ox * ox + oy * oy + oz * oz;  // (mob.distanceToSqr(target), not the player's)
+                if (targetDistSq > 1024.0) timer += 10;
+                else if (targetDistSq > 256.0) timer += 5;
+                if (!walkToEntity(tx, ty, tz, speed, 0)) timer += 15;  // (MeleeAttackGoal: navigation.moveTo(target, 0, speed))
+                m.meleePathTimer = timer;  // (adjustedTickDelay(ticks): requiresUpdateEveryTick() is true, so it stays as it is)
+            }
+        }
+        m.attackCooldown = std::max(m.attackCooldown - 1, 0);
+        if (m.attackCooldown <= 0 && inRange() && visible) attack = true;
+        follow();  // (PathNavigation.tick runs every tick, goal or no goal; a repeat after walkToEntity above is skipped)
+        return true;
+    }
+    void resetAttackCooldown() override { m.attackCooldown = 20; }
+    [[nodiscard]] bool canSeeMob(const Mob& other) const override {
+        return lineClear(level, m.x, m.eyeY(), m.z, other.x, other.eyeY(), other.z);
+    }
+
     // ---- the animals (world/breeding.hpp): Animal's love, FollowParentGoal and FollowOwnerGoal ----
     // True when one of them moved the mob, so that the stroll stays out of the way. A tamed one that was told to sit does not move at all, whatever
     // else it would like to do.
@@ -1126,9 +1852,21 @@ struct MobBrain final : MobActs {
             lookAhead();
             return true;
         }
-        if (m.trader) return m.love > 0 && seekPartner();  // (VillagerMakeLove)
+        if (m.trader) {  // (VillagerMakeLove, which runs only for a villager)
+            if (m.love <= 0) {
+                m.breedPartner = 0;
+                m.breedLoveTime = 0;
+                return false;
+            }
+            return seekPartner();
+        }
         if (animalRule(sp().id) == nullptr) return false;
-        if (m.love > 0) return seekPartner();
+        if (m.love <= 0) {  // (BreedGoal.canContinueToUse fails once the love has run out: stop clears partner and loveTime)
+            m.breedPartner = 0;
+            m.breedLoveTime = 0;
+        } else {
+            return seekPartner();
+        }
         if (tempted()) return true;
         if (m.baby()) return followParent();
         if (m.tamed && !isHorseKind(sp().id)) return followOwner();  // (a tamed horse stays where it was left)
@@ -1152,19 +1890,19 @@ struct MobBrain final : MobActs {
         if (!wanted) return false;
         lookAt(in.player[0], in.playerEyeY, in.player[2]);
         if (distSq > 6.25) {
-            walkTo(in.player[0], in.player[1], in.player[2], 1.2f);
+            walkToEntity(in.player[0], in.player[1], in.player[2], 1.2f);
         } else {
             stop();
         }
         return true;
     }
 
-    // Animal.getBreedingPartner (what BreedGoal asks for): the nearest of its kind that is in love too, within eight blocks. At a block and a half the
-    // two make their baby; further off it walks to it, turning as it goes.
-    bool seekPartner() {
+    // BreedGoal.getFreePartner: the nearest of its kind that it can mate with and that is not running in a panic, within eight blocks.
+    // PARTNER_TARGETING is non-combat, range 8.0, ignoring line of sight: distanceToSqr <= 64.0, measured from the mob's feet.
+    Mob* freePartner() {
         Mob* partner = nullptr;
         const double reach = kAnimalLoveRange * kAnimalLoveRange;
-        double best = reach;
+        double best = std::numeric_limits<double>::max();
         for (Mob& other : mobs.mobs_) {
             if (&other == &m || other.dead()) continue;
             if (isHorseKind(sp().id)) {  // Horse.canMate: a horse and a donkey too, and only tamed, unhurt ones
@@ -1173,24 +1911,43 @@ struct MobBrain final : MobActs {
                 continue;
             }
             if (!animalCanMate(m.growingAge, m.love, other.growingAge, other.love)) continue;
-            if (std::abs(other.y - m.y) > 4.0) continue;
-            const double ddx = other.x - m.x, ddz = other.z - m.z;
-            const double d2 = ddx * ddx + ddz * ddz;
-            if (d2 < best) {
-                best = d2;
-                partner = &other;
-            }
+            if (other.panic > 0) continue;  // (PathfinderMob.isPanicking)
+            const double ddx = other.x - m.x, ddy = other.y - m.y, ddz = other.z - m.z;
+            const double d2 = ddx * ddx + ddy * ddy + ddz * ddz;
+            if (d2 > reach || d2 >= best) continue;
+            best = d2;
+            partner = &other;
         }
-        if (partner == nullptr) return false;  // (in love on its own: it wanders until one of its kind comes along)
-        if (best > kAnimalBreedDistance * kAnimalBreedDistance) {
-            walkTo(partner->x, partner->y, partner->z, 1.0f);
+        return partner;
+    }
+
+    // BreedGoal (Animal, 1.0; VillagerMakeLove walks at its SPEED_MODIFIER of 0.5): while the animal is in love, it claims the nearest free
+    // partner, walks to it with entity-target navigation (which leaves the path alone while it is airborne), looks at it, and counts its ticks;
+    // at adjustedTickDelay(60) = 30 ticks, within three blocks (distanceToSqr < 9.0), the two breed. canContinueToUse holds while the partner is
+    // alive, in love, loveTime < 60 and not panicking; stop() clears partner and loveTime. Starting the goal is the tick it finds a partner, and
+    // its first tick comes on the following tick, as GoalSelector.tick starts a goal without ticking it.
+    bool seekPartner() {
+        const auto continueToUse = [this](const Mob* p) {
+            return p != nullptr && !p->dead() && p->love > 0 && m.breedLoveTime < kAnimalBreedLoveTicks && p->panic <= 0;
+        };
+        Mob* partner = m.breedPartner != 0 ? mobs.find(m.breedPartner) : nullptr;
+        if (!continueToUse(partner)) {  // the running goal (if any) stops: partner = null, loveTime = 0
+            m.breedPartner = 0;
+            m.breedLoveTime = 0;
+            if (m.love <= 0) return false;  // (canUse: the animal must be in love)
+            partner = freePartner();
+            if (partner == nullptr) return false;
+            m.breedPartner = partner->id;  // start() — no tick yet
             return true;
         }
-        m.moveSpeed = 0.0f;
-        m.path.clear();
-        turnBody(yawTo(partner->x - m.x, partner->z - m.z), 30.0f);
-        lookAt(partner->x, partner->y + static_cast<double>(partner->height) * 0.5, partner->z);
-        mobs.breed(m, *partner);  // (the baby is made once every mob has thought: see Mobs::finishBirths)
+        lookAt(partner->x, partner->eyeY(), partner->z);
+        walkToEntity(partner->x, partner->y, partner->z, m.trader ? 0.5f : 1.0f);
+        if (++m.breedLoveTime >= kAnimalBreedLoveTicks / 2) {
+            const double ddx = partner->x - m.x, ddy = partner->y - m.y, ddz = partner->z - m.z;
+            if (ddx * ddx + ddy * ddy + ddz * ddz < kAnimalBreedDistance * kAnimalBreedDistance) {
+                mobs.breed(m, *partner);  // (the baby is made once every mob has thought: see Mobs::finishBirths)
+            }
+        }
         return true;
     }
 
@@ -1211,7 +1968,7 @@ struct MobBrain final : MobActs {
         }
         if (parent == nullptr) return false;
         if (best < 9.0) return false;  // (near enough: it can look about on its own)
-        walkTo(parent->x, parent->y, parent->z, 1.0f);
+        walkToEntity(parent->x, parent->y, parent->z, 1.0f);  // (FollowParentGoal: navigation.moveTo(parent, speedModifier))
         return true;
     }
 
@@ -1227,7 +1984,7 @@ struct MobBrain final : MobActs {
         }
         m.teleportTimer = 0;
         if (distSq > kAnimalFollowOwner * kAnimalFollowOwner) {
-            walkTo(in.player[0], in.player[1], in.player[2], 1.0f);
+            walkToEntity(in.player[0], in.player[1], in.player[2], 1.0f);  // (FollowOwnerGoal: navigation.moveTo(owner, speedModifier))
             return true;
         }
         if (distSq < 25.0) lookAt(in.player[0], in.playerEyeY, in.player[2]);
@@ -1235,6 +1992,19 @@ struct MobBrain final : MobActs {
     }
 
     // ---- passive ----
+    // The speed modifier of a passive creature's random stroll and of its panic. The animals' RandomStrollGoal walks at 1.0 and their PanicGoal at 1.4, but the two villagers
+    // do not use those goals: a villager's brain hands every package 0.5 (VillagerGoalPackages), so it strolls at 0.5 (VillageBoundRandomStroll.create(f)) and runs from
+    // danger at 0.75 (the panic package's f * 1.5); a wandering trader strolls at 0.35 (WaterAvoidingRandomStrollGoal(this, 0.35)) and runs at 0.5 (PanicGoal(this, 0.5)
+    // and its AvoidEntityGoals at 0.5). With the square of the movement speed attribute (Mob.setSpeed makes the forward input the speed too) the villager's rounds are
+    // 2.7 blocks a second and its panic 6.1, while the trader's are 2.6 and 5.3.
+    float strollSpeed() const {
+        const std::string_view id = sp().id;
+        return id == "villager" ? 0.5f : id == "wandering_trader" ? 0.35f : 1.0f;
+    }
+    float panicSpeed() const {
+        const std::string_view id = sp().id;
+        return id == "villager" ? 0.75f : id == "wandering_trader" ? 0.5f : 1.4f;
+    }
     void passive() {
         if (m.sitting) {  // (a tamed animal that was told to sit stays where it is)
             stop();
@@ -1245,28 +2015,20 @@ struct MobBrain final : MobActs {
             --m.panic;
             if (m.pathIndex >= m.path.size()) {  // away: a point five to seven blocks off in a random direction
                 const double a = static_cast<double>(mobs.random()) * 2.0 * kPi, r = 5.0 + static_cast<double>(mobs.random()) * 3.0;
-                walkTo(m.x + std::cos(a) * r, m.y, m.z + std::sin(a) * r, 1.4f);
+                walkTo(m.x + std::cos(a) * r, m.y, m.z + std::sin(a) * r, panicSpeed());
             } else {
-                follow(1.4f);
+                follow();
             }
             lookAhead();
             return;
         }
         if (animalGoals()) return;
         if (m.pathIndex < m.path.size()) {
-            follow(1.0f);
-            if (++m.stuckTimer > 100) stop();
-        } else {
-            m.stuckTimer = 0;
-            // RandomStrollGoal: now and then one random place within ten blocks.
-            if (mobs.randomInt(120) == 0 && mobs.pathBudget_ > 0) {
-                const int tx = fl(m.x) + mobs.randomInt(21) - 10, tz = fl(m.z) + mobs.randomInt(21) - 10;
-                if (level.isLoaded(tx, tz)) {
-                    --mobs.pathBudget_;
-                    const std::array<int, 3> goal{tx, fl(m.y), tz};
-                    takePath(findMobPath(level, {fl(m.x), fl(m.y + 0.05), fl(m.z)}, goal, m.width, m.height, mobPathBudget(sp()), false), goal);
-                }
-            }
+            follow();
+        } else if (mobs.randomInt(120) == 0) {
+            // RandomStrollGoal / VillageBoundRandomStroll: now and then one random place within ten blocks, walked at the species' stroll speed.
+            const int tx = fl(m.x) + mobs.randomInt(21) - 10, tz = fl(m.z) + mobs.randomInt(21) - 10;
+            if (level.isLoaded(tx, tz)) walkTo(tx, m.y, tz, strollSpeed());
         }
         if (distSq < 36.0 && in.playerTargetable && mobs.randomInt(50) < 3) m.flyTimer = 40;  // LookAtPlayerGoal: it looks for two seconds
         if (m.flyTimer > 0) {
@@ -1323,7 +2085,7 @@ struct MobBrain final : MobActs {
     // Llama's RangedAttackGoal: it closes to where it can see, spits after two seconds and lets the matter drop (Llama.didSpit).
     void spitter(double dist) {
         const bool sees = canSeePlayer();
-        if (dist > 20.0 || !sees) walkTo(in.player[0], in.player[1], in.player[2], 1.25f);
+        if (dist > 20.0 || !sees) walkToEntity(in.player[0], in.player[1], in.player[2], 1.25f);
         else stop();
         if (m.shootCooldown <= 0) m.shootCooldown = 40;
         if (--m.shootCooldown > 0 || dist > 20.0 || !sees) return;
@@ -1342,7 +2104,7 @@ struct MobBrain final : MobActs {
     // DrownedTridentAttackGoal: a drowned holding a trident keeps within ten blocks and throws it every two seconds, and never strikes with it.
     void thrower(double dist) {
         const bool sees = canSeePlayer();
-        if (dist > 10.0 || !sees) walkTo(in.player[0], in.player[1], in.player[2], 1.0f);
+        if (dist > 10.0 || !sees) walkToEntity(in.player[0], in.player[1], in.player[2], 1.0f);
         else {
             stop();
             turnBody(yawTo(dx, dz), 30.0f);
@@ -1373,25 +2135,40 @@ struct MobBrain final : MobActs {
         if (m.angry > 0) --m.angry;
         if (m.target == 0) {
             if (has(kMobCreeper)) m.fuseDir = -1;
+            if (m.meleeRunning) {  // (MeleeAttackGoal.stop: the goal is no longer running, so its navigation stops)
+                stop();
+                m.meleeRunning = false;
+            }
             if (animalGoals()) return;  // (a wolf or a llama in love, a tamed one that sits: it does not wander)
             wander();
             return;
         }
-        lookAt(in.player[0], in.playerEyeY, in.player[2]);
         const double dist = std::sqrt(distSq);
-        if (has(kMobCreeper)) return creeper(dist);
-        if (has(kMobArcher)) return archer(dist);
-        if (has(kMobFireballs)) return;  // (the flying brains steer themselves)
-        if (has(kMobFangs)) caster(dist);
-        if (std::string_view(sp().id) == "llama") return spitter(dist);
-        if (std::string_view(sp().id) == "drowned" && !m.equipment[kMobHand].isEmpty() && m.equipment[kMobHand].type().name == "trident") return thrower(dist);
-        // Melee: along a path to the player, and a blow when it is near enough (MeleeAttackGoal). What it holds adds to the blow: the weapon's own
-        // attack damage, as the game's ATTACK_DAMAGE attribute adds the item's modifier to the mob's base.
-        walkTo(in.player[0], in.player[1], in.player[2], 1.0f);
-        if (m.attackCooldown > 0) --m.attackCooldown;
-        const double reach = static_cast<double>(m.width) * 2.0;
-        if (distSq <= reach * reach + static_cast<double>(in.playerWidth) && std::abs(dy) < 1.6 && m.attackCooldown <= 0) {
-            m.attackCooldown = 20;
+        const auto face = [&] { lookAt(in.player[0], in.playerEyeY, in.player[2]); };
+        if (has(kMobCreeper)) { face(); return creeper(dist); }
+        if (has(kMobArcher)) { face(); return archer(dist); }
+        if (has(kMobFireballs)) { face(); return; }  // (the flying brains steer themselves)
+        if (has(kMobFangs)) { face(); caster(dist); }
+        if (std::string_view(sp().id) == "llama") { face(); return spitter(dist); }
+        if (std::string_view(sp().id) == "drowned" && !m.equipment[kMobHand].isEmpty() && m.equipment[kMobHand].type().name == "trident") { face(); return thrower(dist); }
+        // Melee: MeleeAttackGoal (ZombieAttackGoal and the rest), followingTargetEvenIfNotSeen false. What it holds adds to the blow: the
+        // weapon's own attack damage, as the game's ATTACK_DAMAGE attribute adds the item's modifier to the mob's base. When the goal is not
+        // running the lower-priority goals would have the tick (RandomStrollGoal and the look goals), so it wanders instead.
+        bool attack = false;
+        const bool melee = meleeGoal(in.player[0], in.player[1], in.player[2], in.playerEyeY, static_cast<double>(in.playerWidth), static_cast<double>(in.playerHeight), 0,
+                                     canSeePlayer(), false, 1.0f, attack);
+        if (!melee) {
+            if (has(kMobLeaps) && m.onGround && dist > 2.0 && dist < 4.0 && std::abs(dy) < 1.5 && mobs.randomInt(10) == 0) {  // LeapAtTargetGoal
+                m.vx += dx / dist * 0.4 + m.vx * 0.2;
+                m.vz += dz / dist * 0.4 + m.vz * 0.2;
+                m.vy = 0.4;
+            }
+            if (has(kMobTeleports)) enderman(dist);
+            wander();
+            return;
+        }
+        if (attack) {
+            resetAttackCooldown();
             const ItemStack& held = m.equipment[kMobHand];
             const float weapon = held.isEmpty() ? 0.0f : held.type().attackDamageBonus;
             // (HoglinBase.throwTarget: a hoglin's blow throws far harder than a fist.)
@@ -1448,18 +2225,10 @@ struct MobBrain final : MobActs {
             }
         }
         if (m.pathIndex < m.path.size()) {
-            follow(m.burn > 0 ? 1.15f : 0.8f);
-            if (++m.stuckTimer > 100) stop();
-        } else {
-            m.stuckTimer = 0;
-            if (mobs.randomInt(100) == 0 && mobs.pathBudget_ > 0) {  // (RandomStrollGoal, at 0.8)
-                const int tx = fl(m.x) + mobs.randomInt(21) - 10, tz = fl(m.z) + mobs.randomInt(21) - 10;
-                if (level.isLoaded(tx, tz)) {
-                    --mobs.pathBudget_;
-                    const std::array<int, 3> goal{tx, fl(m.y), tz};
-                    takePath(findMobPath(level, {fl(m.x), fl(m.y + 0.05), fl(m.z)}, goal, m.width, m.height, mobPathBudget(sp()), false), goal);
-                }
-            }
+            follow();
+        } else if (mobs.randomInt(120) == 0) {  // (RandomStrollGoal, at 0.8)
+            const int tx = fl(m.x) + mobs.randomInt(21) - 10, tz = fl(m.z) + mobs.randomInt(21) - 10;
+            if (level.isLoaded(tx, tz)) walkTo(tx, m.y, tz, 0.8f);
         }
         // LookAtPlayerGoal (works in Creative too, matching vanilla) & calm vanilla RandomLookAroundGoal when idle.
         if (distSq < 64.0 && mobs.randomInt(60) < 2) m.flyTimer = 45;
@@ -1505,30 +2274,24 @@ struct MobBrain final : MobActs {
         const int before = m.fuseDir;
         m.fuseDir = swell ? 1 : -1;
         if (swell) {
-            m.moveSpeed = 0.0f;
-            m.path.clear();
-            turnBody(yawTo(dx, dz), 15.0f);
+            stop();  // (Swell.Goal holds MOVE: the navigation is stopped while it swells)
             if (before < 0 && mobs.host_.sound) mobs.host_.sound("entity.creeper.primed", m.x, m.y, m.z, 1.0f, 0.5f, true);
         } else {
-            walkTo(in.player[0], in.player[1], in.player[2], 1.0f);
+            walkToEntity(in.player[0], in.player[1], in.player[2], 1.0f);
         }
     }
 
     void archer(double dist) {
         const bool sees = canSeePlayer();
         if (dist > 14.0 || !sees) {
-            walkTo(in.player[0], in.player[1], in.player[2], 1.0f);
-            if (!sees || dist > 16.0) m.stateTicks = 0;  // bow lowered while target is lost
+            walkToEntity(in.player[0], in.player[1], in.player[2], 1.0f);
         } else {
-            m.path.clear();
-            // Vanilla RangedBowAttackGoal: strafe sideways around the target (and back away when close) while facing the player.
-            const float aimYaw = yawTo(dx, dz);
-            const bool strafeLeft = ((m.age / 40 + m.id) & 1) == 0;
-            const float strafeOffset = dist < 4.5 ? 140.0f : (dist > 11.0 ? 45.0f : 90.0f);
-            m.moveSpeed = 0.55f;
-            turnBody(aimYaw + (strafeLeft ? strafeOffset : -strafeOffset), 20.0f);
-            if (m.horizontalCollision && m.onGround) m.wantsJump = true;
-            lookAt(in.player[0], in.playerEyeY, in.player[2]);
+            stop();
+            turnBody(yawTo(dx, dz), 30.0f);
+            if (dist < 5.0 && m.onGround) {  // too close: back off
+                m.moveSpeed = 0.6f;
+                m.yaw = yawTo(-dx, -dz);
+            }
         }
         if (m.shootCooldown > 0) --m.shootCooldown;
         if (sees && dist < 15.0) {
@@ -1987,6 +2750,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
     m.headYawO = m.headYaw;
     m.headPitchO = m.headPitch;
     ++m.age;
+    ++m.navTick;  // (PathNavigation.tick: once for every mob, whatever its goals ask of it)
     if (m.hurtTime > 0) --m.hurtTime;
     if (m.invulnerable > 0) --m.invulnerable;
     if (!m.effects.empty() && !m.dead()) {
@@ -2613,7 +3377,7 @@ void Mobs::tickShots(const MobTick& in) {
                              p.y < in.player[1] + static_cast<double>(in.playerHeight) + 0.3;
             if (met && host_.hurtPlayer) host_.hurtPlayer(scaleForDifficulty(p.damage, in.difficulty), p.x - p.vx, p.z - p.vz, 1.2f);
             if (met || hitBlock) {
-                if (host_.particle) host_.particle("gust_emitter_small", p.x, p.y, p.z, 0.0, 0.0, 0.0);
+                if (host_.particle) host_.particle("gust_emitter_small", p.x, p.y, p.z, 1.0, 0.0, 0.0);
                 if (host_.sound) host_.sound("entity.breeze.wind_burst", p.x, p.y, p.z, 1.0f, 1.0f, true);
                 p.age = 100000;
             }
@@ -2839,9 +3603,10 @@ void Mobs::tickShots(const MobTick& in) {
 
 void Mobs::tick(const MobTick& in) {
     if (in.level == nullptr) return;
+    level_ = in.level;
+    gameTime_ = in.gameTime;
     if (kitDifficultyOverride() < 0) kitDifficulty_ = in.difficulty;  // (a mob spawned between ticks is equipped at the world's difficulty)
     ++tickCount_;
-    pathBudget_ = 3;
     playerAt_ = {in.player[0], in.player[2]};
     openTestPack(in);
     for (Mob& m : mobs_) m.jockeyed = false;
@@ -2919,6 +3684,47 @@ void Mobs::tick(const MobTick& in) {
     }
     naturalSpawning(in);
     populateChunks(in);
+}
+
+// ServerLevel.sendBlockUpdated: when a block's collision shape changed, every mob whose active path runs near that block re-plans
+// (PathNavigation.shouldRecomputePath, then recomputePath). The list is collected first, as the game does, so recomputing one path
+// cannot disturb the sweep over the others.
+void Mobs::blockUpdated(int x, int y, int z, Block before, Block after) {
+    if (level_ == nullptr) return;
+    const VoxelShape shapeBefore = collisionShapes().shape(before);
+    const VoxelShape shapeAfter = collisionShapes().shape(after);
+    if (shapeBefore.empty() && shapeAfter.empty()) return;
+    std::vector<Aabb> boxesBefore, boxesAfter;
+    if (!shapeBefore.empty()) shapeBefore.boxes(boxesBefore);
+    if (!shapeAfter.empty()) shapeAfter.boxes(boxesAfter);
+    if (boxesBefore.size() == boxesAfter.size()) {
+        bool same = true;
+        for (std::size_t i = 0; i < boxesBefore.size(); ++i) {
+            const Aabb& a = boxesBefore[i];
+            const Aabb& b = boxesAfter[i];
+            if (a.minX != b.minX || a.minY != b.minY || a.minZ != b.minZ || a.maxX != b.maxX || a.maxY != b.maxY || a.maxZ != b.maxZ) {
+                same = false;
+                break;
+            }
+        }
+        if (same) return;  // (Shapes.joinIsNotEmpty with NOT_SAME: an unchanged collision shape is no news to the navigators)
+    }
+    MobTick navTick;
+    navTick.level = level_;
+    navTick.gameTime = gameTime_;
+    const std::array<int, 3> pos{x, y, z};
+    std::vector<int> affected;
+    for (const Mob& m : mobs_) {
+        if (m.dead()) continue;
+        MobBrain brain(*this, const_cast<Mob&>(m), navTick);  // (only the navigation geometry is read)
+        if (brain.shouldRecomputePath(pos)) affected.push_back(m.id);
+    }
+    for (const int id : affected) {
+        if (Mob* m = find(id)) {
+            MobBrain brain(*this, *m, navTick);
+            brain.recomputePath();
+        }
+    }
 }
 
 bool mobTakesLead(const MobSpecies& species) {
