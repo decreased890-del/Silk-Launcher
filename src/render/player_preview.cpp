@@ -195,7 +195,32 @@ std::unique_ptr<PlayerPreview> PlayerPreview::create(const ResourceManager& reso
         return nullptr;
     }
     out->skin_ = std::move(*skin);
+    static constexpr const char* kPieces[4] = {"helmet", "chestplate", "leggings", "boots"};
+    for (std::size_t i = 0; i < 4; ++i) {  // (a game file without them only costs the armor)
+        std::string armorError;
+        if (auto wide = loadEntityModel(dir, std::string("minecraft:player#") + kPieces[i], armorError)) out->armorModels_[i] = std::move(*wide);
+        if (auto slim = loadEntityModel(dir, std::string("minecraft:player_slim#") + kPieces[i], armorError)) out->armorModelsSlim_[i] = std::move(*slim);
+    }
     return out;
+}
+
+const Image* PlayerPreview::armorImage(const std::string& layer, const std::string& material, bool dyeUndyed) const {
+    const std::string key = layer + "/" + material;
+    auto it = armorImages_.find(key);
+    if (it == armorImages_.end()) {
+        const auto bytes = resources_->readBytes(ResourceLocation("minecraft", "textures/entity/equipment/" + key + ".png"));
+        auto decoded = bytes ? decodePng(*bytes) : std::nullopt;
+        Image image = decoded ? std::move(*decoded) : Image{};
+        if (dyeUndyed) {  // undyed leather is 0xA06540
+            for (std::size_t i = 0; i + 3 < image.rgba.size(); i += 4) {
+                image.rgba[i] = static_cast<unsigned char>(image.rgba[i] * 0xA0 / 255);
+                image.rgba[i + 1] = static_cast<unsigned char>(image.rgba[i + 1] * 0x65 / 255);
+                image.rgba[i + 2] = static_cast<unsigned char>(image.rgba[i + 2] * 0x40 / 255);
+            }
+        }
+        it = armorImages_.emplace(key, std::move(image)).first;
+    }
+    return it->second.empty() ? nullptr : &it->second;
 }
 
 Image PlayerPreview::render(const View& view) const {
@@ -208,8 +233,11 @@ Image PlayerPreview::render(const View& view) const {
     // The follow-the-mouse numbers of InventoryScreen.extractEntityInInventoryFollowsMouse.
     const float cx = static_cast<float>(view.x0 + view.x1) / 2.0f;
     const float cy = static_cast<float>(view.y0 + view.y1) / 2.0f;
+    // EntityPortraitWidget.extractEntityInInventoryFollowsMouse: up and down is measured from the figure's eyes (1.62 up, the box's middle
+    // being at half its height plus the offset), not from the middle of the box.
+    const float eyeY = cy + (1.8f / 2.0f + view.offsetY - 1.62f) * view.scale;
     const float xAngle = std::atan((cx - view.mouseX) / 40.0f);
-    const float yAngle = std::atan((cy - view.mouseY) / 40.0f);
+    const float yAngle = std::atan((eyeY - view.mouseY) / 40.0f);
     const float degrees = kPi / 180.0f;
     const float bodyYawDegrees = 180.0f + xAngle * 20.0f;
     const float headYawDegrees = xAngle * 20.0f;       // the head's turn against the body (state.yRot)
@@ -243,6 +271,38 @@ Image PlayerPreview::render(const View& view) const {
     const float pixelsPerBlock = view.scale * static_cast<float>(gs);
     collect(model, Xf{}, toView, view.parts, (cx - static_cast<float>(view.x0)) * static_cast<float>(gs), (cy - static_cast<float>(view.y0)) * static_cast<float>(gs),
             pixelsPerBlock, faces);
+
+    // HumanoidArmorLayer: each worn piece's model in the figure's pose, with its material's picture.
+    const auto copyPose = [&model](const auto& self, EntityPart& part) -> void {
+        if (const EntityPart* posed = model.find(part.name)) {
+            part.offset = posed->offset;
+            part.rotation = posed->rotation;
+            part.scale = posed->scale;
+        }
+        for (EntityPart& child : part.children) self(self, child);
+    };
+    for (std::size_t slot = 0; slot < 4; ++slot) {
+        const std::string& item = view.armor[slot];
+        const std::size_t cut = item.rfind('_');
+        if (cut == std::string::npos) continue;
+        std::string material = item.substr(0, cut);
+        if (material == "golden") material = "gold";
+        if (material == "turtle") material = "turtle_scute";
+        const std::string layer = slot == 2 ? "humanoid_leggings" : "humanoid";
+        const Image* picture = armorImage(layer, material, material == "leather");
+        if (picture == nullptr) continue;
+        EntityPart worn = view.slim && hasSlim_ ? armorModelsSlim_[slot] : armorModels_[slot];
+        copyPose(copyPose, worn);
+        static constexpr std::array<bool, 7> kAll = {true, true, true, true, true, true, true};  // (armor's parts share the skin layers' names)
+        std::vector<Face> pieces;
+        collect(worn, Xf{}, toView, kAll, (cx - static_cast<float>(view.x0)) * static_cast<float>(gs), (cy - static_cast<float>(view.y0)) * static_cast<float>(gs), pixelsPerBlock, pieces);
+        const Image* overlay = material == "leather" ? armorImage(layer, "leather_overlay", false) : nullptr;
+        for (const Image* paint : {picture, overlay}) {
+            if (paint == nullptr) continue;
+            for (Face& face : pieces) face.picture = paint;
+            faces.insert(faces.end(), pieces.begin(), pieces.end());
+        }
+    }
 
     fill(image, faces, view.skin != nullptr && !view.skin->empty() ? *view.skin : skin_);
     return image;

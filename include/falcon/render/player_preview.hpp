@@ -32,6 +32,8 @@ public:
         // (minecraft:player_slim) because the sleeves are laid out differently in the picture.
         const Image* skin = nullptr;
         bool slim = false;
+        // What is worn: head, chest, legs, feet, as item names ("iron_helmet"); empty for nothing.
+        std::array<std::string, 4> armor{};
     };
 
     // Null (and `error`) when the model or the skin cannot be read.
@@ -57,6 +59,9 @@ private:
     EntityPart slimModel_;  // minecraft:player_slim#main (the same figure with 3-pixel arms)
     bool hasSlim_ = false;
     Image skin_;
+    EntityPart armorModels_[4], armorModelsSlim_[4];  // the worn layers; a missing one is left without polygons
+    mutable std::map<std::string, Image> armorImages_;
+    [[nodiscard]] const Image* armorImage(const std::string& layer, const std::string& material, bool dyeUndyed) const;
     const ResourceManager* resources_ = nullptr;
     std::filesystem::path dataDir_;
     std::map<std::string, std::optional<EntityPart>> mountModels_;  // read once, the first time a window wants them
