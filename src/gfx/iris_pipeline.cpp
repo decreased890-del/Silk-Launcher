@@ -18,6 +18,16 @@
 namespace falcon {
 namespace {
 
+// The kinds of value a Pass's uniform cache holds (the GLSL type of the uniform at a location).
+constexpr unsigned char kIrisUniformFloat = 1;
+constexpr unsigned char kIrisUniformInt = 2;
+constexpr unsigned char kIrisUniformVec2 = 3;
+constexpr unsigned char kIrisUniformVec3 = 4;
+constexpr unsigned char kIrisUniformVec4 = 5;
+constexpr unsigned char kIrisUniformIVec2 = 6;
+constexpr unsigned char kIrisUniformIVec3 = 7;
+constexpr unsigned char kIrisUniformMat4 = 8;
+
 // FALCON_GL_CHECK=1: report the first OpenGL error the pack's pipeline causes, with the stage it was seen at.
 void checkGl(const char* where) {
     if (std::getenv("FALCON_GL_CHECK") == nullptr) return;
@@ -358,6 +368,7 @@ void IrisPipeline::release() {
         *timing = {};
     }
     timingFrames_ = 0;
+    stateValues_.clear();
     for (Target& target : colortex_) {
         if (target.texture != 0) gl::DeleteTextures(1, &target.texture);
         if (target.altTexture != 0) gl::DeleteTextures(1, &target.altTexture);
@@ -393,6 +404,7 @@ void IrisPipeline::release() {
     sceneFbo_ = sceneDepth_ = opaqueDepthFbo_ = opaqueDepth_ = targetsFbo_ = compositeFbo_ = vertexShader_ = emptyVao_ = skyVao_ = skyVbo_ = 0;
     cloudVao_ = cloudVbo_ = 0;
     width_ = height_ = 0;
+    colortexGeneration_ = 1;
     error_.clear();
 }
 
@@ -413,6 +425,7 @@ void IrisPipeline::setFrame(const IrisFrame& frame) {
     previousProjection_ = frame_.projection;
     previousCamera_ = frame_.camera;
     frame_ = frame;
+    stateValues_ = irisStateValues(frame_, previousCamera_);
     written_ = 0;
     {  // centerDepthSmooth: the depth value the middle of the screen has, eased over about a second as Iris does
         const float d = std::max(frame.centerDistance, frame.nearPlane);
@@ -434,9 +447,9 @@ void IrisPipeline::setComputedValues(const std::vector<IrisComputedValue>& value
     computedNow_ = evaluateIrisVectors(computed_, frame_);
 }
 
-gl::GLint IrisPipeline::uniform(const Pass& pass, const std::string& name) const {
+gl::GLint IrisPipeline::uniform(const Pass& pass, std::string_view name) const {
     const auto it = pass.uniforms.find(name);
-    return it == pass.uniforms.end() ? -1 : it->second;
+    return it == pass.uniforms.end() ? -1 : it->second.location;
 }
 
 bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string& error, bool fullscreen, bool sprite, bool lod) {
@@ -531,7 +544,7 @@ bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string
         "gtexture", "textureAtlas", "texture", "tex", "lightmap", "normals", "specular",
         "gaux1", "gaux2", "gaux3", "gaux4", "gcolor", "gdepth", "gnormal",
         "composite", "gdepthtex", "shadow", "watershadow", "shadowcolor"};
-    for (const char* name : kSamplerNames) pass.uniforms[name] = gl::GetUniformLocation(pass.program, name);
+    for (const char* name : kSamplerNames) pass.uniforms[name].location = gl::GetUniformLocation(pass.program, name);
     for (const char* name : {"gbufferModelView", "gbufferModelViewInverse", "gbufferProjection", "gbufferProjectionInverse",
                              "gbufferPreviousModelView", "gbufferPreviousProjection", "shadowModelView", "shadowModelViewInverse",
                              "shadowProjection", "shadowProjectionInverse", "modelViewMatrix", "modelViewMatrixInverse",
@@ -548,9 +561,19 @@ bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string
                              "falconAtlasRows", "atlasSize", "falconAlphaRef", "fogStart", "fogEnd",
                              "irisFog.color", "irisFog.start", "irisFog.end", "irisFog.scale", "irisFog.density",
                              "falconLodCell", "falconLodPass", "falconLodFloor", "falconLodWaterId", "falconLodHole"}) {
-        pass.uniforms[name] = gl::GetUniformLocation(pass.program, name);
+        pass.uniforms[name].location = gl::GetUniformLocation(pass.program, name);
     }
-    for (const IrisStateValue& state : irisStateValues(IrisFrame{}, {})) pass.uniforms[state.name] = gl::GetUniformLocation(pass.program, state.name);
+    for (const IrisStateValue& state : irisStateValues(IrisFrame{}, {})) pass.uniforms[state.name].location = gl::GetUniformLocation(pass.program, state.name);
+    const auto locationOf = [&pass](const char* name) {
+        const auto it = pass.uniforms.find(name);
+        return it == pass.uniforms.end() ? -1 : it->second.location;
+    };
+    pass.chunkOffsetLocation = locationOf("chunkOffset");
+    pass.lodCellLocation = locationOf("falconLodCell");
+    pass.lodPassLocation = locationOf("falconLodPass");
+    pass.lodFloorLocation = locationOf("falconLodFloor");
+    pass.lodWaterIdLocation = locationOf("falconLodWaterId");
+    pass.lodHoleLocation = locationOf("falconLodHole");
     return true;
 }
 
@@ -1093,6 +1116,7 @@ void IrisPipeline::ensureTargets(int width, int height) {
     }
 
     gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
+    ++colortexGeneration_;  // (new colortex textures: every cached framebuffer attachment is stale)
     for (Pass* geometry : {&skybasic_, &skytextured_, &terrain_, &water_, &clouds_, &shadow_, &shadowWater_, &lodTerrain_, &lodWater_}) {
         if (geometry->fbo != 0) gl::DeleteFramebuffers(1, &geometry->fbo);
         geometry->fbo = 0;
@@ -1121,6 +1145,7 @@ void IrisPipeline::ensureFbo(Pass& pass) {
     }
     gl::DrawBuffers(static_cast<gl::GLsizei>(buffers.size()), buffers.data());
     if (pass.geometry) gl::FramebufferTexture2D(gl::FRAMEBUFFER, kDEPTH_STENCIL_ATTACHMENT, gl::TEXTURE_2D, sceneDepth_, 0);
+    pass.attachedGeneration = colortexGeneration_;
     // A pass that writes two buffers of different sizes (size.buffer.colortex0=0.5 next to colortex1)
     // has no complete framebuffer in OpenGL: say so once, the driver would only drop the draw.
     if (!fboErrorLogged_ && gl::CheckFramebufferStatus(gl::FRAMEBUFFER) != 0x8CD5) {  // FRAMEBUFFER_COMPLETE
@@ -1292,11 +1317,13 @@ void IrisPipeline::bindNamedTextures(Pass& pass, int unit) {
     for (const CustomTexture& ct : customTextures_) {
         if (kKnown.contains(ct.sampler)) continue;
         auto found = pass.uniforms.find(ct.sampler);
-        if (found == pass.uniforms.end()) found = pass.uniforms.emplace(ct.sampler, gl::GetUniformLocation(pass.program, ct.sampler.c_str())).first;
-        if (found->second < 0) continue;
+        if (found == pass.uniforms.end()) {
+            found = pass.uniforms.emplace(ct.sampler, IrisUniformValue{gl::GetUniformLocation(pass.program, ct.sampler.c_str())}).first;
+        }
+        if (found->second.location < 0) continue;
         const gl::GLuint texture = customTextureOf(pass.name, ct.sampler);
         if (texture == 0) continue;
-        gl::Uniform1i(found->second, unit);
+        gl::Uniform1i(found->second.location, unit);
         gl::ActiveTexture(static_cast<gl::GLenum>(kTEXTURE0 + static_cast<gl::GLenum>(unit)));
         gl::BindTexture(targetOf(texture), texture);
         ++unit;
@@ -1347,25 +1374,46 @@ void IrisPipeline::setUniforms(Pass& pass, const IrisFrame& frame, bool shadow) 
     // lens of its own), which setObjectView hands over; every other pass reads the frame's.
     const Matrix4f cameraView = objectViewSet_ ? objectView_ : (shadow ? shadowView_ : frame.view);
     const Matrix4f cameraProjection = objectViewSet_ ? objectProjection_ : (shadow ? shadowProjection_ : frame.projection);
-    const auto matrix = [&](const char* name, const Matrix4f& value) {
-        const gl::GLint location = uniform(pass, name);
-        if (location >= 0) gl::UniformMatrix4fv(location, 1, 0, value.m.data());
+    // Every uniform goes through the pass's cache: a program drawn again in the same frame (the next
+    // entity layer, the next LOD tile, the next entity) is only sent what actually changed.
+    const auto cached = [&pass](std::string_view name, unsigned char kind, const void* data, std::size_t bytes, const auto& set) {
+        const auto it = pass.uniforms.find(name);
+        if (it == pass.uniforms.end()) return;
+        IrisUniformValue& slot = it->second;
+        if (slot.location < 0) return;
+        if (slot.kind == kind && std::memcmp(slot.last, data, bytes) == 0) return;
+        slot.kind = kind;
+        std::memcpy(slot.last, data, bytes);
+        set(slot.location);
     };
-    const auto vec3 = [&](const char* name, float x, float y, float z) {
-        const gl::GLint location = uniform(pass, name);
-        if (location >= 0) gl::Uniform3f(location, x, y, z);
+    const auto matrix = [&](std::string_view name, const Matrix4f& value) {
+        cached(name, kIrisUniformMat4, value.m.data(), 16 * sizeof(float), [&value](gl::GLint location) { gl::UniformMatrix4fv(location, 1, 0, value.m.data()); });
     };
-    const auto vec4 = [&](const char* name, float x, float y, float z, float w) {
-        const gl::GLint location = uniform(pass, name);
-        if (location >= 0) gl::Uniform4f(location, x, y, z, w);
+    const auto vec3 = [&](std::string_view name, float x, float y, float z) {
+        const float value[3] = {x, y, z};
+        cached(name, kIrisUniformVec3, value, sizeof value, [&](gl::GLint location) { gl::Uniform3f(location, x, y, z); });
     };
-    const auto scalar = [&](const char* name, float value) {
-        const gl::GLint location = uniform(pass, name);
-        if (location >= 0) gl::Uniform1f(location, value);
+    const auto vec4 = [&](std::string_view name, float x, float y, float z, float w) {
+        const float value[4] = {x, y, z, w};
+        cached(name, kIrisUniformVec4, value, sizeof value, [&](gl::GLint location) { gl::Uniform4f(location, x, y, z, w); });
     };
-    const auto integer = [&](const char* name, int value) {
-        const gl::GLint location = uniform(pass, name);
-        if (location >= 0) gl::Uniform1i(location, value);
+    const auto vec2 = [&](std::string_view name, float x, float y) {
+        const float value[2] = {x, y};
+        cached(name, kIrisUniformVec2, value, sizeof value, [&](gl::GLint location) { gl::Uniform2f(location, x, y); });
+    };
+    const auto scalar = [&](std::string_view name, float value) {
+        cached(name, kIrisUniformFloat, &value, sizeof value, [&](gl::GLint location) { gl::Uniform1f(location, value); });
+    };
+    const auto integer = [&](std::string_view name, int value) {
+        cached(name, kIrisUniformInt, &value, sizeof value, [&](gl::GLint location) { gl::Uniform1i(location, value); });
+    };
+    const auto ivec2 = [&](std::string_view name, int x, int y) {
+        const int value[2] = {x, y};
+        cached(name, kIrisUniformIVec2, value, sizeof value, [&](gl::GLint location) { gl::Uniform2i(location, x, y); });
+    };
+    const auto ivec3 = [&](std::string_view name, int x, int y, int z) {
+        const int value[3] = {x, y, z};
+        cached(name, kIrisUniformIVec3, value, sizeof value, [&](gl::GLint location) { gl::Uniform3i(location, x, y, z); });
     };
 
     const Matrix4f viewInverse = objectViewSet_ ? objectViewInverse_ : (shadow ? shadowViewInverse_ : viewInverse_);
@@ -1396,7 +1444,7 @@ void IrisPipeline::setUniforms(Pass& pass, const IrisFrame& frame, bool shadow) 
     // came along with the player.
     const auto split = [&](const char* whole, const char* rest, const auto& at) {
         const float x = std::floor(at[0]), y = std::floor(at[1]), z = std::floor(at[2]);
-        if (const gl::GLint location = uniform(pass, whole); location >= 0) gl::Uniform3i(location, static_cast<int>(x), static_cast<int>(y), static_cast<int>(z));
+        ivec3(whole, static_cast<int>(x), static_cast<int>(y), static_cast<int>(z));
         vec3(rest, at[0] - x, at[1] - y, at[2] - z);
     };
     split("cameraPositionInt", "cameraPositionFract", frame.camera);
@@ -1422,7 +1470,7 @@ void IrisPipeline::setUniforms(Pass& pass, const IrisFrame& frame, bool shadow) 
     vec3("fogColor", frame.fogColor[0], frame.fogColor[1], frame.fogColor[2]);
     vec3("skyColor", frame.skyColor[0], frame.skyColor[1], frame.skyColor[2]);
 
-    for (const IrisStateValue& state : irisStateValues(frame, previousCamera_)) {
+    for (const IrisStateValue& state : stateValues_) {
         if (state.size == 3) vec3(state.name, state.value[0], state.value[1], state.value[2]);
         else if (state.integer) integer(state.name, static_cast<int>(state.value[0]));
         else scalar(state.name, state.value[0]);
@@ -1463,16 +1511,12 @@ void IrisPipeline::setUniforms(Pass& pass, const IrisFrame& frame, bool shadow) 
     scalar("darknessFactor", frame.darknessFactor);
     scalar("darknessLightFactor", frame.darknessLightFactor);
     scalar("centerDepthSmooth", centerDepth_ < 0.0f ? 1.0f : centerDepth_);
-    const gl::GLint texel = uniform(pass, "texelSize");
-    if (texel >= 0) gl::Uniform2f(texel, 1.0f / static_cast<float>(std::max(1, width_)), 1.0f / static_cast<float>(std::max(1, height_)));
+    vec2("texelSize", 1.0f / static_cast<float>(std::max(1, width_)), 1.0f / static_cast<float>(std::max(1, height_)));
     integer("frameCounter", frame.frameCounter);
     integer("isEyeInWater", frame.eyeInWater ? 1 : 0);
     const int eyeBlock = std::clamp(frame.eyeBlockLight, 0, 15) * 16;
     const int eyeSky = std::clamp(frame.eyeSkyLight, 0, 15) * 16;
-    for (const char* name : {"eyeBrightness", "eyeBrightnessSmooth"}) {
-        const gl::GLint loc = uniform(pass, name);
-        if (loc >= 0) gl::Uniform2i(loc, eyeBlock, eyeSky);
-    }
+    for (const char* name : {"eyeBrightness", "eyeBrightnessSmooth"}) ivec2(name, eyeBlock, eyeSky);
     integer("worldTime", frame.worldTime);
     integer("worldDay", frame.worldDay);
     integer("moonPhase", ((frame.worldDay % 8) + 8) % 8);
@@ -1488,21 +1532,41 @@ void IrisPipeline::setUniforms(Pass& pass, const IrisFrame& frame, bool shadow) 
 
     // What the pack worked out for itself in shaders.properties. A program that has no name for it
     // is left alone (the location is looked up once and kept with the pass's other uniforms).
+    const auto store = [](IrisUniformValue& slot, unsigned char kind, const void* data, std::size_t bytes, const auto& set) {
+        if (slot.location < 0) return;
+        if (slot.kind == kind && std::memcmp(slot.last, data, bytes) == 0) return;
+        slot.kind = kind;
+        std::memcpy(slot.last, data, bytes);
+        set(slot.location);
+    };
     for (std::size_t i = 0; i < computed_.size(); ++i) {
         if (computed_[i].variable || computed_[i].name.empty()) continue;
         auto found = pass.uniforms.find(computed_[i].name);
         if (found == pass.uniforms.end()) {
-            found = pass.uniforms.emplace(computed_[i].name, gl::GetUniformLocation(pass.program, computed_[i].name.c_str())).first;
+            found = pass.uniforms.emplace(computed_[i].name, IrisUniformValue{gl::GetUniformLocation(pass.program, computed_[i].name.c_str())}).first;
         }
-        if (found->second < 0) continue;
+        IrisUniformValue& slot = found->second;
+        if (slot.location < 0) continue;
         const std::array<double, 4> value = i < computedNow_.size() ? computedNow_[i] : std::array<double, 4>{};
-        const auto component = [&value](int c) { return static_cast<float>(value[static_cast<std::size_t>(c)]); };
+        const float f[4] = {static_cast<float>(value[0]), static_cast<float>(value[1]), static_cast<float>(value[2]), static_cast<float>(value[3])};
         switch (computed_[i].type) {
-            case IrisComputedValue::Type::Float: gl::Uniform1f(found->second, component(0)); break;
-            case IrisComputedValue::Type::Vec2: gl::Uniform2f(found->second, component(0), component(1)); break;
-            case IrisComputedValue::Type::Vec3: gl::Uniform3f(found->second, component(0), component(1), component(2)); break;
-            case IrisComputedValue::Type::Vec4: gl::Uniform4f(found->second, component(0), component(1), component(2), component(3)); break;
-            default: gl::Uniform1i(found->second, static_cast<int>(value[0])); break;
+            case IrisComputedValue::Type::Float:
+                store(slot, kIrisUniformFloat, f, sizeof(float), [&](gl::GLint location) { gl::Uniform1f(location, f[0]); });
+                break;
+            case IrisComputedValue::Type::Vec2:
+                store(slot, kIrisUniformVec2, f, 2 * sizeof(float), [&](gl::GLint location) { gl::Uniform2f(location, f[0], f[1]); });
+                break;
+            case IrisComputedValue::Type::Vec3:
+                store(slot, kIrisUniformVec3, f, 3 * sizeof(float), [&](gl::GLint location) { gl::Uniform3f(location, f[0], f[1], f[2]); });
+                break;
+            case IrisComputedValue::Type::Vec4:
+                store(slot, kIrisUniformVec4, f, 4 * sizeof(float), [&](gl::GLint location) { gl::Uniform4f(location, f[0], f[1], f[2], f[3]); });
+                break;
+            default: {
+                const int iv = static_cast<int>(value[0]);
+                store(slot, kIrisUniformInt, &iv, sizeof iv, [&](gl::GLint location) { gl::Uniform1i(location, iv); });
+                break;
+            }
         }
     }
 
@@ -1511,13 +1575,16 @@ void IrisPipeline::setUniforms(Pass& pass, const IrisFrame& frame, bool shadow) 
     for (const auto& [name, constant] : properties_.constants) {
         auto found = pass.uniforms.find(name);
         if (found == pass.uniforms.end()) {
-            found = pass.uniforms.emplace(name, gl::GetUniformLocation(pass.program, name.c_str())).first;
+            found = pass.uniforms.emplace(name, IrisUniformValue{gl::GetUniformLocation(pass.program, name.c_str())}).first;
         }
-        if (found->second < 0) continue;
+        IrisUniformValue& slot = found->second;
+        if (slot.location < 0) continue;
         if (constant.integer) {
-            gl::Uniform1i(found->second, static_cast<int>(constant.value));
+            const int value = static_cast<int>(constant.value);
+            store(slot, kIrisUniformInt, &value, sizeof value, [&](gl::GLint location) { gl::Uniform1i(location, value); });
         } else {
-            gl::Uniform1f(found->second, static_cast<float>(constant.value));
+            const float value = static_cast<float>(constant.value);
+            store(slot, kIrisUniformFloat, &value, sizeof value, [&](gl::GLint location) { gl::Uniform1f(location, value); });
         }
     }
 }
@@ -1640,21 +1707,23 @@ void IrisPipeline::runFullscreenPass(Pass& pass, const IrisFrame& frame, bool to
         gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
     } else {
         gl::BindFramebuffer(gl::FRAMEBUFFER, compositeFbo_);
-        std::vector<gl::GLenum> buffers;
-        for (std::size_t slot = 0; slot < pass.targets.size(); ++slot) {
+        gl::GLenum buffers[8] = {};
+        int bufferCount = 0;
+        for (std::size_t slot = 0; slot < pass.targets.size() && slot < 8; ++slot) {
             const int index = pass.targets[slot];
             if (index < 0 || index >= 16) continue;
             Target& target = colortex_[static_cast<std::size_t>(index)];
             ensureAlt(target);
-            gl::FramebufferTexture2D(gl::FRAMEBUFFER, attachmentOf(static_cast<int>(slot)), gl::TEXTURE_2D,
+            const gl::GLenum attachment = attachmentOf(static_cast<int>(slot));
+            gl::FramebufferTexture2D(gl::FRAMEBUFFER, attachment, gl::TEXTURE_2D,
                                      target.altTexture, 0);
-            buffers.push_back(attachmentOf(static_cast<int>(slot)));
+            buffers[bufferCount++] = attachment;
         }
         for (std::size_t slot = pass.targets.size(); slot < 8; ++slot) {
             gl::FramebufferTexture2D(gl::FRAMEBUFFER, attachmentOf(static_cast<int>(slot)), gl::TEXTURE_2D, 0, 0);
         }
-        if (buffers.empty()) return;
-        gl::DrawBuffers(static_cast<gl::GLsizei>(buffers.size()), buffers.data());
+        if (bufferCount == 0) return;
+        gl::DrawBuffers(bufferCount, buffers);
     }
     // The pass draws over the whole of the buffer it writes, which size.buffer.* may have made
     // smaller than the window.
@@ -1704,6 +1773,7 @@ void IrisPipeline::runFullscreenPass(Pass& pass, const IrisFrame& frame, bool to
             std::swap(target.texture, target.altTexture);
             written_ |= 1u << index;
         }
+        ++colortexGeneration_;
     }
 }
 
@@ -2393,12 +2463,17 @@ bool IrisPipeline::use(Pass& pass, bool shadow) {
         ensureFbo(pass);
         if (pass.fbo == 0) return false;
         gl::BindFramebuffer(gl::FRAMEBUFFER, pass.fbo);
-        for (std::size_t slot = 0; slot < pass.targets.size(); ++slot) {
-            const int index = pass.targets[slot];
-            if (index >= 0 && index < 16) {
-                gl::FramebufferTexture2D(gl::FRAMEBUFFER, attachmentOf(static_cast<int>(slot)), gl::TEXTURE_2D,
-                                         colortex_[static_cast<std::size_t>(index)].texture, 0);
+        // The targets only change when a ping-pong screen pass swaps a colortex texture:
+        // between those swaps the framebuffer already has the right attachments.
+        if (pass.attachedGeneration != colortexGeneration_) {
+            for (std::size_t slot = 0; slot < pass.targets.size(); ++slot) {
+                const int index = pass.targets[slot];
+                if (index >= 0 && index < 16) {
+                    gl::FramebufferTexture2D(gl::FRAMEBUFFER, attachmentOf(static_cast<int>(slot)), gl::TEXTURE_2D,
+                                             colortex_[static_cast<std::size_t>(index)].texture, 0);
+                }
             }
+            pass.attachedGeneration = colortexGeneration_;
         }
     }
     current_ = &pass;
@@ -2485,15 +2560,14 @@ bool IrisPipeline::useLod(bool water, float floorLayer, float holeX, float holeZ
     pass.texture0 = lodAtlas_;
     pass.stage = water ? 15 : 6;
     if (!use(pass, false)) return false;
-    const auto location = [&](const char* name) { return uniform(pass, name); };
-    if (const gl::GLint at = location("falconLodPass"); at >= 0) gl::Uniform1i(at, water ? 1 : lodWater_.program != 0 ? 0 : 2);
-    if (const gl::GLint at = location("falconLodFloor"); at >= 0) gl::Uniform1f(at, floorLayer);
-    if (const gl::GLint at = location("falconLodWaterId"); at >= 0) {
+    if (pass.lodPassLocation >= 0) gl::Uniform1i(pass.lodPassLocation, water ? 1 : lodWater_.program != 0 ? 0 : 2);
+    if (pass.lodFloorLocation >= 0) gl::Uniform1f(pass.lodFloorLocation, floorLayer);
+    if (pass.lodWaterIdLocation >= 0) {
         const std::shared_ptr<const IrisBlockIds> ids = currentIrisBlockIds();
         const auto sea = blockRegistry().find("water");
-        gl::Uniform1f(at, ids && sea ? static_cast<float>(ids->of(*sea)) : 0.0f);
+        gl::Uniform1f(pass.lodWaterIdLocation, ids && sea ? static_cast<float>(ids->of(*sea)) : 0.0f);
     }
-    if (const gl::GLint at = location("falconLodHole"); at >= 0) gl::Uniform3f(at, holeX, holeZ, holeRadius2);
+    if (pass.lodHoleLocation >= 0) gl::Uniform3f(pass.lodHoleLocation, holeX, holeZ, holeRadius2);
     if (water) {
         for (std::size_t slot = 0; slot < pass.targets.size(); ++slot) {
             const int index = pass.targets[slot];
@@ -2509,8 +2583,8 @@ bool IrisPipeline::useLod(bool water, float floorLayer, float holeX, float holeZ
 
 void IrisPipeline::setLodTile(float x, float y, float z, float cell) {
     setChunkOffset(x, y, z);
-    if (current_ == nullptr) return;
-    if (const gl::GLint at = uniform(*current_, "falconLodCell"); at >= 0) gl::Uniform1f(at, cell);
+    if (current_ == nullptr || current_->lodCellLocation < 0) return;
+    gl::Uniform1f(current_->lodCellLocation, cell);
 }
 
 bool IrisPipeline::useShadow(bool translucent) { return use(translucent && shadowWater_.program != 0 ? shadowWater_ : shadow_, true); }
@@ -2519,9 +2593,14 @@ void IrisPipeline::setChunkOffset(float x, float y, float z) {
     chunkOffset_[0] = x;
     chunkOffset_[1] = y;
     chunkOffset_[2] = z;
-    if (current_ == nullptr) return;
+    if (current_ == nullptr || current_->chunkOffsetLocation < 0) return;
+    gl::Uniform3f(current_->chunkOffsetLocation, x, y, z);
+    // (written outside setUniforms: keep the pass's uniform cache in step with the program)
+    const float offset[3] = {x, y, z};
     const auto it = current_->uniforms.find("chunkOffset");
-    if (it != current_->uniforms.end() && it->second >= 0) gl::Uniform3f(it->second, x, y, z);
+    if (it == current_->uniforms.end() || it->second.location < 0) return;
+    it->second.kind = kIrisUniformVec3;
+    std::memcpy(it->second.last, offset, sizeof offset);
 }
 
 void IrisPipeline::copyShadowOpaqueDepth() {

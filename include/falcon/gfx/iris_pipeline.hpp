@@ -11,9 +11,31 @@
 #include <map>
 #include <set>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace falcon {
+
+// Transparent hashing for uniform names: a lookup by const char* or string_view never builds a
+// temporary std::string (the per-pass uniform lookup runs a hundred times a pass, every frame).
+struct IrisStringHash {
+    using is_transparent = void;
+    std::size_t operator()(std::string_view text) const noexcept { return std::hash<std::string_view>{}(text); }
+};
+struct IrisStringEqual {
+    using is_transparent = void;
+    bool operator()(std::string_view a, std::string_view b) const noexcept { return a == b; }
+};
+
+// One uniform of a pass's program: where it is, and the last value written there. A pass drawn many
+// times in one frame (every mob, every LOD tile, every entity layer) sends each uniform once and
+// then only what has changed.
+struct IrisUniformValue {
+    gl::GLint location = -1;
+    unsigned char kind = 0;  // 0: never written (a freshly linked program owns 0 in every uniform)
+    float last[16] = {};
+};
 
 // What a frame gives the shaders of an Iris/OptiFine pack.
 struct IrisFrame {
@@ -273,9 +295,18 @@ private:
         bool srgb = false;          // the program's //sRGB (its outputs are sRGB-encoded)
         int entityId = -1;          // what gbuffers_entities' `entityId` is for this run
         int stage = 0;              // the renderStage this pass is drawn with (MC_RENDER_STAGE_*)
-        std::map<std::string, gl::GLint> uniforms;  // every uniform location, looked up once
+        // (flat hash: looked up for every uniform of every pass, every frame, without an allocation)
+        std::unordered_map<std::string, IrisUniformValue, IrisStringHash, IrisStringEqual> uniforms;
         unsigned mipmaps = 0;       // colortexNMipmapEnabled: the buffers this pass reads smaller levels of
         std::set<std::string> compared;  // the shadow maps it declares as sampler2DShadow
+        // (Frequently written uniforms, kept by location so the per-section draw loop does not hash)
+        gl::GLint chunkOffsetLocation = -1;
+        gl::GLint lodCellLocation = -1;
+        gl::GLint lodPassLocation = -1;
+        gl::GLint lodFloorLocation = -1;
+        gl::GLint lodWaterIdLocation = -1;
+        gl::GLint lodHoleLocation = -1;
+        unsigned attachedGeneration = 0;  // when fbo's attachments last matched the colortex textures
         Timing timing;              // (FALCON_IRIS_PROFILE)
     };
 
@@ -327,7 +358,7 @@ private:
     void setSrgb(bool on) const;
     void drawFullscreen();
     void presentColortex0(int width, int height);
-    [[nodiscard]] gl::GLint uniform(const Pass& pass, const std::string& name) const;
+    [[nodiscard]] gl::GLint uniform(const Pass& pass, std::string_view name) const;
     [[nodiscard]] gl::GLuint textureOf(const std::string& sampler) const;
     [[nodiscard]] gl::GLuint customTextureOf(const std::string& passName, const std::string& sampler) const;
     // (FALCON_IRIS_PROFILE: a GPU query around a pass; a query still in flight is not started again)
@@ -370,6 +401,7 @@ private:
     // old picture and must be cleared before the new frame. A buffer only a disabled program writes
     // is cleared too, so a pass that samples it reads black rather than whatever the driver left.
     std::array<bool, 16> colortexWritten_{};
+    unsigned colortexGeneration_ = 1;  // bumped whenever a ping-pong swap moves a colortex texture
     std::map<std::string, Target> targets_;  // depthtex*, shadowtex*, shadowcolor*, noisetex
     std::array<Target, 2> shadowColorFormat_{};  // the formats shadowcolor0/1 were declared with
     gl::GLuint sceneFbo_ = 0;
@@ -401,6 +433,8 @@ private:
     bool hasNormalAtlas_ = false;
     bool hasSpecularAtlas_ = false;
     IrisFrame frame_;
+    // irisStateValues(frame_, previousCamera_): the same for every pass of a frame, made once.
+    std::vector<IrisStateValue> stateValues_;
     // The frame before this one: gbufferPreviousModelView/Projection and previousCameraPosition,
     // which a pack's temporal effects (TAA, motion blur) and its clouds' drift are built on.
     Matrix4f previousView_ = Matrix4f::identity();
