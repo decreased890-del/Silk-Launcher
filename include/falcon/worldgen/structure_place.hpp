@@ -65,6 +65,9 @@ struct TemplateProcessors {
         std::vector<Rule> rules;
     };
     std::vector<Step> steps;
+    // BlockIgnoreProcessor.STRUCTURE_AND_AIR, which a legacy_single_pool_element adds: the template's air (after the other processors) is
+    // not placed, so an outpost's or a village's pieces leave the ground round them as it is.
+    bool ignoreAir = false;
 };
 
 // `field` is a processor list by name ("minecraft:fossil_rot") or the list itself written out.

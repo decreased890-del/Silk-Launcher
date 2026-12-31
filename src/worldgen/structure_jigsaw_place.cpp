@@ -262,6 +262,7 @@ const Pool& Assembler::pool(const std::string& name) {
         ElementPart part;
         part.templ = templates_.get(one.value("location", std::string{}));
         if (one.contains("processors")) part.processors = readProcessors(dataRoot_, one["processors"], registry_);
+        part.processors.ignoreAir = withoutNamespace(one.value("element_type", std::string{})) == "legacy_single_pool_element";
         return part;
     };
     const auto addElement = [&](const json& one, int weight, bool empty) {

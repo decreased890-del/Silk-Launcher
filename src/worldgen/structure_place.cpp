@@ -301,7 +301,7 @@ PlacementStats placeTemplate(const StructureTemplate& templ, const TemplateProce
             }
             if (dropped) break;
         }
-        if (dropped) continue;
+        if (dropped || (processors.ignoreAir && state == Block::Air)) continue;
         // StructurePlaceSettings' processors run on the template's own state; the world state written is the mirrored and
         // turned one (Mirror then Rotation, as the game orders them).
         if (mirror != 0) state = mirrorBlockState(registry, state, mirror);
