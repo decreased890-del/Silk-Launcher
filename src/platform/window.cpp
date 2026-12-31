@@ -503,7 +503,7 @@ Window::Window(int width, int height, const std::string& title, bool background,
         } else {
             glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
             handle_ = glfwCreateWindow(width, height, title.c_str(), nullptr, nullptr);
-            if (handle_ != nullptr && gfxStart(api, handle_, !background, !background, reason)) {
+            if (handle_ != nullptr && gfxStart(api, handle_, !background || std::getenv("FALCON_PRESENT_HIDDEN") != nullptr, !background, reason)) {
                 api_ = api;
                 backendOwned_ = true;
             } else {
