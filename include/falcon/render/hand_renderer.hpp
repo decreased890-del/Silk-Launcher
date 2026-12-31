@@ -3,10 +3,12 @@
 #include "falcon/assets/resource_manager.hpp"
 #include "falcon/gfx/shader.hpp"
 #include "falcon/gfx/texture.hpp"
+#include "falcon/gfx/texture_array.hpp"
 #include "falcon/render/block_models.hpp"
 #include "falcon/render/camera.hpp"
 #include "falcon/render/item_icons.hpp"
 #include "falcon/world/block_physics.hpp"
+#include "falcon/world/chunk.hpp"
 #include "falcon/world/item_entity.hpp"
 #include "falcon/world/item_stack.hpp"
 #include "falcon/world/mesher.hpp"
@@ -64,6 +66,15 @@ struct HandFrame {
     // Null for a stack that is not a map, or a map nothing has been drawn on yet.
     const Texture2D* mapMain = nullptr;
     const Texture2D* mapOff = nullptr;
+};
+
+// A block-entity texture: the picture itself at its native size (for shader packs, which sample it with 2D UVs) and a
+// one-layer square texture array with the picture padded at the top-left (for the world shader's array sampler).
+struct EntitySheet {
+    TextureArray2D array;
+    Texture2D image;
+    int width = 0;
+    int height = 0;
 };
 
 // The player's hand in first person: the bare arm (from the skin) or the held item at the bottom right (or left) of the
@@ -124,13 +135,18 @@ public:
     // Draws the blocks that fall and the TNT that burns (FallingBlockRenderer, TntRenderer): a whole block, the TNT swelling and flashing white at the end.
     void renderBlockEntities(WorldRenderer& world, const Matrix4f& viewProj, const std::vector<FallingBlock>& falling, const std::vector<PrimedTnt>& tnt, const std::array<double, 3>& cam,
                              double partialTick);
+    // Draws the blocks whose state has a block entity but no geometry in the block model files -- shulker boxes, banners,
+    // heads, decorated pots, conduits and copper golem statues -- from the game's entity models and textures (BlockEntityRenderer).
+    void renderWorldBlockEntities(WorldRenderer& world, const Matrix4f& viewProj, const std::array<double, 3>& cam, double partialTick,
+                                  const std::array<int, 3>* openStorage = nullptr, float viewYaw = 0.0f, float viewPitch = 0.0f);
 
     // ---- display entities (world/display.hpp): the same models, placed by the display rather than by a hand ----
     // What an ItemDisplayRenderer or a BlockDisplayRenderer draws, in the model's own 0..1 space.
     struct DisplayModel {
         std::vector<MeshVertex> vertices;
         DisplayTransform transform;  // how the display context holds an item (not used for a block)
-        const TextureArray2D* texture = nullptr;  // entity sheets use their native resolution
+        const TextureArray2D* texture = nullptr;  // the array bound by the world shader (block atlas or padded entity sheet)
+        const EntitySheet* sheet = nullptr;       // non-null when this model uses an entity sheet's native picture
         float minY = 0.0f, depth = 0.0f;  // bounds after the ground transform
         bool empty = true;
     };
@@ -149,6 +165,34 @@ private:
     const DisplayModel& modelFor(const ItemStack& stack, const std::string& context, const ItemModelProperties& properties);
     DisplayModel buildHeldModel(const ItemStack& stack, const ItemModelProperties& properties, const std::string& context);
     const std::vector<ModelQuad>& blockQuads(Block state);
+    const EntityPart* entityModel(const std::string& key);
+    const EntitySheet* entitySheet(const std::string& path);
+    struct SpecialBlockEntry {
+        int x = 0, y = 0, z = 0;
+        Block state{};
+        std::uint8_t kind = 0;
+    };
+    struct SpecialChunkScan {
+        std::uint64_t identity = 0;
+        std::uint32_t editStamp = 0;
+        std::vector<SpecialBlockEntry> entries;
+    };
+    struct EasedOpen {
+        float previous = 0.0f;
+        float current = 0.0f;
+        long long tick = -1;
+    };
+    struct SkullAnim {
+        int tickCount = 0;
+        long long tick = -1;
+        bool animating = false;
+    };
+    struct ConduitAnim {
+        long long lastTick = -1;
+        int tickCount = 0;
+        int activeRotation = 0;
+    };
+    void rescanSpecialChunk(ChunkPos pos, const Chunk& chunk, SpecialChunkScan& scan);
     void drawHand(WorldRenderer& world, const HandFrame& frame, bool other);
     void drawArm(WorldRenderer& world, const HandFrame& frame, float side, float swing, float equip, float swayX, float swayY, bool sleeve);
     // The parchment a map in the hand is drawn on (textures/map/map_background_checkerboard.png, the map's border with its
@@ -165,6 +209,7 @@ public:
         displayModels_.clear();
         blockQuads_.clear();
         entityModels_.clear();
+        entityTextures_.clear();
         entitySheets_.clear();
         specialScans_.clear();
         mapBackground_.reset();
@@ -188,6 +233,11 @@ private:
     std::unordered_map<std::uint16_t, std::vector<ModelQuad>> blockQuads_;
     std::unordered_map<std::string, EntityPart> entityModels_;
     std::unordered_map<std::string, TextureArray2D> entityTextures_;
+    std::unordered_map<std::string, EntitySheet> entitySheets_;
+    std::unordered_map<ChunkPos, SpecialChunkScan, ChunkPosHash> specialScans_;
+    std::unordered_map<std::uint64_t, EasedOpen> shulkerProgress_;
+    std::unordered_map<std::uint64_t, SkullAnim> skullAnim_;
+    std::unordered_map<std::uint64_t, ConduitAnim> conduitAnim_;
     std::array<float, 3> fogColor_ = {0.0f, 0.0f, 0.0f};
     std::array<float, 2> fogRange_ = {1.0e9f, 1.0e9f};
     std::array<float, 2> envFog_ = {1.0e9f, 1.0e9f};
