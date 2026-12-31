@@ -22,6 +22,14 @@ double millisSince(Clock::time_point since) { return std::chrono::duration<doubl
 // neighbours' passes read them). Indexed by the offset from the chunk being finished, -2..2.
 constexpr int kSide = 5;
 constexpr int kCells = kSide * kSide;
+
+// One of a pass's writes as it is kept: every chunk of the window holds a few thousand of them for as long as it is near, so
+// they are packed into six bytes, against the sixteen of a Features::Write (and the spare room of a vector that grew).
+struct PackedWrite {
+    std::int8_t dx, dz;  // from the corner of the chunk whose pass it was (a pass reaches one chunk each way: -16 .. 31)
+    std::int16_t y;
+    Block block;
+};
 [[nodiscard]] constexpr int cell(int ix, int iz) { return (iz + 2) * kSide + (ix + 2); }
 
 }  // namespace
@@ -42,7 +50,7 @@ struct ProtoWindow::Impl {
         worldgen::ChunkExtras extras;
         bool passRunning = false;
         bool passDone = false;             // this chunk's features have run (once)
-        std::vector<Features::Write> writes;  // and what they wrote, wherever it landed
+        std::vector<PackedWrite> writes;   // and what they wrote, wherever it landed
         bool finishing = false;
         bool finished = false;             // the finished chunk has been handed out
         std::shared_ptr<Chunk> result;
@@ -127,14 +135,16 @@ struct ProtoWindow::Impl {
                 // finished pass's few thousand writes into a local vector (nine times, a chunk) was most of what a chunk's
                 // assembly cost. No builder call takes a lock, so holding the entry's for the walk is safe.
                 std::lock_guard<std::mutex> lock(pass.mutex);
-                for (const Features::Write& write : pass.writes) {
-                    if ((write.x >> 4) != centre.pos.x || (write.z >> 4) != centre.pos.z) continue;
+                const int fromX = pass.pos.x * 16, fromZ = pass.pos.z * 16;
+                for (const PackedWrite& write : pass.writes) {
+                    const int x = fromX + write.dx, z = fromZ + write.dz;
+                    if ((x >> 4) != centre.pos.x || (z >> 4) != centre.pos.z) continue;
                     const int section = sectionOf(write.y);
                     if (!builders[static_cast<std::size_t>(section)]) {
                         builders[static_cast<std::size_t>(section)] = std::make_unique<SectionBuilder>();
                         builders[static_cast<std::size_t>(section)]->load(chunk->sections[static_cast<std::size_t>(section)]);
                     }
-                    builders[static_cast<std::size_t>(section)]->set(write.x & 15, write.y - (kMinY + section * 16), write.z & 15, write.block);
+                    builders[static_cast<std::size_t>(section)]->set(x & 15, write.y - (kMinY + section * 16), z & 15, write.block);
                 }
             }
         }
@@ -194,9 +204,15 @@ struct ProtoWindow::Impl {
             std::vector<Features::Write> writes;
             features.decorateOnce(nine, centre->pos.x, centre->pos.z, writes);
             const double ms = millisSince(started);
+            std::vector<PackedWrite> packed;
+            packed.reserve(writes.size());
+            for (const Features::Write& w : writes) {
+                packed.push_back(PackedWrite{static_cast<std::int8_t>(w.x - centre->pos.x * 16), static_cast<std::int8_t>(w.z - centre->pos.z * 16),
+                                             static_cast<std::int16_t>(w.y), w.block});
+            }
             {
                 std::lock_guard<std::mutex> lock(centre->mutex);
-                centre->writes = std::move(writes);
+                centre->writes = std::move(packed);
                 centre->passRunning = false;
                 centre->passDone = true;
                 centre->cv.notify_all();
