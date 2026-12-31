@@ -111,9 +111,10 @@ struct ProtoWindow::Impl {
         return true;
     }
 
-    // The chunk at (ix, iz) of the window, finished: its terrain plus the nine passes' writes, in the game's chunk order
-    // (north-west first, its own pass in the middle), so a block that two passes write is the last one's, as it was when the
-    // one-chunk pipeline ran the same nine passes into one chunk.
+    // The chunk at (ix, iz) of the window, finished: its terrain plus the nine passes' writes. A block that two passes write
+    // is the last one's. The order is the one that agrees best with the game's own chunks (measured, tools/terrain): west to
+    // east, north to south; the Nether the other way round, because there the game's first blob keeps a block (a later one
+    // only replaces netherrack), and these passes cannot see each other to do that themselves.
     [[nodiscard]] std::shared_ptr<Chunk> build(const std::array<EntryPtr, kCells>& window, int ix, int iz) const {
         const Entry& centre = *window[cell(ix, iz)];
         std::shared_ptr<Chunk> terrain;
@@ -129,9 +130,11 @@ struct ProtoWindow::Impl {
         chunk->biomes = std::move(grid);
         std::array<std::unique_ptr<SectionBuilder>, kSectionCount> builders;
         const Block snow = features.snowLayer();
-        for (int dz = -1; dz <= 1; ++dz) {
-            for (int dx = -1; dx <= 1; ++dx) {
-                const Entry& pass = *window[cell(ix + dx, iz + dz)];
+        const bool firstWins = generator.router().settings().defaultBlock == "minecraft:netherrack";
+        for (int n = 0; n < 9; ++n) {
+            {
+                const int k = firstWins ? 8 - n : n;
+                const Entry& pass = *window[cell(ix + k / 3 - 1, iz + k % 3 - 1)];
                 // The pass's writes are read where they lie: a pass that has run never changes them again, and copying a
                 // finished pass's few thousand writes into a local vector (nine times, a chunk) was most of what a chunk's
                 // assembly cost. No builder call takes a lock, so holding the entry's for the walk is safe.
