@@ -1,3 +1,4 @@
+#include "falcon/util/scratch_pool.hpp"
 #include "falcon/world/light.hpp"
 
 #include <algorithm>
@@ -114,10 +115,9 @@ LightInput snapshotLightInput(const Level& level, int chunkX, int chunkZ) {
 }
 
 std::shared_ptr<const ChunkLight> computeChunkLight(const LightInput& input) {
-    // (a thread_local pointer: MinGW runs a thread_local constructor on one thread only -- see density.cpp threadEvaluator)
-    static thread_local Scratch* scratch = nullptr;
-    if (scratch == nullptr) scratch = new Scratch();
-    Scratch& s = *scratch;
+    static ScratchPool<Scratch> pool;  // (3.5 MB each: shared, not one a worker)
+    const ScratchPool<Scratch>::Lease lease = pool.take();
+    Scratch& s = *lease;
     const BlockRegistry& registry = blockRegistry();
     std::fill(s.opacity.begin(), s.opacity.end(), std::uint8_t{0});
     std::fill(s.sky.begin(), s.sky.end(), std::uint8_t{0});

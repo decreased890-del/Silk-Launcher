@@ -4,6 +4,7 @@
 // random, and the per-chunk world the features read and write. Only features.cpp, feature_tree.cpp and the feature_*.cpp
 // files (feature_kinds.cpp's dispatch table and the one file per kind of feature it routes to) see this.
 
+#include "falcon/util/scratch_pool.hpp"
 #include "falcon/world/block_registry.hpp"
 #include "falcon/world/chunk.hpp"
 #include "falcon/world/features.hpp"
@@ -226,7 +227,9 @@ private:
     };
     mutable std::array<CountSlot, kCountSlots> countSlots_{};
 
-    // The window's blocks, height first (index()): a thread-local buffer of the pass's own thread, reused by the next
+    Block* takeArenaBlocks(std::size_t count);
+    ScratchPool<std::vector<Block>>::Lease arena_;  // the buffer behind blocks_, given back with this world
+    // The window's blocks, height first (index()): a buffer from a shared pool, reused by the next
     // pass, because every pass fills all of it from its nine chunks and a fresh 1.7 MB buffer a pass is a cost with
     // nothing to show for it (see takeArenaBlocks in features.cpp).
     Block* blocks_ = nullptr;

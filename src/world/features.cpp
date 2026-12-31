@@ -1034,22 +1034,19 @@ float FloatProvider::sample(DecorationRandom& random) const {
 
 namespace {
 
-// The block buffer a pass writes into, kept on its thread for the next one. Every pass fills all 48 x 48 x 384 of them
-// from its nine chunks before it places anything, so nothing here has to be cleared between passes, and a thread-local
-// buffer means the 1.7 MB is allocated once a thread instead of once a pass. It is handed out by a thread_local pointer
-// and never given back: a thread's copy of a thread_local object with a dynamic initialisation is not constructed on
-// MinGW (the guard variable is not per thread), so this cannot be a `thread_local std::vector` by value.
-thread_local Block* g_arenaBlocks = nullptr;
-thread_local std::size_t g_arenaSize = 0;
+}  // namespace
 
-Block* takeArenaBlocks(std::size_t count) {
-    if (count > g_arenaSize) {
-        delete[] g_arenaBlocks;
-        g_arenaBlocks = new Block[count]();  // (air, so a window chunk that is missing reads as air)
-        g_arenaSize = count;
-    }
-    return g_arenaBlocks;
+// The block buffers the passes write into, shared between them. Every pass fills all of its 48 x 48 x 384 from its nine
+// chunks before it places anything, so nothing here has to be cleared between passes, and the 1.7 MB is allocated once
+// for each pass that runs at the same moment instead of once a pass.
+Block* FeatureWorld::takeArenaBlocks(std::size_t count) {
+    static ScratchPool<std::vector<Block>> pool;
+    arena_ = pool.take();
+    if (count > arena_->size()) arena_->resize(count, Block::Air);  // (air, so a window chunk that is missing reads as air)
+    return arena_->data();
 }
+
+namespace {
 
 // One chunk of the window into the block buffer: section by section, so the copy is a decoded 16 x 16 x 16 block array
 // and a row of 16 blocks at a time, not 98 304 calls of Chunk::at each working out which section it is in.
