@@ -101,6 +101,8 @@ struct DensityGraphBuilder::Impl {
             case Op::Shift: case Op::BlendedNoise: case Op::Interpolated: axes = kAxisX | kAxisY | kAxisZ; break;
             case Op::FindTopSurface: axes &= ~static_cast<unsigned>(kAxisY); break;
             case Op::DistanceToPoint: axes = kAxisX | kAxisY | kAxisZ; break;
+            // The structures' kernel: a leaf whose value is the position's (without this it was folded to one value a chunk).
+            case Op::Beardifier: axes = kAxisX | kAxisY | kAxisZ; break;
             case Op::EndOuterIslands: axes = kAxisX | kAxisZ; break;
             case Op::Slice: axes &= ~(1u << static_cast<unsigned>(n.i0)); break;
             default: break;
@@ -351,7 +353,6 @@ int DensityGraphBuilder::Impl::fromObject(const JsonValue& j, std::string_view t
         // generator sets them on the thread before a chunk is filled, worldgen/beardifier.hpp).
         Node n;
         n.op = Op::Beardifier;
-        n.axes = kAxisX | kAxisY | kAxisZ;
         return add(n);
     }
     if (type == "clamp") {
