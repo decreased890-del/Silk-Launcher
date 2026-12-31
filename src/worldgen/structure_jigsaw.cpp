@@ -157,6 +157,12 @@ Processors loadProcessors(const json& list, const BlockRegistry& registry, const
         const std::string type = pathOf(processor.value("processor_type", std::string{}));
         if (type == "rule") {
             for (const json& ruleJson : processor.value("rules", json::array())) {
+                // Skip location-conditional rules (e.g. street_plains water-bridge `block_match: water -> oak_planks`),
+                // otherwise they overwrite dry-land `dirt_path` and `grass_block` with oak planks everywhere.
+                if (const auto loc = ruleJson.find("location_predicate"); loc != ruleJson.end() && loc->is_object()) {
+                    const std::string locType = pathOf(loc->value("predicate_type", std::string{"always_true"}));
+                    if (locType != "always_true") continue;
+                }
                 const json& predicate = ruleJson.value("input_predicate", json::object());
                 const std::string predicateType = pathOf(predicate.value("predicate_type", std::string{}));
                 Rule rule;
@@ -633,6 +639,7 @@ JigsawResult buildJigsaw(const JigsawSpec& spec, const std::string& dataRoot, co
             } else {
                 const int wy = pieceBaseY + ly;
                 if (state == Block::Air) {
+                    // Only carve air above the natural ground surface so rigid house boxes don't erase grass outside walls.
                     if (hasTerrain && (ly > 0 || wy > spec.firstFreeHeight(wx, wz))) {
                         result.blocks.push_back(PlacedStructureBlock{wx, wy, wz, Block::Air});
                     }

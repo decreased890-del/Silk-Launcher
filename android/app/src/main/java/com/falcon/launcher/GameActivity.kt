@@ -252,7 +252,22 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 if (f.exists() || f.mkdirs()) return f
             }
         }
-        return File(fallbackDataDir).apply { mkdirs() }
+        // Must match C++ minecraftDir() -> falconDataDir() / "minecraft" so shaders, resource packs & saves line up.
+        val mcDir = File(fallbackDataDir, "minecraft").apply { mkdirs() }
+        val legacyRoot = File(fallbackDataDir)
+        for (sub in listOf("shaderpacks", "resourcepacks")) {
+            val src = File(legacyRoot, sub)
+            val dst = File(mcDir, sub).apply { mkdirs() }
+            if (src.isDirectory) {
+                src.listFiles()?.forEach { f ->
+                    val target = File(dst, f.name)
+                    if (!target.exists() && f.isFile) {
+                        runCatching { f.copyTo(target, overwrite = false) }
+                    }
+                }
+            }
+        }
+        return mcDir
     }
 
     private fun applyImmersiveMode() {

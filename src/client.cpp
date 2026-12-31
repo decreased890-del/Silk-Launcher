@@ -1593,22 +1593,27 @@ int Client::run() {
                     }
                     overlayUntilMillis = millis + 4000.0;
                 } else if (act.kind == "apply_resource_pack") {
-                    const std::string id = act.arg1.rfind("file/", 0) == 0 ? act.arg1 : ("file/" + act.arg1);
-                    auto& packs = gameOptions.resourcePacks;
-                    if (packs.empty() || packs.front() != "vanilla") {
-                        packs.erase(std::remove(packs.begin(), packs.end(), "vanilla"), packs.end());
-                        packs.insert(packs.begin(), "vanilla");
+                    packs.refresh();
+                    std::string resolvedPack = act.arg1;
+                    if (!resolvedPack.empty() && resolvedPack.rfind("file/", 0) != 0) {
+                        resolvedPack = "file/" + resolvedPack;
                     }
-                    packs.erase(std::remove(packs.begin(), packs.end(), id), packs.end());
-                    packs.push_back(id);
+                    auto& activePacks = gameOptions.resourcePacks;
+                    if (activePacks.empty() || activePacks.front() != "vanilla") {
+                        activePacks.erase(std::remove(activePacks.begin(), activePacks.end(), "vanilla"), activePacks.end());
+                        activePacks.insert(activePacks.begin(), "vanilla");
+                    }
+                    activePacks.erase(std::remove(activePacks.begin(), activePacks.end(), resolvedPack), activePacks.end());
+                    activePacks.push_back(resolvedPack);
                     if (services.packsChanged != nullptr) services.packsChanged();
                     saveOptions();
                     overlayMessage = "Resource pack applied: " + act.arg1;
                     overlayUntilMillis = millis + 4000.0;
                 } else if (act.kind == "disable_resource_pack") {
+                    packs.refresh();
                     const std::string id = act.arg1.rfind("file/", 0) == 0 ? act.arg1 : ("file/" + act.arg1);
-                    auto& packs = gameOptions.resourcePacks;
-                    packs.erase(std::remove(packs.begin(), packs.end(), id), packs.end());
+                    auto& activePacks = gameOptions.resourcePacks;
+                    activePacks.erase(std::remove(activePacks.begin(), activePacks.end(), id), activePacks.end());
                     if (services.packsChanged != nullptr) services.packsChanged();
                     saveOptions();
                     overlayMessage = "Resource pack disabled: " + act.arg1;

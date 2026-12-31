@@ -609,6 +609,13 @@ bool Structures::dataJigsaw(Placer& at, const std::string& name) const {
         const auto id = generator_.biomeAt(layout->stubX, layout->stubY, layout->stubZ);
         if (id >= found->allowed.size() || !found->allowed[id]) return false;
     }
+    // Clear pre-existing grass/flowers/ferns sitting above village dirt paths before stamping structure blocks.
+    for (const worldgen::PlacedStructureBlock& block : layout->blocks) {
+        if (registry_.type(block.state).name == "dirt_path") {
+            at.clear(block.x - at.ox, block.y + 1, block.z - at.oz);
+            at.clear(block.x - at.ox, block.y + 2, block.z - at.oz);
+        }
+    }
     for (const worldgen::PlacedStructureBlock& block : layout->blocks) at.put(block.x - at.ox, block.y, block.z - at.oz, block.state);
     for (const worldgen::PlacedBlockEntity& be : layout->blockEntities) at.blockEntity(be.x - at.ox, be.y, be.z - at.oz, be.id, be.nbt);
     for (const worldgen::PlacedEntity& ent : layout->entities) at.entity(ent.id, ent.x, ent.y, ent.z, ent.yaw, ent.nbt);
