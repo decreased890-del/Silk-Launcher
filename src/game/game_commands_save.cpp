@@ -94,7 +94,8 @@ void GameSession::loadCommandData() {
     if (!root.is_object()) return;
     try {  // (a file edited by hand may hold the wrong kind of value anywhere)
         tags_ = root.value("tags", std::set<std::string>());
-        for (const auto& [name, v] : root.value("objectives", json::object()).items()) {
+        const json objectives = root.value("objectives", json::object());
+        for (const auto& [name, v] : objectives.items()) {
             Objective& o = objectives_[name];
             o.criteria = v.value("criteria", std::string("dummy"));
             o.display = v.value("display", name);
@@ -129,10 +130,12 @@ void GameSession::loadCommandData() {
             if (!personalSpawn_) worldSpawn_ = spawn_;
         }
         for (const json& v : root.value("scheduled", json::array())) scheduled_.push_back({v.value("id", std::string()), v.value("when", 0LL)});
-        for (const auto& [id, v] : root.value("storage", json::object()).items()) {
+        const json storage = root.value("storage", json::object());
+        for (const auto& [id, v] : storage.items()) {
             if (const std::optional<NbtTag> tag = parseSnbt(v.get<std::string>())) storage_[id] = *tag;
         }
-        for (const auto& [name, v] : root.value("teams", json::object()).items()) {
+        const json teams = root.value("teams", json::object());
+        for (const auto& [name, v] : teams.items()) {
             Team& t = teams_[name];
             t.display = v.value("display", name);
             t.color = v.value("color", std::string());
@@ -145,7 +148,8 @@ void GameSession::loadCommandData() {
             t.collisionRule = v.value("collisionRule", std::string("always"));
             t.members = v.value("members", std::set<std::string>());
         }
-        for (const auto& [id, v] : root.value("bossbars", json::object()).items()) {
+        const json bossbars = root.value("bossbars", json::object());
+        for (const auto& [id, v] : bossbars.items()) {
             CustomBossBar& bar = customBossBars_[id];
             bar.name = parseChatComponent(v.value("name", json()));
             bar.value = v.value("value", 0);
