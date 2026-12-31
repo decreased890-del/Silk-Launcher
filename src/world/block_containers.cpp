@@ -124,7 +124,7 @@ NbtTag BlockStorages::toNbt() const {
             s.put("slot", integer(i));
             slots.push_back(std::move(s));
         }
-        if (slots.empty() && !storage->looted && !isFurnaceKind(storage->kind) &&  // (an empty unlooted chest is the same as none)
+        if (slots.empty() && !storage->looted && storage->lootTable.empty() && !isFurnaceKind(storage->kind) &&  // (an empty unlooted chest is the same as none)
             !(storage->kind == StorageKind::BrewingStand && (storage->brewing.fuel > 0 || storage->brewing.brewTime > 0)) &&
             !(storage->kind == StorageKind::Beacon && (storage->beacon.level > 0 || !storage->beacon.primary.empty())) &&
             !(storage->kind == StorageKind::Lectern && storage->lectern.page > 0) &&
@@ -139,6 +139,8 @@ NbtTag BlockStorages::toNbt() const {
         NbtTag t = NbtTag::compound();
         t.put("x", integer(pos[0])).put("y", integer(pos[1])).put("z", integer(pos[2])).put("kind", integer(static_cast<int>(storage->kind)));
         if (storage->looted) t.put("looted", NbtTag::ofBool(true));
+        if (!storage->lootTable.empty()) t.put("LootTable", NbtTag::ofString(storage->lootTable));
+        if (storage->lootTableSeed != 0) t.put("LootTableSeed", NbtTag::ofInteger(NbtTag::Type::Long, storage->lootTableSeed));
         t.put("items", NbtTag::ofList(std::move(slots)));
         if (storage->kind == StorageKind::ModContainer) t.put("slots", integer(storage->items.size()));  // (the block's own count: the kind cannot say it)
         if (isFurnaceKind(storage->kind)) {
@@ -176,10 +178,16 @@ NbtTag BlockStorages::toNbt() const {
         if (storage->kind == StorageKind::TrialSpawner) {
             const TrialSpawnerState& ts = storage->trialSpawner;
             t.put("ominous", NbtTag::ofBool(ts.ominous)).put("cooldown", integer(ts.cooldownTicks)).put("mob", NbtTag::ofString(ts.mob));
+            t.put("spawnDelay", integer(ts.spawnDelay)).put("remaining", integer(ts.remainingToSpawn)).put("totalMobs", integer(ts.totalMobs));
+            if (ts.configuredTotal > 0) t.put("configuredTotal", integer(ts.configuredTotal));
+            t.put("simultaneous", integer(ts.simultaneousMobs));
+            if (!ts.lootTable.empty()) t.put("lootTable", NbtTag::ofString(ts.lootTable));
+            if (!ts.ominousLootTable.empty()) t.put("ominousLootTable", NbtTag::ofString(ts.ominousLootTable));
         }
         if (storage->kind == StorageKind::Vault) {
             const VaultState& v = storage->vault;
             t.put("ominous", NbtTag::ofBool(v.ominous)).put("rewarded", NbtTag::ofBool(v.rewarded));
+            if (!v.lootTable.empty()) t.put("lootTable", NbtTag::ofString(v.lootTable));
         }
         list.push_back(std::move(t));
     }
@@ -197,6 +205,8 @@ void BlockStorages::fromNbt(const NbtTag& list) {
         // A mod container was written with its own slot count; every other kind has one.
         BlockStorage& storage = kind == StorageKind::ModContainer ? ensure(pos, kind, static_cast<int>(t.getInt("slots", 9))) : ensure(pos, kind);
         storage.looted = t.getBool("looted", false);
+        storage.lootTable = t.getString("LootTable");
+        storage.lootTableSeed = t.getInt("LootTableSeed", 0);
         if (const NbtTag* slots = t.get("items"); slots != nullptr) {
             for (const NbtTag& s : slots->items) {
                 ItemStack stack = stackFromNbt(s);
@@ -252,10 +262,18 @@ void BlockStorages::fromNbt(const NbtTag& list) {
             storage.trialSpawner.ominous = t.getBool("ominous", false);
             storage.trialSpawner.cooldownTicks = static_cast<int>(t.getInt("cooldown", 0));
             storage.trialSpawner.mob = t.getString("mob");
+            storage.trialSpawner.spawnDelay = static_cast<int>(t.getInt("spawnDelay", 0));
+            storage.trialSpawner.remainingToSpawn = static_cast<int>(t.getInt("remaining", 0));
+            storage.trialSpawner.totalMobs = static_cast<int>(t.getInt("totalMobs", 0));
+            storage.trialSpawner.configuredTotal = static_cast<int>(t.getInt("configuredTotal", 0));
+            storage.trialSpawner.simultaneousMobs = static_cast<int>(t.getInt("simultaneous", 0));
+            storage.trialSpawner.lootTable = t.getString("lootTable");
+            storage.trialSpawner.ominousLootTable = t.getString("ominousLootTable");
         }
         if (kind == StorageKind::Vault) {
             storage.vault.ominous = t.getBool("ominous", false);
             storage.vault.rewarded = t.getBool("rewarded", false);
+            storage.vault.lootTable = t.getString("lootTable");
         }
     }
 }

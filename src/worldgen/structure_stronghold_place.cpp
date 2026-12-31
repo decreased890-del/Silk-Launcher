@@ -8,6 +8,8 @@
 //   * generateMaybeBox draws one number per cell of the box whatever it writes, so the cobwebs in a library move the whole
 //     stream and not just the cells they fill.
 
+#include "falcon/worldgen/structure_jigsaw.hpp"  // rotateBlockState
+#include "falcon/worldgen/structure_place.hpp"
 #include "falcon/worldgen/structure_stronghold.hpp"
 
 #include <algorithm>
@@ -51,7 +53,16 @@ public:
         if (state == Block::Air) return;  // (a state this data set does not have: the game would write it, this writes nothing)
         const int wx = worldX(x, z), wy = worldY(y), wz = worldZ(x, z);
         if (!inside(wx, wy, wz)) return;
-        target_.set(wx, wy, wz, state);
+        Block out = state;
+        if (blocks_.registry != nullptr) {
+            switch (piece_.orientation) {
+                case kNorth: out = mirrorBlockState(*blocks_.registry, out, 1); break;
+                case kWest: out = rotateBlockState(*blocks_.registry, out, 1); break;
+                case kEast: out = rotateBlockState(*blocks_.registry, mirrorBlockState(*blocks_.registry, out, 1), 1); break;
+                default: break;
+            }
+        }
+        target_.set(wx, wy, wz, out);
     }
 
     [[nodiscard]] Block at(int x, int y, int z) const {
@@ -147,18 +158,25 @@ public:
         }
     }
 
-    // StructurePiece.createChest: a chest where the box still holds air. (The game also points its facing at a wall and
-    // hands it a loot table; the facing is not ported, and an empty chest is what "the loot tables are not read" means.)
-    bool chest(int x, int y, int z) {
+    // StructurePiece.createChest: a chest with its vanilla loot table (also replaces cave_air left by room carving).
+    bool chest(int x, int y, int z, const char* lootTable) {
         const int wx = worldX(x, z), wy = worldY(y), wz = worldZ(x, z);
-        if (!inside(wx, wy, wz) || target_.block(wx, wy, wz) != Block::Air) return false;
-        if (blocks_.chest != Block::Air) target_.set(wx, wy, wz, blocks_.chest);
-        return blocks_.chest != Block::Air;
+        if (!inside(wx, wy, wz)) return false;
+        const Block existing = target_.block(wx, wy, wz);
+        if (existing != Block::Air && existing != blocks_.caveAir) return false;
+        if (blocks_.chest == Block::Air) return false;
+        target_.set(wx, wy, wz, blocks_.chest);
+        NbtTag be = NbtTag::compound();
+        be.put("id", NbtTag::ofString("minecraft:chest"));
+        be.put("LootTable", NbtTag::ofString(lootTable));
+        target_.blockEntity(wx, wy, wz, "minecraft:chest", be);
+        return true;
     }
 
     [[nodiscard]] const StrongholdPiece& piece() const { return piece_; }
     [[nodiscard]] const StrongholdBlocks& blocks() const { return blocks_; }
     [[nodiscard]] StrongholdDice& dice() const { return dice_; }
+    void setBlockEntity(int wx, int wy, int wz, const std::string& id, const NbtTag& nbt) { target_.blockEntity(wx, wy, wz, id, nbt); }
 
 private:
     // The stone frame a door of wood or iron stands in: the two jambs and the lintel of the 3 x 3 opening at (x, y, z).
@@ -306,7 +324,7 @@ void roomCrossing(Placer& p) {
             p.place(b.ladderWest, 9, 1, 3);
             p.place(b.ladderWest, 9, 2, 3);
             p.place(b.ladderWest, 9, 3, 3);
-            (void)p.chest(3, 4, 8);
+            (void)p.chest(3, 4, 8, "minecraft:chests/stronghold_crossing");
             return;
         default:
             return;
@@ -391,7 +409,7 @@ void chestCorridor(Placer& p) {
     p.place(b.brickSlab, 3, 2, 4);
     for (int i = 2; i <= 4; ++i) p.place(b.brickSlab, 2, 1, i);
     // (hasPlacedChest is per piece, and the piece is only ever placed once, so the flag is set here and not read back.)
-    (void)p.chest(3, 2, 3);
+    (void)p.chest(3, 2, 3, "minecraft:chests/stronghold_corridor");
 }
 
 void fillerCorridor(Placer& p) {
@@ -481,9 +499,9 @@ void library(Placer& p) {
         p.place(b.torchSouth, 6, 8, 8);
         p.place(b.torchSouth, 7, 8, 6);
         p.place(b.torchSouth, 7, 8, 8);
-        p.chest(3, 3, 5);
+        p.chest(3, 3, 5, "minecraft:chests/stronghold_library");
         p.place(b.caveAir, 12, 9, 1);
-        p.chest(12, 8, 1);
+        p.chest(12, 8, 1, "minecraft:chests/stronghold_library");
     }
 }
 
@@ -536,9 +554,9 @@ void portalRoom(Placer& p) {
     frame(9, b.portalFrameWest, b.portalFrameWestEye, 7, 9);
     frame(10, b.portalFrameWest, b.portalFrameWestEye, 7, 10);
     frame(11, b.portalFrameWest, b.portalFrameWestEye, 7, 11);
-    bool any = false;
-    for (bool eye : eyes) any = any || eye;
-    if (any) {
+    bool all = true;
+    for (bool eye : eyes) all = all && eye;
+    if (all) {
         for (int x = 4; x <= 6; ++x) {
             for (int z = 9; z <= 11; ++z) p.place(b.endPortal, x, 3, z);
         }
@@ -546,7 +564,20 @@ void portalRoom(Placer& p) {
     // The silverfish spawner over the way in.
     const bool spawner = p.piece().hasPlacedSpawner;
     (void)spawner;
-    if (b.spawner != Block::Air) p.place(b.spawner, 5, 3, 6);
+    if (b.spawner != Block::Air) {
+        p.place(b.spawner, 5, 3, 6);
+        const int sx = p.worldX(5, 6), sy = p.worldY(3), sz = p.worldZ(5, 6);
+        if (p.inside(sx, sy, sz)) {
+            NbtTag entity = NbtTag::compound();
+            entity.put("id", NbtTag::ofString("minecraft:silverfish"));
+            NbtTag spawnData = NbtTag::compound();
+            spawnData.put("entity", std::move(entity));
+            NbtTag be = NbtTag::compound();
+            be.put("id", NbtTag::ofString("minecraft:mob_spawner"));
+            be.put("SpawnData", std::move(spawnData));
+            p.setBlockEntity(sx, sy, sz, "minecraft:mob_spawner", be);
+        }
+    }
 }
 
 }  // namespace
@@ -628,6 +659,7 @@ StrongholdBlocks strongholdBlocks(const BlockRegistry& registry) {
     b.portalFrameEastEye = named("end_portal_frame[eye=true,facing=east]");
     b.portalFrameWestEye = named("end_portal_frame[eye=true,facing=west]");
     b.endPortal = named("end_portal");
+    b.registry = &registry;
     return b;
 }
 

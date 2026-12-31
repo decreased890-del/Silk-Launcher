@@ -19,6 +19,7 @@
 // (worldgen/structure_jigsaw_place.cpp); the trial chambers and the ancient cities are placed by it. The village path above
 // is the older one and is kept as it is: a village uses terrain matching, which that port does not do.
 
+#include "falcon/assets/nbt.hpp"
 #include "falcon/world/block_registry.hpp"
 #include "falcon/worldgen/beardifier.hpp"
 #include "falcon/worldgen/structure_template.hpp"
@@ -75,8 +76,23 @@ struct PlacedStructureBlock {
     Block state = Block::Air;
 };
 
+struct PlacedBlockEntity {
+    int x = 0, y = 0, z = 0;
+    std::string id;
+    NbtTag nbt;
+};
+
+struct PlacedEntity {
+    std::string id;
+    double x = 0.0, y = 0.0, z = 0.0;
+    float yaw = 0.0f;
+    NbtTag nbt;
+};
+
 struct JigsawResult {
     std::vector<PlacedStructureBlock> blocks;
+    std::vector<PlacedBlockEntity> blockEntities;
+    std::vector<PlacedEntity> entities;
     int pieces = 0;
     int connectorsLeft = 0;  // connectors no piece could be fitted into
     bool started = false;
@@ -95,6 +111,8 @@ struct PlacedJunction {
 
 struct JigsawPlacement {
     std::vector<PlacedStructureBlock> blocks;
+    std::vector<PlacedBlockEntity> blockEntities;
+    std::vector<PlacedEntity> entities;
     std::vector<PlacedPiece> pieces;
     std::vector<PlacedJunction> junctions;
     bool started = false;

@@ -226,6 +226,10 @@ void roomPostProcess(Ctx& ctx) {
     if (!isAir(ctx, ctx.target.block(wx, wy, wz)) || isAir(ctx, ctx.target.block(wx, wy - 1, wz))) return false;
     const Block rail = withProperty(ctx, "rail", "shape", ctx.dice.nextBoolean() ? "north_south" : "east_west");
     placeBlock(ctx, rail, x, y, z);
+    NbtTag ent = NbtTag::compound();
+    ent.put("id", NbtTag::ofString("minecraft:chest_minecart"));
+    ent.put("LootTable", NbtTag::ofString("minecraft:chests/abandoned_mineshaft"));
+    ctx.target.entity("minecraft:chest_minecart", wx + 0.5, wy + 0.0625, wz + 0.5, 0.0f, ent);
     return true;
 }
 
@@ -324,8 +328,8 @@ void placeDoubleLowerOrUpperSupport(Ctx& ctx, int x, int y, int z) {
 void placeSupport(Ctx& ctx, int x0, int y0, int z0, int x1, int y1) {
     if (!isSupportingBox(ctx, x0, x1, y1, z0)) return;
     const Block planks = ctx.blocks.planks;
-    const Block fenceWest = ctx.registry.with(ctx.blocks.fence, "west", "true");
-    const Block fenceEast = ctx.registry.with(ctx.blocks.fence, "east", "true");
+    const Block fenceWest = ctx.registry.with(ctx.blocks.fence, "east", "true");
+    const Block fenceEast = ctx.registry.with(ctx.blocks.fence, "west", "true");
     generateBox(ctx, x0, y0, z0, x0, y1 - 1, z0, fenceWest, ctx.caveAir, false);
     generateBox(ctx, x1, y0, z0, x1, y1 - 1, z0, fenceEast, ctx.caveAir, false);
     if (ctx.dice.nextInt(4) == 0) {
@@ -369,13 +373,24 @@ void corridorPostProcess(Ctx& ctx) {
         maybePlaceCobWeb(ctx, 0.05f, 2, 2, z + 2);
         if (ctx.dice.nextInt(100) == 0) (void)createChest(ctx, 2, 0, z - 1);
         if (ctx.dice.nextInt(100) == 0) (void)createChest(ctx, 0, 0, z + 1);
-        // MineShaftCorridor's hasPlacedSpider is one flag per corridor; a chunk's generation is this side of one pass, so it is
-        // kept here and the game's flag (which lives on with the piece) is not carried between chunks.
-        if (piece.spiderCorridor && !placedSpider) {
+        // Deterministically pick one section per spider corridor so chunk borders cannot duplicate cave-spider spawners.
+        const int chosenSection = ctx.piece.numSections > 0
+                                      ? static_cast<int>(((static_cast<std::uint32_t>(ctx.piece.x0) * 31u + static_cast<std::uint32_t>(ctx.piece.z0) * 17u) & 0x7FFFFFFFu) %
+                                                         static_cast<std::uint32_t>(ctx.piece.numSections))
+                                      : 0;
+        if (piece.spiderCorridor && !placedSpider && section == chosenSection) {
             const int y = z - 1 + ctx.dice.nextInt(3);
             if (inside(ctx.chunk, worldX(piece, 1, y), worldY(piece, 0), worldZ(piece, 1, y)) && isInterior(ctx, 1, 0, y)) {
-                // (the game writes the spawner's block entity with the cave spider in it; Falcon writes the block only)
-                ctx.target.set(worldX(piece, 1, y), worldY(piece, 0), worldZ(piece, 1, y), defaultState(ctx, "spawner"));
+                const int sx = worldX(piece, 1, y), sy = worldY(piece, 0), sz = worldZ(piece, 1, y);
+                ctx.target.set(sx, sy, sz, defaultState(ctx, "spawner"));
+                NbtTag ent = NbtTag::compound();
+                ent.put("id", NbtTag::ofString("minecraft:cave_spider"));
+                NbtTag sd = NbtTag::compound();
+                sd.put("entity", std::move(ent));
+                NbtTag be = NbtTag::compound();
+                be.put("id", NbtTag::ofString("minecraft:mob_spawner"));
+                be.put("SpawnData", std::move(sd));
+                ctx.target.blockEntity(sx, sy, sz, "minecraft:mob_spawner", be);
                 placedSpider = true;
             }
         }
@@ -489,9 +504,10 @@ Block rotateStructureState(const BlockRegistry& registry, Block state, int rotat
         }
     }
     out = rotateBlockState(registry, out, rotation);
-    if ((rotation & 3) != 0) {
-        if (const std::string_view shape = registry.get(out, "shape"); !shape.empty()) {
-            const std::string_view turned = rotateRailShapeClockwise(shape);
+    if (const int q = rotation & 3; q != 0) {
+        if (std::string_view shape = registry.get(out, "shape"); !shape.empty()) {
+            std::string_view turned = shape;
+            for (int i = 0; i < q; ++i) turned = rotateRailShapeClockwise(turned);
             if (turned != shape) out = registry.with(out, "shape", turned);
         }
     }

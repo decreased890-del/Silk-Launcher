@@ -72,6 +72,11 @@ public:
         writes_.emplace_back(k, state);
     }
 
+    void blockEntity(int x, int y, int z, const std::string& id, const NbtTag& nbt) override {
+        if ((x >> 4) != chunkX_ || (z >> 4) != chunkZ_ || y < kMinY || y >= kMaxY) return;
+        chunk_.ensureMetadata().addBlockEntity(ChunkBlockEntity{x, y, z, id, nbt});
+    }
+
     void apply() {
         std::stable_sort(writes_.begin(), writes_.end(), [](const Write& a, const Write& b) { return sectionOf(a.key) < sectionOf(b.key); });
         std::size_t i = 0;

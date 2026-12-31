@@ -76,6 +76,9 @@ TemplateProcessors readProcessorListNamed(const std::string& dataRoot, const std
 struct PlacementTarget {
     std::function<Block(int, int, int)> existing;
     std::function<void(int, int, int, Block)> set;
+    // Optional block-entity NBT (LootTable, SpawnData, Vault/TrialSpawner config, etc.) and template entity spawn callbacks.
+    std::function<void(int, int, int, const NbtTag&)> blockEntity;
+    std::function<void(const std::string&, double, double, double, float, const NbtTag&)> entity;
     // The placement's own random (StructurePlaceSettings.getRandom): a feature hands its stream over, and a block_rot then
     // draws from it as the game's fossil does; a structure has none and the draw is the block's own position seed. Empty
     // when there is no stream.
@@ -99,6 +102,7 @@ PlacementStats placeTemplate(const StructureTemplate& templ, const TemplateProce
 // BlockState.mirror(Mirror) for the one mirror the game's structures use: FRONT_BACK, which flips the x axis (a stair's
 // facing east becomes west, its left shape a right one, an iron bar's east connection its west one).
 [[nodiscard]] Block mirrorBlockState(const BlockRegistry& registry, Block state);
+[[nodiscard]] Block mirrorBlockState(const BlockRegistry& registry, Block state, int mirror);
 
 // ---- turning a template ---------------------------------------------------------------------------------------------------
 // StructureTemplate.transform(pos, Mirror.NONE, rotation, BlockPos.ZERO): a position turned about the template's corner.

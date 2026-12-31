@@ -63,8 +63,9 @@ const json* BlockLoot::table(const std::string& blockName) const {
 }
 
 const json* BlockLoot::tableAt(const std::string& path) const {
-    auto it = pathTables_.find(path);
-    if (it == pathTables_.end()) it = pathTables_.emplace(path, readJson(root_ / "data" / "minecraft" / "loot_table" / (path + ".json"))).first;
+    const std::string clean = withoutNamespace(path);
+    auto it = pathTables_.find(clean);
+    if (it == pathTables_.end()) it = pathTables_.emplace(clean, readJson(root_ / "data" / "minecraft" / "loot_table" / (clean + ".json"))).first;
     return it->second.get();
 }
 
@@ -111,7 +112,13 @@ bool BlockLoot::met(const json& condition, Context& c, int depth) const {
         return std::all_of(condition.begin(), condition.end(), [&](const json& term) { return met(term, c, depth + 1); });
     }
     if (!condition.is_object()) return true;
-    const std::string type = withoutNamespace(condition.value("type", std::string()));
+    const std::string type = withoutNamespace(condition.contains("type") ? condition.value("type", std::string()) : condition.value("condition", std::string()));
+    if (type == "reference") {
+        const std::string ref = condition.value("name", std::string());
+        if (ref.empty()) return false;
+        const json* named = predicate(ref);
+        return named == nullptr || met(*named, c, depth + 1);
+    }
     if (type == "all_of" || type == "any_of") {
         const auto terms = condition.find("terms");
         if (terms == condition.end() || !terms->is_array()) return true;
@@ -124,18 +131,45 @@ bool BlockLoot::met(const json& condition, Context& c, int depth) const {
     }
     if (type == "random_chance") {
         const auto chance = condition.find("chance");
-        const float p = chance == condition.end() ? 1.0f : chance->is_number() ? chance->get<float>() : static_cast<float>(sampleCount(*chance, c));
+        float p = 1.0f;
+        if (chance != condition.end()) {
+            if (chance->is_number()) {
+                p = chance->get<float>();
+            } else if (chance->is_object()) {
+                const std::string pt = withoutNamespace(chance->value("type", std::string("constant")));
+                if (pt == "uniform") {
+                    const float lo = chance->value("min", 0.0f);
+                    const float hi = chance->value("max", lo);
+                    p = lo + c.unit() * (hi - lo);
+                } else {
+                    p = chance->value("value", 1.0f);
+                }
+            }
+        }
         return c.unit() < p;
     }
-    if (type == "table_bonus") {  // chances by enchantment level (fortune on the block's tool): LootItemRandomChanceWithEnchantedBonusCondition
+    if (type == "random_chance_with_enchanted_bonus") {
+        const int level = c.enchantedLevel(condition.value("enchantment", std::string()));
+        float p = condition.value("unenchanted_chance", 0.0f);
+        if (level > 0) {
+            if (const auto ech = condition.find("enchanted_chance"); ech != condition.end()) {
+                if (ech->is_number()) p = ech->get<float>();
+                else if (ech->is_object() && withoutNamespace(ech->value("type", std::string())) == "linear") {
+                    p = ech->value("base", 0.0f) + ech->value("per_level_above_first", 0.0f) * static_cast<float>(level - 1);
+                }
+            }
+        }
+        return c.unit() < p;
+    }
+    if (type == "table_bonus") {  // chances by enchantment level (fortune on the block's tool)
         const auto chances = condition.find("chances");
         if (chances == condition.end() || !chances->is_array() || chances->empty()) return true;
         const int level = c.enchantedLevel(condition.value("enchantment", std::string()));
         const int last = static_cast<int>(chances->size()) - 1;
         return c.unit() < (*chances)[static_cast<std::size_t>(std::clamp(level, 0, last))].get<float>();
     }
-    if (type == "match_block") {
-        const auto blocks = condition.find("blocks");
+    if (type == "match_block" || type == "block_state_property") {
+        const auto blocks = condition.find(type == "match_block" ? "blocks" : "block");
         if (blocks != condition.end()) {
             const std::string name = registry_.type(c.block).name;
             bool found = false;
@@ -219,11 +253,29 @@ bool BlockLoot::met(const json& condition, Context& c, int depth) const {
 }
 
 void BlockLoot::applyModifiers(const json& modifiers, Context& c, ItemStack& stack) const {
+    if (modifiers.is_object()) {
+        const json arr = json::array({modifiers});
+        applyModifiers(arr, c, stack);
+        return;
+    }
     if (!modifiers.is_array()) return;
     for (const json& m : modifiers) {
         if (!m.is_object() || !allMet(m, "condition", c)) continue;
-        const std::string type = withoutNamespace(m.value("type", std::string()));
-        if (type == "set_count") {
+        const std::string type = withoutNamespace(m.contains("type") ? m.value("type", std::string()) : m.value("function", std::string()));
+        if (type == "sequence") {
+            if (const auto seq = m.find("functions"); seq != m.end()) applyModifiers(*seq, c, stack);
+            if (const auto seq = m.find("modifiers"); seq != m.end()) applyModifiers(*seq, c, stack);
+        } else if (type == "discard") {
+            stack.count = 0;
+        } else if (type == "set_item") {
+            if (const auto item = itemRegistry().find(m.value("item", std::string())); item && *item != Item::Air) {
+                ItemStack swapped(*item, stack.count);
+                swapped.enchantments = stack.enchantments;
+                swapped.components = stack.components;
+                swapped.damage = stack.damage;
+                stack = std::move(swapped);
+            }
+        } else if (type == "set_count") {
             const auto count = m.find("count");
             if (count == m.end()) continue;
             const int n = sampleCount(*count, c);
@@ -233,36 +285,90 @@ void BlockLoot::applyModifiers(const json& modifiers, Context& c, ItemStack& sta
                 if (limit->contains("min")) stack.count = std::max(stack.count, sampleCount((*limit)["min"], c));
                 if (limit->contains("max")) stack.count = std::min(stack.count, sampleCount((*limit)["max"], c));
             }
-        } else if (type == "set_damage") {  // junk fished out of the water: worn boots, a worn rod
+        } else if (type == "set_damage") {  // SetItemDamageFunction: fraction is REMAINING durability (1.0 = full, 0.0 = broken)
             const auto damage = m.find("damage");
             if (damage == m.end() || !stack.isDamageable()) continue;
-            float fraction = 0.0f;  // how much of the item's wear is gone (a float provider: uniform, constant ...)
-            if (damage->is_number()) {
-                fraction = damage->get<float>();
-            } else if (damage->is_object()) {
-                const auto number = [&](const char* key, double fallback) {
-                    const auto it = damage->find(key);
-                    return it != damage->end() && it->is_number() ? it->get<double>() : fallback;
-                };
-                const std::string provider = withoutNamespace(damage->value("type", std::string("constant")));
-                fraction = provider == "uniform" ? static_cast<float>(number("min", 0.0) + static_cast<double>(c.unit()) * (number("max", 0.0) - number("min", 0.0)))
-                                                 : static_cast<float>(number("value", 0.0));
+            const auto sampleFloat = [&](const json& p, float fallback) -> float {
+                if (p.is_number()) return p.get<float>();
+                if (!p.is_object()) return fallback;
+                const std::string provider = withoutNamespace(p.value("type", std::string("constant")));
+                if (provider == "uniform") {
+                    const float lo = p.contains("min") ? (p["min"].is_number() ? p["min"].get<float>() : 0.0f) : 0.0f;
+                    const float hi = p.contains("max") ? (p["max"].is_number() ? p["max"].get<float>() : lo) : lo;
+                    return lo + c.unit() * (hi - lo);
+                }
+                return p.value("value", fallback);
+            };
+            const float remainingFrac = std::clamp(sampleFloat(*damage, 1.0f), 0.0f, 1.0f);
+            const int maxD = stack.maxDamage();
+            if (m.value("add", false)) {
+                const float curRem = 1.0f - static_cast<float>(stack.damage) / static_cast<float>(std::max(1, maxD));
+                const float nextRem = std::clamp(curRem + sampleFloat(*damage, 0.0f), 0.0f, 1.0f);
+                stack.damage = static_cast<int>(std::lround((1.0f - nextRem) * static_cast<float>(maxD)));
+            } else {
+                stack.damage = static_cast<int>(std::lround((1.0f - remainingFrac) * static_cast<float>(maxD)));
             }
-            stack.damage = static_cast<int>(std::lround(static_cast<double>(fraction) * static_cast<double>(stack.maxDamage())));
+            stack.damage = std::clamp(stack.damage, 0, maxD);
+        } else if (type == "set_enchantments" && enchantments_ != nullptr) {
+            const auto enchMap = m.find("enchantments");
+            if (enchMap == m.end() || !enchMap->is_object()) continue;
+            const bool add = m.value("add", false);
+            if (!add) stack.enchantments.clear();
+            for (const auto& [eid, lvlJson] : enchMap->items()) {
+                const int lvl = sampleCount(lvlJson, c);
+                const std::string cleanId = withoutNamespace(eid);
+                auto it = std::find_if(stack.enchantments.begin(), stack.enchantments.end(),
+                                       [&](const AppliedEnchantment& e) { return withoutNamespace(e.id) == cleanId; });
+                if (it != stack.enchantments.end()) {
+                    it->level = add ? (it->level + lvl) : lvl;
+                    if (it->level <= 0) stack.enchantments.erase(it);
+                } else if (lvl > 0) {
+                    stack.enchantments.push_back({eid, lvl});
+                }
+            }
+            if (!stack.enchantments.empty() && stack.type().name == "book") {
+                if (const auto enchanted = itemRegistry().find("enchanted_book")) {
+                    ItemStack bookStack(*enchanted, stack.count);
+                    bookStack.enchantments = std::move(stack.enchantments);
+                    bookStack.components = std::move(stack.components);
+                    stack = std::move(bookStack);
+                }
+            }
         } else if ((type == "enchant_with_levels" || type == "enchant_randomly") && enchantments_ != nullptr) {
             const json options = m.contains("options") ? m["options"] : json();
             std::vector<AppliedEnchantment> picked;
             if (type == "enchant_with_levels") {
                 const auto levels = m.find("levels");
-                picked = rollEnchantments(levels != m.end() ? sampleCount(*levels, c) : 30, stack.item, *enchantments_, c.random, true);
+                const bool allowTreasure = !(options.is_string() && withoutNamespace(options.get<std::string>()).find("in_enchanting_table") != std::string::npos);
+                picked = rollEnchantments(levels != m.end() ? sampleCount(*levels, c) : 30, stack.item, *enchantments_, c.random, allowTreasure);
             } else {
-                // EnchantRandomlyFunction: one enchantment of the options that goes on the item, at any of its levels.
                 std::vector<const EnchantmentDef*> fit;
                 const bool book = stack.type().name == "book";
+                const auto matchesOption = [&](const EnchantmentDef& def) {
+                    if (options.is_null()) return true;
+                    const std::string defClean = withoutNamespace(def.id);
+                    if (options.is_string()) {
+                        const std::string opt = options.get<std::string>();
+                        if (opt.starts_with("#")) {
+                            const std::string tag = withoutNamespace(opt.substr(1));
+                            if (tag == "in_enchanting_table") return def.inEnchantingTable;
+                            if (tag == "on_random_loot") {
+                                return defClean != "soul_speed" && defClean != "swift_sneak" && defClean != "wind_burst";
+                            }
+                            if (tag == "on_traded_equipment" || tag == "on_mob_spawn_equipment" || tag == "tradeable") return true;
+                            return false;
+                        }
+                        return withoutNamespace(opt) == defClean;
+                    }
+                    if (options.is_array()) {
+                        return std::any_of(options.begin(), options.end(), [&](const json& o) {
+                            return o.is_string() && withoutNamespace(o.get<std::string>()) == defClean;
+                        });
+                    }
+                    return false;
+                };
                 for (const EnchantmentDef& def : enchantments_->all()) {
-                    bool wanted = !options.is_string() || options.get<std::string>().starts_with("#") || options.get<std::string>() == def.id;
-                    if (options.is_array()) wanted = std::find(options.begin(), options.end(), def.id) != options.end();
-                    if (wanted && (book || def.supports(stack.item))) fit.push_back(&def);
+                    if (matchesOption(def) && (book || def.supports(stack.item))) fit.push_back(&def);
                 }
                 if (!fit.empty()) {
                     const EnchantmentDef& def = *fit[static_cast<std::size_t>(c.between(0, static_cast<int>(fit.size()) - 1))];
@@ -270,37 +376,56 @@ void BlockLoot::applyModifiers(const json& modifiers, Context& c, ItemStack& sta
                 }
             }
             if (!picked.empty()) {
-                if (stack.type().name == "book") {  // (an enchanted book is its own item)
-                    if (const auto enchanted = itemRegistry().find("enchanted_book")) stack = ItemStack(*enchanted, stack.count);
+                if (stack.type().name == "book") {
+                    if (const auto enchanted = itemRegistry().find("enchanted_book")) {
+                        ItemStack bookStack(*enchanted, stack.count);
+                        bookStack.enchantments = std::move(stack.enchantments);
+                        bookStack.components = std::move(stack.components);
+                        stack = std::move(bookStack);
+                    }
                 }
-                stack.enchantments = std::move(picked);
+                for (AppliedEnchantment& e : picked) {
+                    const std::string cleanId = withoutNamespace(e.id);
+                    auto it = std::find_if(stack.enchantments.begin(), stack.enchantments.end(),
+                                           [&](const AppliedEnchantment& cur) { return withoutNamespace(cur.id) == cleanId; });
+                    if (it != stack.enchantments.end()) it->level = std::max(it->level, e.level);
+                    else stack.enchantments.push_back(std::move(e));
+                }
+            }
+        } else if (type == "enchanted_count_increase" || type == "looting_enchant") {
+            const int level = c.enchantedLevel(m.value("enchantment", std::string("minecraft:looting")));
+            if (level > 0 && m.contains("count")) {
+                const json& cnt = m["count"];
+                float extra = 0.0f;
+                if (cnt.is_number()) extra = cnt.get<float>();
+                else if (cnt.is_object() && withoutNamespace(cnt.value("type", std::string())) == "uniform") {
+                    const float lo = cnt.value("min", 0.0f), hi = cnt.value("max", lo);
+                    extra = lo + c.unit() * (hi - lo);
+                }
+                stack.count += static_cast<int>(std::lround(extra * static_cast<float>(level)));
+                if (m.contains("limit") && m["limit"].is_number()) stack.count = std::min(stack.count, m["limit"].get<int>());
             }
         } else if (type == "apply_bonus") {  // the fortune and looting formulas of the tables
             const std::string formula = withoutNamespace(m.value("formula", std::string()));
             const int level = c.enchantedLevel(m.value("enchantment", std::string()));
             const json parameters = m.contains("parameters") && m["parameters"].is_object() ? m["parameters"] : json::object();
             if (formula == "binomial_with_bonus_count") {
-                // extra + level trials, each adding one at `probability` (ApplyBonusCount.binomialWithBonusCount).
                 const int extra = parameters.value("extra", 0);
                 const float probability = parameters.value("probability", 0.5f);
                 for (int i = 0; i < extra + level; ++i) stack.count += c.unit() < probability ? 1 : 0;
             } else if (formula == "uniform_bonus_count") {
-                // count += nextInt(bonusMultiplier * level + 1) (ApplyBonusCount.uniformBonusCount; the data keys the multiplier "bonusMultiplier").
                 const double multiplier = parameters.contains("bonusMultiplier") && parameters["bonusMultiplier"].is_number() ? parameters["bonusMultiplier"].get<double>()
                                                                                                                             : parameters.value("multiplier", 1.0);
                 stack.count += c.between(0, static_cast<int>(std::lround(multiplier * static_cast<double>(level))));
             } else if (formula == "ore_drops") {
-                // An ore at level 0 gives what it gives; each level doubles the most it can (ApplyBonusCount.oreDrops:
-                // count *= 1 + max(0, nextInt(level + 2) - 1)).
                 if (level > 0) stack.count *= 1 + std::max(0, c.between(0, level + 1) - 1);
             }
-        }
-        else if (type == "set_potion") {  // the brewed bottles of a chest, a fishing catch's water bottle
+        } else if (type == "set_potion") {
             if (const std::string potion = withoutNamespace(m.value("id", std::string())); !potion.empty()) {
                 stack.potion = makePotionContents(potion);
                 if (!stack.potion.isEmpty()) stack.tintColor = stack.potion.color;
             }
-        } else if (type == "set_stew_effect") {  // one of the listed effects, for a number of seconds
+        } else if (type == "set_stew_effect") {
             const auto effects = m.find("effects");
             if (effects == m.end() || !effects->is_array() || effects->empty()) continue;
             const json& picked = (*effects)[static_cast<std::size_t>(c.between(0, static_cast<int>(effects->size()) - 1))];
@@ -312,16 +437,25 @@ void BlockLoot::applyModifiers(const json& modifiers, Context& c, ItemStack& sta
             if (const auto amplifier = m.find("amplifier"); amplifier != m.end()) {
                 stack.components = withComponent(stack.components, "ominous_bottle_amplifier", std::to_string(std::clamp(sampleCount(*amplifier, c), 0, 4)));
             }
-        } else if (type == "set_instrument") {  // one of the four calls a horn found in the world may blow
-            static constexpr const char* kCalls[4] = {"ponder", "sing", "seek", "feel"};
-            stack.components = withComponent(stack.components, "instrument", std::string("\"minecraft:") + kCalls[c.between(0, 3)] + "_goat_horn\"");
+        } else if (type == "set_instrument") {
+            static constexpr const char* kRegular[4] = {"ponder", "sing", "seek", "feel"};
+            static constexpr const char* kScreaming[4] = {"admire", "call", "yearn", "dream"};
+            const std::string opt = m.value("options", std::string());
+            const bool screaming = opt.find("screaming") != std::string::npos;
+            const bool allHorns = opt.find("goat_horns") != std::string::npos && !screaming && opt.find("regular") == std::string::npos;
+            const char* call = (allHorns ? (c.between(0, 1) == 0 ? kRegular[c.between(0, 3)] : kScreaming[c.between(0, 3)])
+                                         : (screaming ? kScreaming[c.between(0, 3)] : kRegular[c.between(0, 3)]));
+            stack.components = withComponent(stack.components, "instrument", std::string("\"minecraft:") + call + "_goat_horn\"");
         } else if (type == "set_components") {
             if (const auto components = m.find("components"); components != m.end() && components->is_object()) {
-                for (const auto& [key, value] : components->items()) stack.components = withComponent(stack.components, withoutNamespace(key), value.dump());
+                for (const auto& [key, value] : components->items()) {
+                    if (!key.empty() && key[0] == '!') continue;
+                    stack.components = withComponent(stack.components, withoutNamespace(key), value.dump());
+                }
             }
         }
-        // explosion_decay, copy_state, copy_components ...: nothing to do here
     }
+    if (stack.count > 0 && stack.maxStackSize() > 0) stack.count = std::min(stack.count, stack.maxStackSize());
 }
 
 void BlockLoot::runEntry(const json& entry, Context& c, std::vector<ItemStack>& out, bool conditionsChecked, int depth) const {
@@ -347,9 +481,24 @@ void BlockLoot::runEntry(const json& entry, Context& c, std::vector<ItemStack>& 
                 runEntry(child, c, out, true, depth);
             }
         }
-    } else if (type == "loot_table") {  // a table that rolls another (the fishing table rolls its fish, junk and treasure ones)
-        const json* nested = depth > 8 ? nullptr : tableAt(withoutNamespace(entry.value("value", std::string())));
-        if (nested != nullptr) runPools(*nested, c, out, depth + 1);
+    } else if (type == "loot_table") {  // nested loot table (string id OR inline object)
+        const std::size_t before = out.size();
+        const auto val = entry.find("value");
+        if (depth <= 8 && val != entry.end()) {
+            if (val->is_string()) {
+                if (const json* nested = tableAt(val->get<std::string>())) runPools(*nested, c, out, depth + 1);
+            } else if (val->is_object()) {
+                runPools(*val, c, out, depth + 1);
+            }
+        }
+        auto modifiers = entry.find("modifier");
+        if (modifiers == entry.end()) modifiers = entry.find("functions");
+        if (modifiers != entry.end()) {
+            for (std::size_t idx = before; idx < out.size(); ++idx) applyModifiers(*modifiers, c, out[idx]);
+            out.erase(std::remove_if(out.begin() + static_cast<std::ptrdiff_t>(before), out.end(),
+                                     [](const ItemStack& s) { return s.count <= 0; }),
+                      out.end());
+        }
     } else if (type == "item") {
         const auto item = itemRegistry().find(entry.value("name", std::string()));
         if (!item || *item == Item::Air) return;
@@ -359,47 +508,73 @@ void BlockLoot::runEntry(const json& entry, Context& c, std::vector<ItemStack>& 
         if (modifiers != entry.end()) applyModifiers(*modifiers, c, stack);
         if (stack.count > 0) out.push_back(std::move(stack));
     }
-    // empty, tag, dynamic: nothing a bare block (or a fishing hook) gives
 }
 
-// The pools of a loot table, rolled: each entry that is picked by weight (luck weighing in) and run.
 void BlockLoot::runPools(const json& doc, Context& c, std::vector<ItemStack>& out, int depth) const {
     if (!doc.is_object()) return;
+    const std::size_t tableStart = out.size();
     const auto pools = doc.find("pools");
-    if (pools == doc.end() || !pools->is_array()) return;
-    for (const json& pool : *pools) {
-        if (!pool.is_object() || !allMet(pool, "condition", c)) continue;
-        const auto entries = pool.find("entries");
-        if (entries == pool.end() || !entries->is_array()) continue;
-        const auto rolls = pool.find("rolls");
-        const int count = rolls == pool.end() ? 1 : sampleCount(*rolls, c);
-        for (int roll = 0; roll < count; ++roll) {
-            if (entries->size() == 1) {
-                runEntry((*entries)[0], c, out, false, depth);
-                continue;
-            }
-            // Several entries: each roll picks one by weight (among those whose conditions hold). The weight is the entry's own plus luck * its quality
-            // (LootPoolEntryContainer.getWeight), and an entry that ends up at 0 is never picked.
-            std::vector<const json*> candidates;
-            int total = 0;
-            for (const json& entry : *entries) {
-                if (!entry.is_object() || !allMet(entry, "condition", c)) continue;
-                const int weight = lootEntryWeight(entry.value("weight", 1), entry.value("quality", 0), c.luck);
-                if (weight <= 0) continue;
-                candidates.push_back(&entry);
-                total += weight;
-            }
-            if (candidates.empty()) continue;
-            int pick = c.between(0, total - 1);
-            for (const json* entry : candidates) {
-                pick -= lootEntryWeight(entry->value("weight", 1), entry->value("quality", 0), c.luck);
-                if (pick < 0) {
-                    runEntry(*entry, c, out, true, depth);
-                    break;
+    if (pools != doc.end() && pools->is_array()) {
+        for (const json& pool : *pools) {
+            if (!pool.is_object() || !allMet(pool, "condition", c)) continue;
+            const auto entries = pool.find("entries");
+            if (entries == pool.end() || !entries->is_array()) continue;
+            const std::size_t poolStart = out.size();
+            const auto rolls = pool.find("rolls");
+            int count = rolls == pool.end() ? 1 : sampleCount(*rolls, c);
+            if (const auto bonus = pool.find("bonus_rolls"); bonus != pool.end()) {
+                float br = 0.0f;
+                if (bonus->is_number()) br = bonus->get<float>();
+                else if (bonus->is_object() && withoutNamespace(bonus->value("type", std::string())) == "uniform") {
+                    const float lo = bonus->value("min", 0.0f), hi = bonus->value("max", lo);
+                    br = lo + c.unit() * (hi - lo);
+                } else {
+                    br = static_cast<float>(sampleCount(*bonus, c));
                 }
+                count += static_cast<int>(std::floor(br * c.luck));
+            }
+            for (int roll = 0; roll < count; ++roll) {
+                if (entries->size() == 1) {
+                    const json& only = (*entries)[0];
+                    if (only.is_object() && lootEntryWeight(only.value("weight", 1), only.value("quality", 0), c.luck) > 0) {
+                        runEntry(only, c, out, false, depth);
+                    }
+                    continue;
+                }
+                std::vector<const json*> candidates;
+                int total = 0;
+                for (const json& entry : *entries) {
+                    if (!entry.is_object() || !allMet(entry, "condition", c)) continue;
+                    const int weight = lootEntryWeight(entry.value("weight", 1), entry.value("quality", 0), c.luck);
+                    if (weight <= 0) continue;
+                    candidates.push_back(&entry);
+                    total += weight;
+                }
+                if (candidates.empty()) continue;
+                int pick = c.between(0, total - 1);
+                for (const json* entry : candidates) {
+                    pick -= lootEntryWeight(entry->value("weight", 1), entry->value("quality", 0), c.luck);
+                    if (pick < 0) {
+                        runEntry(*entry, c, out, true, depth);
+                        break;
+                    }
+                }
+            }
+            auto pMod = pool.find("modifier");
+            if (pMod == pool.end()) pMod = pool.find("functions");
+            if (pMod != pool.end()) {
+                for (std::size_t idx = poolStart; idx < out.size(); ++idx) applyModifiers(*pMod, c, out[idx]);
             }
         }
     }
+    auto tMod = doc.find("modifier");
+    if (tMod == doc.end()) tMod = doc.find("functions");
+    if (tMod != doc.end()) {
+        for (std::size_t idx = tableStart; idx < out.size(); ++idx) applyModifiers(*tMod, c, out[idx]);
+    }
+    out.erase(std::remove_if(out.begin() + static_cast<std::ptrdiff_t>(tableStart), out.end(),
+                             [](const ItemStack& s) { return s.count <= 0; }),
+              out.end());
 }
 
 std::vector<ItemStack> BlockLoot::drops(Block block, const ItemStack& tool, std::mt19937& random, float luck) const {

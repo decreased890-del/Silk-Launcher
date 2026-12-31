@@ -279,7 +279,8 @@ const Pool& Assembler::pool(const std::string& name) {
         for (int i = 0; i < weight; ++i) loaded.flat.push_back(index);
     };
     for (const json& entry : doc->value("elements", json::array())) {
-        const int weight = std::max(1, entry.value("weight", 1));
+        const int weight = entry.value("weight", 1);
+        if (weight <= 0) continue;
         const json& elementJson = entry.value("element", json::object());
         const std::string type = withoutNamespace(elementJson.value("element_type", std::string{}));
         if (type == "empty_pool_element") {
@@ -299,9 +300,14 @@ const Pool& Assembler::pool(const std::string& name) {
             loaded.elements.push_back(std::move(element));
             for (int i = 0; i < weight; ++i) loaded.flat.push_back(index);
         } else if (type == "feature_pool_element") {
-            // (a feature and no template: it places no blocks here, and it is not the empty element either -- the list
-            // treats it as a candidate with nothing in it)
-            addElement(elementJson, weight, true);
+            // (a feature with no template blocks: skip without acting like an empty_pool_element terminator)
+            Element element;
+            element.weight = weight;
+            element.empty = false;
+            element.rigid = elementJson.value("projection", std::string("rigid")) != "terrain_matching";
+            const int index = static_cast<int>(loaded.elements.size());
+            loaded.elements.push_back(std::move(element));
+            for (int i = 0; i < weight; ++i) loaded.flat.push_back(index);
         } else if (type == "single_pool_element" || type == "legacy_single_pool_element") {
             addElement(elementJson, weight, false);
         }
@@ -363,7 +369,7 @@ const std::vector<Assembler::RawJig>& Assembler::rawJigs(const StructureTemplate
             jig.name = block.nbt.getString("name");
             jig.target = block.nbt.getString("target");
             jig.pool = block.nbt.getString("pool");
-            jig.rollable = block.nbt.getString("joint") == "rollable";
+            jig.rollable = block.nbt.get("joint") != nullptr ? (block.nbt.getString("joint") == "rollable") : (jig.front >= 2);
             jig.selectionPriority = static_cast<int>(block.nbt.getInt("selection_priority", 0));
             jig.placementPriority = static_cast<int>(block.nbt.getInt("placement_priority", 0));
         }
@@ -558,8 +564,20 @@ JigsawPlacement Assembler::run(int minY, int maxY) {
         // fresh chunk; a piece placed over another piece's block is not a case vanilla's protected blocks covers)
         target.existing = [](int, int, int) { return Block::Air; };
         target.set = [&out](int x, int y, int z, Block state) { out.blocks.push_back(PlacedStructureBlock{x, y, z, state}); };
+        target.blockEntity = [&out](int x, int y, int z, const NbtTag& nbt) {
+            out.blockEntities.push_back(PlacedBlockEntity{x, y, z, nbt.getString("id"), nbt});
+        };
+        target.entity = [&out](const std::string& id, double x, double y, double z, float yaw, const NbtTag& nbt) {
+            out.entities.push_back(PlacedEntity{id, x, y, z, yaw, nbt});
+        };
         for (const ElementPart& part : piece.element->parts) {
-            if (part.templ) (void)placeTemplate(*part.templ, part.processors, registry_, tags_, piece.x, piece.y, piece.z, piece.rotation, target);
+            if (!part.templ) continue;
+            int palette = 0;
+            if (part.templ->allPalettes.size() > 1) {
+                JavaRandom pRng(positionSeed(piece.x, piece.y, piece.z));
+                palette = pRng.nextInt(static_cast<std::int32_t>(part.templ->allPalettes.size()));
+            }
+            (void)placeTemplate(*part.templ, part.processors, registry_, tags_, piece.x, piece.y, piece.z, piece.rotation, target, 0, palette);
         }
         out.pieces.push_back(PlacedPiece{piece.box.x0, piece.box.y0, piece.box.z0, piece.box.x1, piece.box.y1, piece.box.z1, piece.groundDelta});
     }

@@ -41,14 +41,14 @@ const std::vector<MobSpecies>& makeSpecies() {
         {"iron_golem", MobKind::Neutral, 100.0f, 0.25f, 7.0f, 16.0f, kMobAngryWhenHurt, 5, {{{"iron_ingot", 0, 2, 1.0f}, {"poppy", 0, 2, 1.0f}}}},
         {"snow_golem", MobKind::Passive, 4.0f, 0.2f, 0.0f, 16.0f, kMobNoFallDamage | kMobHurtByWater, 1, {{{"snowball", 0, 15, 1.0f}}}},
         {"piglin", MobKind::Neutral, 16.0f, 0.23f, 5.0f, 35.0f, kMobAngryWhenHurt | kMobFireImmune, 5, {{{"gold_nugget", 0, 1, 1.0f}}}},
-        {"piglin_brute", MobKind::Hostile, 50.0f, 0.23f, 7.0f, 35.0f, kMobFireImmune, 5, {{{"gold_nugget", 0, 1, 1.0f}}}},
+        {"piglin_brute", MobKind::Hostile, 50.0f, 0.23f, 7.0f, 35.0f, kMobFireImmune, 20, {{}}},
         {"drowned", MobKind::Hostile, 20.0f, 0.23f, 3.0f, 35.0f, 0, 5, {{{"rotten_flesh", 0, 2, 1.0f}, {"copper_ingot", 1, 1, 0.11f}}}},
         {"zombie_villager", MobKind::Hostile, 20.0f, 0.23f, 3.0f, 35.0f, kMobBurnsInDaylight, 5, {{{"rotten_flesh", 0, 2, 1.0f}}}},
         {"villager", MobKind::Passive, 20.0f, 0.24f, 0.0f, 16.0f, 0, 1, {{}}},
         {"wandering_trader", MobKind::Passive, 20.0f, 0.24f, 0.0f, 16.0f, 0, 1, {{}}},
         {"pillager", MobKind::Hostile, 24.0f, 0.27f, 5.0f, 35.0f, kMobArcher, 5, {{{"arrow", 0, 2, 1.0f}, {"emerald", 0, 1, 1.0f}}}},
         {"vindicator", MobKind::Hostile, 24.0f, 0.27f, 5.0f, 35.0f, 0, 5, {{{"emerald", 0, 1, 1.0f}}}},
-        {"evoker", MobKind::Hostile, 24.0f, 0.26f, 5.0f, 35.0f, kMobFangs, 10, {{{"emerald", 0, 1, 1.0f}}}},
+        {"evoker", MobKind::Hostile, 24.0f, 0.26f, 5.0f, 35.0f, kMobFangs, 10, {{{"totem_of_undying", 1, 1, 1.0f}, {"emerald", 0, 1, 1.0f}}}},
         {"illusioner", MobKind::Hostile, 32.0f, 0.26f, 5.0f, 35.0f, 0, 5, {{}}},
         {"witch", MobKind::Hostile, 26.0f, 0.25f, 0.0f, 35.0f, 0, 5, {{{"glowstone_dust", 0, 1, 0.5f}, {"redstone", 0, 1, 0.5f}}}},
         {"mooshroom", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"beef", 1, 3, 1.0f}, {"leather", 0, 2, 1.0f}}}},
@@ -253,7 +253,7 @@ const KitRule kKits[] = {
     {"wither_skeleton", "stone_sword", nullptr, 1.0f, 0.085f, false, 0},
     {"piglin", nullptr, nullptr, 1.0f, 0.085f, false, 1},
     {"zombified_piglin", nullptr, nullptr, 1.0f, 0.085f, false, 0},
-    {"piglin_brute", "golden_axe", nullptr, 1.0f, 0.085f, false, 1},
+    {"piglin_brute", "golden_axe", nullptr, 1.0f, 0.085f, false, 0},
     {"pillager", "crossbow", nullptr, 1.0f, 0.085f, false, 0},
     {"vindicator", "iron_axe", nullptr, 1.0f, 0.085f, false, 0},
     {"vex", "iron_sword", nullptr, 1.0f, 0.0f, false, 0},
@@ -435,7 +435,7 @@ Mob* Mobs::spawn(const std::string& type, double x, double y, double z, bool per
     m.yaw = m.yawo = random() * 360.0f - 180.0f;
     m.health = species->health;
     rollMountAttributes(m, [this] { return equipUniform_(equipRng_); });
-    m.persistent = persistent || type == "elder_guardian" || type == "shulker" || type == "wither" || type == "warden";  // (the ones that never go away)
+    m.persistent = persistent || type == "elder_guardian" || type == "shulker" || type == "wither" || type == "piglin_brute";  // (the ones that never go away)
     m.ambientTimer = -randomInt(80);
     m.eggTimer = 6000 + randomInt(6000);
     m.flyAngle = random() * 6.28318f;
@@ -811,6 +811,8 @@ void Mobs::pickUpItems(std::vector<ItemEntity>& items) {
                 falcon::log::line("mob: %s #%d took a %s off the ground for slot %d (%s)\n", m.species->id, m.id, item.stack.type().name.c_str(), static_cast<int>(slot), held.c_str());
             }
             m.equipment[static_cast<std::size_t>(slot)] = item.stack.copyWithCount(1);
+            m.equipmentDropChance[static_cast<std::size_t>(slot)] = 2.0f;
+            m.persistent = true;
             item.stack.shrink(1);
             if (item.stack.isEmpty()) item.stack = ItemStack();
             if (host_.sound) host_.sound("entity.item.pickup", m.x, m.y, m.z, 0.2f, 2.0f, false);
@@ -3016,7 +3018,7 @@ NbtTag Mobs::toNbt() const {
         t.put("yaw", flt(static_cast<double>(m.yaw)));
         t.put("health", flt(static_cast<double>(m.health)));
         t.put("persistent", NbtTag::ofBool(m.persistent));
-        if (m.variant != 0) t.put("Variant", NbtTag::ofInteger(NbtTag::Type::Int, m.variant));
+        if (m.variant != 0 && !isHorseKind(m.species->id)) t.put("Variant", NbtTag::ofInteger(NbtTag::Type::Int, m.variant));
         if (m.stateTicks != 0) t.put("StateTicks", NbtTag::ofInteger(NbtTag::Type::Int, m.stateTicks));
         if ((m.species->traits & kMobCube) != 0) t.put("Size", NbtTag::ofInteger(NbtTag::Type::Int, m.size));
         t.put("burn", NbtTag::ofInteger(NbtTag::Type::Int, m.burn));

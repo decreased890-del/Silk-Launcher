@@ -46,14 +46,16 @@ std::string GameSession::defaultSpawnerMob(int x, int y, int z) const {
                     stronghold = true;
                     break;
                 }
-                if (name == "oak_planks" || name == "oak_fence" || name == "rail" || name == "powered_rail" || name == "detector_rail") mineshaft = true;
+                if (name == "oak_planks" || name == "oak_fence" || name == "dark_oak_planks" || name == "dark_oak_fence" ||
+                    name == "rail" || name == "powered_rail" || name == "detector_rail") mineshaft = true;
             }
         }
     }
     if (stronghold) return "silverfish";
     if (mineshaft || (y < -8 && (hashPos(x, y, z) & 3u) == 0)) return "cave_spider";
-    static constexpr const char* kOverworld[] = {"zombie", "skeleton", "spider"};
-    return kOverworld[hashPos(x, y, z) % 3];
+    // Vanilla dungeon weights: 50% zombie, 25% skeleton, 25% spider.
+    static constexpr const char* kOverworld[] = {"zombie", "zombie", "skeleton", "spider"};
+    return kOverworld[hashPos(x, y, z) & 3u];
 }
 
 // BaseSpawner: the monster spawner block. Its state lives in the block storages (BlockStorage::spawner), so it is saved
@@ -91,8 +93,123 @@ void GameSession::tickSpawners() {
             if (std::abs(cp.x - pcx) > reach || std::abs(cp.z - pcz) > reach) continue;
             if (!spawnerScanned_.insert(cp).second) continue;
             ++scanned;
-            const int sy0 = dimension_ == 1 ? 4 : (dimension_ == 2 ? 6 : 0);
-            const int sy1 = dimension_ == 2 ? 11 : 11;
+            // Sync exact structure block-entity NBT (LootTable, SpawnData, TrialSpawner, Vault) into BlockStorages.
+            if (chunk->metadata) {
+                for (const ChunkBlockEntity& be : chunk->metadata->blockEntities) {
+                    const std::array<int, 3> bpos{be.x, be.y, be.z};
+                    const Block blk = level.block(be.x, be.y, be.z);
+                    const std::string& bname = registry_->type(blk).name;
+                    if (bname == "spawner") {
+                        BlockStorage& st = storages_.ensure(bpos, StorageKind::Spawner);
+                        if (st.spawner.mob.empty()) {
+                            if (const NbtTag* sd = be.nbt.get("SpawnData")) {
+                                if (const NbtTag* ent = sd->get("entity")) {
+                                    std::string mid = ent->getString("id");
+                                    if (mid.starts_with("minecraft:")) mid.erase(0, 10);
+                                    if (!mid.empty()) st.spawner.mob = std::move(mid);
+                                }
+                            }
+                            if (st.spawner.mob.empty()) st.spawner.mob = defaultSpawnerMob(be.x, be.y, be.z);
+                        }
+                    } else if (bname == "trial_spawner") {
+                        BlockStorage& st = storages_.ensure(bpos, StorageKind::TrialSpawner);
+                        st.trialSpawner.ominous = registry_->get(blk, "ominous") == "true";
+                        if (const NbtTag* cfg = be.nbt.get(st.trialSpawner.ominous ? "ominous_config" : "normal_config")) {
+                            st.trialSpawner.configuredTotal = static_cast<int>(cfg->getInt("total_mobs", st.trialSpawner.configuredTotal));
+                            st.trialSpawner.simultaneousMobs = static_cast<int>(cfg->getInt("simultaneous_mobs", st.trialSpawner.simultaneousMobs));
+                            if (const NbtTag* sd = cfg->get("spawn_potentials"); sd != nullptr && !sd->items.empty()) {
+                                if (const NbtTag* data = sd->items[0].get("data")) {
+                                    if (const NbtTag* ent = data->get("entity")) {
+                                        std::string mid = ent->getString("id");
+                                        if (mid.starts_with("minecraft:")) mid.erase(0, 10);
+                                        if (!mid.empty()) st.trialSpawner.mob = std::move(mid);
+                                    }
+                                }
+                            }
+                            if (const NbtTag* lts = cfg->get("loot_tables_to_eject"); lts != nullptr && !lts->items.empty()) {
+                                const std::string ej = lts->items[0].getString("data");
+                                if (!ej.empty()) {
+                                    if (st.trialSpawner.ominous) st.trialSpawner.ominousLootTable = ej;
+                                    else st.trialSpawner.lootTable = ej;
+                                }
+                            }
+                        }
+                    } else if (bname == "vault") {
+                        BlockStorage& st = storages_.ensure(bpos, StorageKind::Vault);
+                        st.vault.ominous = registry_->get(blk, "ominous") == "true";
+                        if (const NbtTag* cfg = be.nbt.get("config")) {
+                            if (const std::string lt = cfg->getString("loot_table"); !lt.empty()) st.vault.lootTable = lt;
+                        }
+                    } else if (const StorageKind sk = storageKindOf(bname); sk == StorageKind::Chest || sk == StorageKind::Barrel || sk == StorageKind::Dispenser || sk == StorageKind::DecoratedPot) {
+                        if (const std::string lt = be.nbt.getString("LootTable"); !lt.empty()) {
+                            BlockStorage& st = storages_.ensure(bpos, sk);
+                            if (!st.looted && st.lootTable.empty()) {
+                                st.lootTable = lt;
+                                st.lootTableSeed = be.nbt.getInt("LootTableSeed", 0);
+                            }
+                        }
+                    }
+                }
+                // Spawn non-mob structure entities (Elytra/template item frames, mineshaft chest minecarts).
+                for (const ChunkEntitySpawn& es : chunk->metadata->entities) {
+                    std::string sid = es.id;
+                    if (sid.starts_with("minecraft:")) sid.erase(0, 10);
+                    if (sid == "item_frame" || sid == "glow_item_frame") {
+                        const int fx = static_cast<int>(std::floor(es.x));
+                        const int fy = static_cast<int>(std::floor(es.y));
+                        const int fz = static_cast<int>(std::floor(es.z));
+                        bool exists = false;
+                        for (const LocalHanging& h : localHangings_) {
+                            if (h.frame && std::abs(h.x - fx) <= 1 && std::abs(h.y - fy) <= 1 && std::abs(h.z - fz) <= 1) {
+                                exists = true;
+                                break;
+                            }
+                        }
+                        if (exists) continue;
+                        LocalHanging frame;
+                        frame.frame = true;
+                        frame.glow = (sid == "glow_item_frame");
+                        frame.x = fx;
+                        frame.y = fy;
+                        frame.z = fz;
+                        const int nbtFacing = static_cast<int>(es.nbt.getInt("Facing", 3));
+                        frame.facing = nbtFacing == 2 ? 2 : nbtFacing == 3 ? 0 : nbtFacing == 4 ? 1 : nbtFacing == 5 ? 3 : 0;
+                        frame.rotation = static_cast<int>(es.nbt.getInt("ItemRotation", 0)) & 7;
+                        if (const NbtTag* itemTag = es.nbt.get("Item")) {
+                            const std::string itemId = itemTag->getString("id");
+                            const int count = std::max(1, static_cast<int>(itemTag->getInt("count", itemTag->getInt("Count", 1))));
+                            if (const auto item = itemRegistry().find(itemId); item && *item != Item::Air) {
+                                frame.item = ItemStack(*item, count);
+                            }
+                        }
+                        frame.id = nextHangingId_++;
+                        localHangings_.push_back(std::move(frame));
+                    } else if (sid == "chest_minecart") {
+                        bool exists = false;
+                        for (const LocalMinecart& c : localMinecarts_) {
+                            if (std::abs(c.body.x - es.x) <= 2.0 && std::abs(c.body.y - es.y) <= 2.0 && std::abs(c.body.z - es.z) <= 2.0) {
+                                exists = true;
+                                break;
+                            }
+                        }
+                        if (exists) continue;
+                        LocalMinecart cart;
+                        cart.type = "chest_minecart";
+                        cart.body.x = es.x;
+                        cart.body.y = es.y;
+                        cart.body.z = es.z;
+                        cart.body.yaw = es.yaw;
+                        cart.xo = es.x;
+                        cart.yo = es.y;
+                        cart.zo = es.z;
+                        cart.yawo = es.yaw;
+                        cart.id = nextMinecartId_++;
+                        localMinecarts_.push_back(std::move(cart));
+                    }
+                }
+            }
+            const int sy0 = dimension_ == 1 ? 4 : 0;
+            const int sy1 = kSectionCount - 1;  // scan full world height (mountain dungeons above Y=127)
             std::array<Block, kSectionVolume> decoded{};
             for (int sy = sy0; sy <= sy1; ++sy) {
                 const SectionPtr& sec = chunk->sections[static_cast<std::size_t>(sy)];
@@ -135,36 +252,38 @@ void GameSession::tickSpawners() {
         static const bool logSpawners = std::getenv("FALCON_SPAWNER_LOG") != nullptr;
         if (sp.mob.empty() || mobSpecies(sp.mob) == nullptr) { sp.delay = 20; continue; }
         const double cx = pos[0] + 0.5, cy = pos[1] + 0.5, cz = pos[2] + 0.5;
-        const double pdx = player_.x - cx, pdy = player_.eyeY() - cy, pdz = player_.z - cz;
+        const double pdx = player_.x - cx, pdy = player_.y - cy, pdz = player_.z - cz;
         const bool near = pdx * pdx + pdy * pdy + pdz * pdz <= static_cast<double>(sp.requiredPlayerRange) * sp.requiredPlayerRange;
         if (logSpawners && gameTime_ % 20 == 0) falcon::log::line("spawner %d %d %d: %s delay %d near %d\n", pos[0], pos[1], pos[2], sp.mob.c_str(), sp.delay, near ? 1 : 0);
         if (!near) { if (sp.delay > 20) sp.delay = 20; continue; }
         if (sp.delay > 0) { --sp.delay; continue; }
-        // Count the same kind within the spawner's reach: BaseSpawner.maxNearbyEntities.
+        // BaseSpawner.maxNearbyEntities: AABB (x +- spawnRange, y +- spawnRange, z +- spawnRange).
         int nearby = 0;
-        const double reach = sp.spawnRange + 2.0;
+        const double reach = static_cast<double>(sp.spawnRange);
         for (const Mob& m : mobSim_->mobs()) {
             if (m.dead() || m.species == nullptr || sp.mob != m.species->id) continue;
-            const double dx = m.x - cx, dy = m.y - cy, dz = m.z - cz;
-            if (dx * dx + dy * dy + dz * dz <= reach * reach) ++nearby;
+            if (std::abs(m.x - cx) <= reach && std::abs(m.y - cy) <= reach && std::abs(m.z - cz) <= reach) ++nearby;
         }
+        bool spawnedAny = false;
         if (nearby < sp.maxNearby) {
-            bool spawnedAny = false;
             for (int attempt = 0; attempt < sp.spawnCount; ++attempt) {
                 const double sx = cx + (static_cast<double>(randomFloat()) - randomFloat()) * sp.spawnRange;
-                const double sy = static_cast<double>(pos[1]) + (static_cast<double>(randomFloat()) - randomFloat()) * 2.0;
+                const double sy = static_cast<double>(pos[1] + randomInt(3) - 1);
                 const double sz = cz + (static_cast<double>(randomFloat()) - randomFloat()) * sp.spawnRange;
                 const int bx = static_cast<int>(std::floor(sx)), by = static_cast<int>(std::floor(sy)), bz = static_cast<int>(std::floor(sz));
                 if (by <= kMinY || by >= kMaxY - 2) continue;
                 const Block feet = level.block(bx, by, bz), head = level.block(bx, by + 1, bz);
-                if (!(registry_->isAir(feet) || registry_->state(feet).has(kStateReplaceable)) || !registry_->isAir(head)) continue;
+                const bool feetOk = registry_->isAir(feet) || registry_->state(feet).has(kStateReplaceable) || registry_->type(feet).name == "cobweb";
+                const bool headOk = registry_->isAir(head) || registry_->type(head).name == "cobweb";
+                if (!feetOk || !headOk) continue;
                 if (std::abs(sx - player_.x) < 0.8 && std::abs(sz - player_.z) < 0.8 && std::abs(sy - player_.y) < 1.8) continue;
-                // Vanilla Monster / Blaze spawner light-level checks.
                 int sky = 0, blk = 0;
                 renderer_.lightAt(bx, by, bz, sky, blk);
-                const bool isBlaze = sp.mob == "blaze";
-                const bool isPassive = sp.mob == "pig" || sp.mob == "cow" || sp.mob == "sheep" || sp.mob == "chicken";
-                if (!isPassive && (isBlaze ? (blk > 11) : (blk > 0 || sky > 7))) continue;
+                const bool lightRelaxed = sp.mob == "blaze" || sp.mob == "silverfish";
+                const bool nonDarkMob = sp.mob == "pig" || sp.mob == "cow" || sp.mob == "sheep" || sp.mob == "chicken" ||
+                                        sp.mob == "slime" || sp.mob == "magma_cube" || sp.mob == "ghast" || sp.mob == "bat" ||
+                                        sp.mob == "squid" || sp.mob == "glow_squid" || sp.mob == "mooshroom" || sp.mob == "axolotl";
+                if (!nonDarkMob && (lightRelaxed ? (blk > 11) : (blk > 0 || sky > 7))) continue;
                 Mob* mob = mobSim_->spawn(sp.mob, sx, sy, sz, false);
                 if (mob == nullptr) break;
                 mob->yaw = mob->yawo = static_cast<float>(randomFloat() * 360.0 - 180.0);
@@ -180,7 +299,7 @@ void GameSession::tickSpawners() {
                 }
             }
         }
-        sp.delay = 200 + static_cast<int>(randomFloat() * 601.0f);  // BaseSpawner: minSpawnDelay 200, maxSpawnDelay 800
+        sp.delay = 200 + randomInt(600);  // BaseSpawner: minSpawnDelay 200, maxSpawnDelay 800 (exclusive)
     }
 }
 
@@ -215,13 +334,14 @@ void GameSession::triggerSculkShrieker(int x, int y, int z) {
                 const Block ground = renderer_.level().block(sx, sy - 1, sz);
                 const Block feet = renderer_.level().block(sx, sy, sz);
                 const Block head = renderer_.level().block(sx, sy + 1, sz);
-                if (!registry_->state(ground).has(kStateFullCollision) || !registry_->isAir(feet) || !registry_->isAir(head)) continue;
-                if (Mob* w = mobSim_->spawn("warden", sx + 0.5, sy, sz + 0.5, true)) {
-                    w->angry = true;
+                const Block topHead = renderer_.level().block(sx, sy + 2, sz);
+                if (!registry_->state(ground).has(kStateFullCollision) || !registry_->isAir(feet) || !registry_->isAir(head) || !registry_->isAir(topHead)) continue;
+                if (Mob* w = mobSim_->spawn("warden", sx + 0.5, sy, sz + 0.5, false)) {
+                    w->angry = 1200;
                     w->target = 1;
                     playWorldSound("entity.warden.emerge", SoundSource::Hostile, 5.0f, 1.0f, &at);
-                    shriekerWarningLevel_ = 0;
-                    shriekerDecayTicks_ = 0;
+                    // Vanilla keeps warning level at 4 (decays over 12000 ticks) rather than resetting to 0.
+                    shriekerDecayTicks_ = 12000;
                 }
                 break;
             }
@@ -237,25 +357,23 @@ void GameSession::onWorldVibration(int x, int y, int z, int frequency) {
             if (m.dead() || m.species == nullptr || std::string_view(m.species->id) != "warden") continue;
             const double dx = m.x - (x + 0.5), dy = m.y - (y + 0.5), dz = m.z - (z + 0.5);
             if (dx * dx + dy * dy + dz * dz <= 16.0 * 16.0) {
-                m.angry = true;
+                m.angry = 1200;
                 m.target = 1;
             }
         }
     }
-    // Only significant player-like vibrations trigger a nearby sculk shrieker (within 8 blocks).
-    if (frequency >= vibration::entityDamage) {
-        const Level& lvl = renderer_.level();
-        for (int dy = -6; dy <= 6; ++dy) {
-            for (int dz = -6; dz <= 6; ++dz) {
-                for (int dx = -6; dx <= 6; ++dx) {
-                    if (dx * dx + dy * dy + dz * dz > 64) continue;
-                    const int bx = x + dx, by = y + dy, bz = z + dz;
-                    if (!lvl.isLoaded(bx, bz)) continue;
-                    const Block b = lvl.block(bx, by, bz);
-                    if (registry_->type(b).name == "sculk_shrieker" && registry_->get(b, "shrieking") == "false") {
-                        triggerSculkShrieker(bx, by, bz);
-                        return;
-                    }
+    // Any non-occluded vibration within 8 blocks triggers a nearby sculk shrieker.
+    const Level& lvl = renderer_.level();
+    for (int dy = -8; dy <= 8; ++dy) {
+        for (int dz = -8; dz <= 8; ++dz) {
+            for (int dx = -8; dx <= 8; ++dx) {
+                if (dx * dx + dy * dy + dz * dz > 64) continue;
+                const int bx = x + dx, by = y + dy, bz = z + dz;
+                if (!lvl.isLoaded(bx, bz)) continue;
+                const Block b = lvl.block(bx, by, bz);
+                if (registry_->type(b).name == "sculk_shrieker" && registry_->get(b, "shrieking") == "false") {
+                    triggerSculkShrieker(bx, by, bz);
+                    return;
                 }
             }
         }
@@ -327,56 +445,71 @@ void GameSession::unpackContainerLoot(int x, int y, int z, BlockStorage& storage
             return;
         }
     }
-    // Scan surrounding blocks (radius 4) to identify the structure this container belongs to.
+    // Priority 1: exact LootTable NBT from structure templates/generators (works for Chest, Barrel, Dispenser, DecoratedPot).
     const Level& lvl = renderer_.level();
-    bool purpur = false, netherBrick = false, blackstone = false, sandstone = false, mossy = false;
-    bool stoneBricks = false, darkOak = false, spawner = false, snow = false, deepslate = false;
-    bool copper = false, wool = false, sandAbove = false, prismarine = false;
-    for (int dy = -2; dy <= 3; ++dy) {
-        for (int dz = -4; dz <= 4; ++dz) {
-            for (int dx = -4; dx <= 4; ++dx) {
-                if (!lvl.isLoaded(x + dx, z + dz)) continue;
-                const std::string& n = registry_->type(lvl.block(x + dx, y + dy, z + dz)).name;
-                if (n == "air" || n == "cave_air" || n == "water") continue;
-                if (dx == 0 && dz == 0 && dy > 0 && n == "sand") sandAbove = true;
-                if (n == "purpur_block" || n == "purpur_pillar") purpur = true;
-                else if (n == "nether_bricks") netherBrick = true;
-                else if (n == "polished_blackstone_bricks" || n == "gilded_blackstone") blackstone = true;
-                else if (n == "cut_sandstone" || n == "chiseled_sandstone") sandstone = true;
-                else if (n == "mossy_cobblestone") mossy = true;
-                else if (n == "stone_bricks" || n == "cracked_stone_bricks") stoneBricks = true;
-                else if (n == "dark_oak_planks") darkOak = true;
-                else if (n == "spawner") spawner = true;
-                else if (n == "snow_block") snow = true;
-                else if (n == "reinforced_deepslate" || n == "polished_deepslate" || n == "deepslate_bricks") deepslate = true;
-                else if (n.find("copper") != std::string::npos || n == "tuff_bricks") copper = true;
-                else if (n.ends_with("_wool") || n == "campfire") wool = true;
-                else if (n == "prismarine_bricks") prismarine = true;
+    std::string exactTable = storage.lootTable;
+    std::int64_t exactSeed = storage.lootTableSeed;
+    if (exactTable.empty()) {
+        if (const Chunk* ch = lvl.chunk({chunkOf(x), chunkOf(z)}); ch != nullptr && ch->metadata) {
+            if (const ChunkBlockEntity* be = ch->metadata->findBlockEntity(x, y, z)) {
+                exactTable = be->nbt.getString("LootTable");
+                exactSeed = be->nbt.getInt("LootTableSeed", 0);
             }
         }
     }
-    const char* table = nullptr;
-    if (dimension_ == 2 && purpur) table = "chests/end_city_treasure";
-    else if (dimension_ == 1 && blackstone) table = "chests/bastion_treasure";
-    else if (dimension_ == 1 && netherBrick) table = "chests/nether_bridge";
-    else if (dimension_ == 0) {
-        if (copper && y < 40) table = "chests/trial_chambers/supply";
-        else if (deepslate && y < -20) table = "chests/ancient_city";
-        else if (spawner) table = "chests/simple_dungeon";
-        else if (sandAbove && y >= 55 && y <= 66) table = "chests/buried_treasure";
-        else if (sandstone && y >= 58) table = "chests/desert_pyramid";
-        else if (mossy && y >= 60) table = "chests/jungle_temple";
-        else if (darkOak && y >= 60) table = "chests/woodland_mansion";
-        else if (stoneBricks && y < 50) table = "chests/stronghold_corridor";
-        else if (snow && y >= 50) table = "chests/igloo_chest";
-        else if (wool && y >= 60) table = "chests/village/village_plains_house";
-        else if (prismarine) table = "chests/underwater_ruin_big";
+    std::string chosenTable = exactTable;
+    if (chosenTable.empty()) {
+        // Fallback heuristic only for legacy worlds/chunks lacking structure block-entity metadata.
+        bool purpur = false, netherBrick = false, blackstone = false, sandstone = false, mossy = false;
+        bool stoneBricks = false, darkOak = false, spawner = false, snow = false, deepslate = false;
+        bool tuffBricks = false, copperBlock = false, wool = false, sandAbove = false, prismarine = false;
+        for (int dy = -2; dy <= 3; ++dy) {
+            for (int dz = -4; dz <= 4; ++dz) {
+                for (int dx = -4; dx <= 4; ++dx) {
+                    if (!lvl.isLoaded(x + dx, z + dz)) continue;
+                    const std::string& n = registry_->type(lvl.block(x + dx, y + dy, z + dz)).name;
+                    if (n == "air" || n == "cave_air" || n == "water") continue;
+                    if (dx == 0 && dz == 0 && dy > 0 && n == "sand") sandAbove = true;
+                    if (n == "purpur_block" || n == "purpur_pillar") purpur = true;
+                    else if (n == "nether_bricks") netherBrick = true;
+                    else if (n == "polished_blackstone_bricks" || n == "gilded_blackstone") blackstone = true;
+                    else if (n == "cut_sandstone" || n == "chiseled_sandstone") sandstone = true;
+                    else if (n == "mossy_cobblestone") mossy = true;
+                    else if (n == "stone_bricks" || n == "cracked_stone_bricks") stoneBricks = true;
+                    else if (n == "dark_oak_planks") darkOak = true;
+                    else if (n == "spawner") spawner = true;
+                    else if (n == "snow_block") snow = true;
+                    else if (n == "reinforced_deepslate" || n == "polished_deepslate" || n == "deepslate_bricks") deepslate = true;
+                    else if (n == "tuff_bricks" || n == "chiseled_tuff_bricks") tuffBricks = true;
+                    else if (n.find("copper_block") != std::string::npos || n.find("chiseled_copper") != std::string::npos || n.find("copper_grate") != std::string::npos) copperBlock = true;
+                    else if (n.ends_with("_wool") || n == "campfire") wool = true;
+                    else if (n == "prismarine_bricks") prismarine = true;
+                }
+            }
+        }
+        if (dimension_ == 2 && purpur) chosenTable = "chests/end_city_treasure";
+        else if (dimension_ == 1 && blackstone) chosenTable = "chests/bastion_other";
+        else if (dimension_ == 1 && netherBrick) chosenTable = "chests/nether_bridge";
+        else if (dimension_ == 0) {
+            if ((tuffBricks || copperBlock) && y < 40) chosenTable = "chests/trial_chambers/supply";
+            else if (deepslate && y < -20) chosenTable = "chests/ancient_city";
+            else if (spawner) chosenTable = "chests/simple_dungeon";
+            else if (sandAbove && y >= 55 && y <= 66) chosenTable = "chests/buried_treasure";
+            else if (sandstone && y >= 58) chosenTable = "chests/desert_pyramid";
+            else if (mossy && y >= 60) chosenTable = "chests/jungle_temple";
+            else if (darkOak && y >= 60) chosenTable = "chests/woodland_mansion";
+            else if (stoneBricks && y < 50) chosenTable = "chests/stronghold_corridor";
+            else if (snow) chosenTable = "chests/igloo_chest";
+            else if (wool && y >= 60) chosenTable = "chests/village/village_plains_house";
+            else if (prismarine) chosenTable = "chests/underwater_ruin_big";
+        }
     }
     storage.looted = true;
-    if (table == nullptr) return;
+    if (chosenTable.empty()) return;
     loot_->setEnchantments(enchantments());
-    std::mt19937 gen(static_cast<std::mt19937::result_type>(static_cast<std::uint64_t>(info_.seed) ^ hashPos(x, y, z)));
-    std::vector<ItemStack> rolled = loot_->roll(table, gen, lootLuck());
+    const std::uint64_t seedVal = exactSeed != 0 ? static_cast<std::uint64_t>(exactSeed) : (static_cast<std::uint64_t>(info_.seed) ^ hashPos(x, y, z));
+    std::mt19937 gen(static_cast<std::mt19937::result_type>(seedVal));
+    std::vector<ItemStack> rolled = loot_->roll(chosenTable, gen, lootLuck());
     if (rolled.empty()) return;
     std::vector<int> slots;
     slots.reserve(static_cast<std::size_t>(storage.items.size()));
@@ -416,7 +549,7 @@ bool GameSession::useVault(int x, int y, int z) {
     playWorldSound("block.vault.open_shutter", SoundSource::Blocks, 1.0f, 1.0f, &at);
     loot_->setEnchantments(enchantments());
     std::mt19937 gen(static_cast<std::mt19937::result_type>(static_cast<std::uint64_t>(info_.seed) ^ hashPos(x, y, z)));
-    const char* table = ominous ? "chests/trial_chambers/reward_ominous" : "chests/trial_chambers/reward";
+    const std::string table = !st.vault.lootTable.empty() ? st.vault.lootTable : (ominous ? "chests/trial_chambers/reward_ominous" : "chests/trial_chambers/reward");
     for (ItemStack& reward : loot_->roll(table, gen, lootLuck())) {
         if (reward.isEmpty()) continue;
         itemEntities_.spawn(std::move(reward), at[0], at[1] + 0.5, at[2], (randomFloat() - 0.5) * 0.15, 0.25, (randomFloat() - 0.5) * 0.15, 10, randomFloat() * 6.2831855f);
@@ -440,7 +573,12 @@ void GameSession::tickTrialSpawners() {
         const bool inRange = dx * dx + dy * dy + dz * dz <= 14.0 * 14.0;
         if (ts.cooldownTicks > 0) {
             --ts.cooldownTicks;
-            if (ts.cooldownTicks == 0) setBlock(pos[0], pos[1], pos[2], registry_->with(b, "trial_spawner_state", "waiting_for_players"));
+            if (ts.cooldownTicks == 0) {
+                ts.ominous = false;
+                Block nb = registry_->with(b, "trial_spawner_state", "waiting_for_players");
+                nb = registry_->with(nb, "ominous", "false");
+                setBlock(pos[0], pos[1], pos[2], nb);
+            }
             continue;
         }
         // Convert Bad Omen -> Trial Omen when entering an active/waiting trial spawner's reach.
@@ -459,33 +597,56 @@ void GameSession::tickTrialSpawners() {
         });
         if (ts.totalMobs == 0) {
             if (!inRange) continue;
-            ts.totalMobs = ts.ominous ? 5 : 3;
+            const bool isBreeze = ts.mob == "breeze";
+            ts.totalMobs = ts.configuredTotal > 0 ? ts.configuredTotal : (isBreeze ? 2 : 6);
+            ts.simultaneousMobs = ts.simultaneousMobs > 0 ? ts.simultaneousMobs : (isBreeze ? 1 : 2);
             ts.remainingToSpawn = ts.totalMobs;
             ts.spawnDelay = 20;
             setBlock(pos[0], pos[1], pos[2], registry_->with(b, "trial_spawner_state", "active"));
         }
-        if (ts.remainingToSpawn > 0 && --ts.spawnDelay <= 0) {
+        if (ts.remainingToSpawn > 0 && static_cast<int>(ts.spawnedIds.size()) < std::max(1, ts.simultaneousMobs) && --ts.spawnDelay <= 0) {
             ts.spawnDelay = 40;
             const std::string& mobId = ts.mob.empty() ? std::string("breeze") : ts.mob;
-            const double sx = cx + (randomFloat() - 0.5) * 6.0;
-            const double sz = cz + (randomFloat() - 0.5) * 6.0;
-            if (Mob* m = mobSim_->spawn(mobId, sx, pos[1] + 0.2, sz, true)) {
-                ts.spawnedIds.push_back(m->id);
-                --ts.remainingToSpawn;
-                const std::array<double, 3> at = {sx, pos[1] + 0.5, sz};
-                playWorldSound("block.trial_spawner.spawn_mob", SoundSource::Blocks, 1.0f, 1.0f, &at);
+            for (int tries = 0; tries < 8; ++tries) {
+                const double sx = cx + (randomFloat() - 0.5) * 6.0;
+                const double sz = cz + (randomFloat() - 0.5) * 6.0;
+                const int bx = static_cast<int>(std::floor(sx)), by = pos[1], bz = static_cast<int>(std::floor(sz));
+                if (!level.isLoaded(bx, bz)) continue;
+                const Block ground = level.block(bx, by - 1, bz);
+                const Block feet = level.block(bx, by, bz);
+                const Block head = level.block(bx, by + 1, bz);
+                if (!registry_->state(ground).has(kStateFullCollision) || !registry_->isAir(feet) || !registry_->isAir(head)) continue;
+                if (Mob* m = mobSim_->spawn(mobId, sx, pos[1] + 0.05, sz, true)) {
+                    ts.spawnedIds.push_back(m->id);
+                    --ts.remainingToSpawn;
+                    const std::array<double, 3> at = {sx, pos[1] + 0.5, sz};
+                    playWorldSound("block.trial_spawner.spawn_mob", SoundSource::Blocks, 1.0f, 1.0f, &at);
+                }
+                break;
             }
         }
         if (ts.remainingToSpawn == 0 && ts.spawnedIds.empty()) {
             const std::array<double, 3> at = {cx, cy + 0.8, cz};
-            const char* keyId = ts.ominous ? "ominous_trial_key" : "trial_key";
-            if (const auto keyItem = itemRegistry().find(keyId)) {
-                itemEntities_.spawn(ItemStack(*keyItem, 1), at[0], at[1], at[2], (randomFloat() - 0.5) * 0.1, 0.25, (randomFloat() - 0.5) * 0.1, 10, 0.0f);
-            }
+            bool dropped = false;
             if (loot_) {
+                loot_->setEnchantments(enchantments());
                 std::mt19937 gen(static_cast<std::mt19937::result_type>(static_cast<std::uint64_t>(info_.seed) ^ hashPos(pos[0], pos[1], pos[2])));
-                for (ItemStack& reward : loot_->roll("spawners/trial_chamber/consumables", gen, lootLuck())) {
-                    if (!reward.isEmpty()) itemEntities_.spawn(std::move(reward), at[0], at[1], at[2], (randomFloat() - 0.5) * 0.15, 0.25, (randomFloat() - 0.5) * 0.15, 10, 0.0f);
+                const std::string& customTable = ts.ominous ? ts.ominousLootTable : ts.lootTable;
+                const std::string keyTable = !customTable.empty() ? customTable : (ts.ominous ? "spawners/ominous/trial_chamber/key" : "spawners/trial_chamber/key");
+                const std::string conTable = ts.ominous ? "spawners/ominous/trial_chamber/consumables" : "spawners/trial_chamber/consumables";
+                const auto rolledKey = loot_->roll(keyTable, gen, lootLuck());
+                const auto rolledCon = loot_->roll(conTable, gen, lootLuck());
+                for (const ItemStack& reward : (randomFloat() < 0.5f && !rolledKey.empty() ? rolledKey : rolledCon)) {
+                    if (!reward.isEmpty()) {
+                        itemEntities_.spawn(reward, at[0], at[1], at[2], (randomFloat() - 0.5) * 0.15, 0.25, (randomFloat() - 0.5) * 0.15, 10, 0.0f);
+                        dropped = true;
+                    }
+                }
+            }
+            if (!dropped) {
+                const char* keyId = ts.ominous ? "ominous_trial_key" : "trial_key";
+                if (const auto keyItem = itemRegistry().find(keyId)) {
+                    itemEntities_.spawn(ItemStack(*keyItem, 1), at[0], at[1], at[2], (randomFloat() - 0.5) * 0.1, 0.25, (randomFloat() - 0.5) * 0.1, 10, 0.0f);
                 }
             }
             playWorldSound("block.trial_spawner.eject_item", SoundSource::Blocks, 1.0f, 1.0f, &at);
@@ -514,6 +675,17 @@ void GameSession::tickEndCityEntities() {
         if (!chunk || std::abs(cp.x - pcx) > reach || std::abs(cp.z - pcz) > reach) continue;
         if (!endCityScanned_.insert(cp).second) continue;
         ++scanned;
+        // Skip the legacy brewing-stand heuristic when ChunkMetadata already recorded the ship's Elytra item_frame.
+        if (chunk->metadata) {
+            bool hasFrameEntity = false;
+            for (const ChunkEntitySpawn& es : chunk->metadata->entities) {
+                if (es.id == "minecraft:item_frame" || es.id == "item_frame") {
+                    hasFrameEntity = true;
+                    break;
+                }
+            }
+            if (hasFrameEntity) continue;
+        }
         int purpurCount = 0;
         std::optional<std::array<int, 3>> shipStand;
         std::array<Block, kSectionVolume> decoded{};

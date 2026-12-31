@@ -178,7 +178,7 @@ std::array<int, 3> rotateAboutCorner(int x, int y, int z, int rotation) {
 
 std::array<int, 3> zeroPositionOffset(const std::array<int, 3>& size, int rotation) {
     switch (rotation & 3) {
-        case 1: return {size[2], 0, 0};
+        case 1: return {size[2] - 1, 0, 0};
         case 2: return {size[0] - 1, 0, size[2] - 1};
         case 3: return {0, 0, size[0] - 1};
         default: return {0, 0, 0};
@@ -191,24 +191,51 @@ std::int64_t positionSeed(int x, int y, int z) {
     return seed >> 16;
 }
 
-// Mirror.FRONT_BACK, which is the mirror the game's structures use: it flips the x axis, so a state's east and west swap and
-// a stair's handedness turns over (Mirror.getRotation is a half turn for the blocks that face along that axis).
 Block mirrorBlockState(const BlockRegistry& registry, Block state) {
+    return mirrorBlockState(registry, state, 2);
+}
+
+// Mirror: 1 = LEFT_RIGHT (flips z axis: north<->south), 2 = FRONT_BACK (flips x axis: east<->west).
+Block mirrorBlockState(const BlockRegistry& registry, Block state, int mirror) {
+    if (mirror == 0) return state;
     Block out = state;
-    if (const std::string_view facing = registry.get(out, "facing"); facing == "east" || facing == "west") {
-        out = registry.with(out, "facing", facing == "east" ? "west" : "east");
+    const bool flipZ = (mirror == 1);
+    const char* a = flipZ ? "north" : "east";
+    const char* b = flipZ ? "south" : "west";
+    if (const std::string_view facing = registry.get(out, "facing"); facing == a || facing == b) {
+        out = registry.with(out, "facing", facing == a ? b : a);
     }
     if (const std::string_view shape = registry.get(out, "shape"); !shape.empty()) {
         if (shape == "inner_left") out = registry.with(out, "shape", "inner_right");
         else if (shape == "inner_right") out = registry.with(out, "shape", "inner_left");
         else if (shape == "outer_left") out = registry.with(out, "shape", "outer_right");
         else if (shape == "outer_right") out = registry.with(out, "shape", "outer_left");
+        else if (flipZ) {
+            if (shape == "ascending_north") out = registry.with(out, "shape", "ascending_south");
+            else if (shape == "ascending_south") out = registry.with(out, "shape", "ascending_north");
+            else if (shape == "south_east") out = registry.with(out, "shape", "north_east");
+            else if (shape == "south_west") out = registry.with(out, "shape", "north_west");
+            else if (shape == "north_east") out = registry.with(out, "shape", "south_east");
+            else if (shape == "north_west") out = registry.with(out, "shape", "south_west");
+        } else {
+            if (shape == "ascending_east") out = registry.with(out, "shape", "ascending_west");
+            else if (shape == "ascending_west") out = registry.with(out, "shape", "ascending_east");
+            else if (shape == "south_east") out = registry.with(out, "shape", "south_west");
+            else if (shape == "south_west") out = registry.with(out, "shape", "south_east");
+            else if (shape == "north_east") out = registry.with(out, "shape", "north_west");
+            else if (shape == "north_west") out = registry.with(out, "shape", "north_east");
+        }
     }
-    // The four-way blocks (iron bars, walls, fences): the east and west connections swap.
-    const std::string_view east = registry.get(out, "east"), west = registry.get(out, "west");
-    if (!east.empty() && !west.empty()) {
-        out = registry.with(out, "east", std::string(west));
-        out = registry.with(out, "west", std::string(east));
+    const std::string_view connA = registry.get(out, a), connB = registry.get(out, b);
+    if (!connA.empty() && !connB.empty()) {
+        out = registry.with(out, a, std::string(connB));
+        out = registry.with(out, b, std::string(connA));
+    }
+    if (const std::string_view hinge = registry.get(out, "hinge"); hinge == "left" || hinge == "right") {
+        out = registry.with(out, "hinge", hinge == "left" ? "right" : "left");
+    }
+    if (const std::string_view type = registry.get(out, "type"); type == "left" || type == "right") {
+        out = registry.with(out, "type", type == "left" ? "right" : "left");
     }
     return out;
 }
@@ -221,20 +248,23 @@ PlacementStats placeTemplate(const StructureTemplate& templ, const TemplateProce
     // caller drew for this piece.
     const std::vector<std::string>& states = templ.allPalettes.size() > 1 ? templ.allPalettes[static_cast<std::size_t>(palette) % templ.allPalettes.size()] : templ.palette;
     for (const StructureTemplate::Block& block : templ.blocks) {
-        // StructureTemplate.transform mirrors the position before it turns it (Mirror.FRONT_BACK: x = -x).
-        const int bx = mirror != 0 ? -block.x : block.x;
-        const std::array<int, 3> local = rotateAboutCorner(bx, block.y, block.z, quarter);
+        // StructureTemplate.transform mirrors the position before it turns it (1 = LEFT_RIGHT: z = -z, 2 = FRONT_BACK: x = -x).
+        const int bx = mirror == 2 ? -block.x : block.x;
+        const int bz = mirror == 1 ? -block.z : block.z;
+        const std::array<int, 3> local = rotateAboutCorner(bx, block.y, bz, quarter);
         const int x = zeroX + local[0], y = zeroY + local[1], z = zeroZ + local[2];
         const std::string& paletteText = states[block.palette];
-        // BlockIgnoreProcessor.STRUCTURE_BLOCK: a structure block is never placed.
-        if (paletteText.rfind("minecraft:structure_block", 0) == 0) continue;
+        // BlockIgnoreProcessor.STRUCTURE_BLOCK & STRUCTURE_VOID: never placed.
+        if (paletteText.rfind("minecraft:structure_block", 0) == 0 || paletteText.rfind("minecraft:structure_void", 0) == 0) continue;
         Block state = registry.parse(paletteText).value_or(Block::Air);
-        if (paletteText.rfind("minecraft:jigsaw", 0) == 0) {
+        const bool isJigsaw = paletteText.rfind("minecraft:jigsaw", 0) == 0;
+        if (isJigsaw) {
             // JigsawReplacementProcessor: the connector is replaced by its block entity's final_state (air when the file
             // does not write one), and the element's own processors then run on that state.
             state = Block::Air;
             if (block.hasNbt) {
                 const std::string finalState = block.nbt.getString("final_state");
+                if (finalState.rfind("minecraft:structure_void", 0) == 0) continue;
                 if (!finalState.empty() && finalState != "minecraft:air") state = registry.parse(finalState).value_or(Block::Air);
             }
         }
@@ -274,8 +304,11 @@ PlacementStats placeTemplate(const StructureTemplate& templ, const TemplateProce
         if (dropped) continue;
         // StructurePlaceSettings' processors run on the template's own state; the world state written is the mirrored and
         // turned one (Mirror then Rotation, as the game orders them).
-        if (mirror != 0) state = mirrorBlockState(registry, state);
+        if (mirror != 0) state = mirrorBlockState(registry, state, mirror);
         target.set(x, y, z, rotateBlockState(registry, state, quarter));
+        if (block.hasNbt && !isJigsaw && target.blockEntity) {
+            target.blockEntity(x, y, z, block.nbt);
+        }
         ++stats.placed;
         if (stats.maxX < stats.minX) {
             stats.minX = stats.maxX = x;
@@ -288,6 +321,52 @@ PlacementStats placeTemplate(const StructureTemplate& templ, const TemplateProce
             stats.maxX = std::max(stats.maxX, x);
             stats.maxY = std::max(stats.maxY, y);
             stats.maxZ = std::max(stats.maxZ, z);
+        }
+    }
+    if (target.entity && !templ.entities.empty()) {
+        const auto turnDouble = [quarter](double x, double y, double z) -> std::array<double, 3> {
+            switch (quarter) {
+                case 1: return {-z, y, x};
+                case 2: return {-x, y, -z};
+                case 3: return {z, y, -x};
+                default: return {x, y, z};
+            }
+        };
+        const auto transformFacing = [mirror, quarter](int f) -> int {
+            // 0 down, 1 up, 2 north (-Z), 3 south (+Z), 4 west (-X), 5 east (+X)
+            if (f < 2 || f > 5) return f;
+            if (mirror == 1 && (f == 2 || f == 3)) f = (f == 2 ? 3 : 2);
+            else if (mirror == 2 && (f == 4 || f == 5)) f = (f == 4 ? 5 : 4);
+            for (int r = 0; r < quarter; ++r) {
+                if (f == 2) f = 5;
+                else if (f == 5) f = 3;
+                else if (f == 3) f = 4;
+                else if (f == 4) f = 2;
+            }
+            return f;
+        };
+        for (const StructureTemplate::Entity& ent : templ.entities) {
+            const std::string entId = ent.nbt.getString("id");
+            if (entId.empty()) continue;
+            const double ex = mirror == 2 ? -ent.pos[0] : ent.pos[0];
+            const double ez = mirror == 1 ? -ent.pos[2] : ent.pos[2];
+            const std::array<double, 3> local = turnDouble(ex, ent.pos[1], ez);
+            float yaw = 0.0f;
+            if (const NbtTag* rot = ent.nbt.get("Rotation"); rot != nullptr && !rot->items.empty() && rot->items[0].isNumber()) {
+                yaw = static_cast<float>(rot->items[0].real);
+            }
+            if (mirror == 1) yaw = 180.0f - yaw;
+            else if (mirror == 2) yaw = -yaw;
+            yaw += static_cast<float>(quarter) * 90.0f;
+            NbtTag outNbt = ent.nbt;
+            if (const NbtTag* fTag = ent.nbt.get("Facing"); fTag != nullptr && fTag->isInteger()) {
+                outNbt.put("Facing", NbtTag::ofInteger(NbtTag::Type::Byte, transformFacing(static_cast<int>(fTag->integer))));
+            }
+            if (const NbtTag* fTag = ent.nbt.get("facing"); fTag != nullptr && fTag->isInteger()) {
+                outNbt.put("facing", NbtTag::ofInteger(NbtTag::Type::Byte, transformFacing(static_cast<int>(fTag->integer))));
+            }
+            target.entity(entId, static_cast<double>(zeroX) + local[0], static_cast<double>(zeroY) + local[1],
+                          static_cast<double>(zeroZ) + local[2], yaw, outNbt);
         }
     }
     return stats;

@@ -65,11 +65,35 @@ void Structures::pyramid(Placer& at) const {
             at.put(half, oy + tier, i, cut);
         }
     }
-    // The treasure room: a 7 by 7 chamber in the foot of the pyramid, with a chest in each corner.
+    // The treasure room: a 7 by 7 chamber in the foot of the pyramid, with a chest in each corner, TNT trap, and archaeology sand.
     at.hollow(-3, oy + 1, -3, 3, oy + 3, 3);
     at.box(-3, oy, -3, 3, oy, 3, sandstone);
+    if (const Block tnt = registry_.parse("tnt").value_or(Block::Air); !registry_.isAir(tnt)) {
+        at.box(-1, oy - 1, -1, 1, oy - 1, 1, tnt);
+    }
+    if (const Block plate = registry_.parse("stone_pressure_plate").value_or(Block::Air); !registry_.isAir(plate)) {
+        at.put(0, oy + 1, 0, plate);
+    }
+    if (const Block blue = registry_.parse("blue_terracotta").value_or(Block::Air); !registry_.isAir(blue)) {
+        at.put(0, oy, 0, blue);
+    }
+    if (const Block suspSand = registry_.parse("suspicious_sand").value_or(Block::Air); !registry_.isAir(suspSand)) {
+        for (const auto& [sx, sz] : {std::pair{-3, 0}, std::pair{3, 0}, std::pair{0, -3}, std::pair{0, 3}}) {
+            at.put(sx, oy, sz, suspSand);
+            NbtTag be = NbtTag::compound();
+            be.put("id", NbtTag::ofString("minecraft:brushable_block"));
+            be.put("LootTable", NbtTag::ofString("minecraft:archaeology/desert_pyramid"));
+            at.blockEntity(sx, oy, sz, "minecraft:brushable_block", be);
+        }
+    }
     if (!registry_.isAir(chest)) {
-        for (const auto& [x, z] : {std::pair{-2, -2}, std::pair{2, -2}, std::pair{-2, 2}, std::pair{2, 2}}) at.put(x, oy + 1, z, chest);
+        for (const auto& [x, z] : {std::pair{-2, -2}, std::pair{2, -2}, std::pair{-2, 2}, std::pair{2, 2}}) {
+            at.put(x, oy + 1, z, chest);
+            NbtTag be = NbtTag::compound();
+            be.put("id", NbtTag::ofString("minecraft:chest"));
+            be.put("LootTable", NbtTag::ofString("minecraft:chests/desert_pyramid"));
+            at.blockEntity(x, oy + 1, z, "minecraft:chest", be);
+        }
     }
     // The shaft: three blocks square from the top of the pyramid down into the room, with its neck one block wide at the top.
     at.hollow(0, oy + 4, 0, 0, oy + 11, 0);
@@ -248,6 +272,20 @@ void Structures::swampHut(Placer& at) const {
     at.box(0, floor + 6, 0, 0, floor + 6, 0, plank);
     if (!registry_.isAir(cauldron)) at.put(1, floor + 1, 1, cauldron);
     if (!registry_.isAir(table)) at.put(-1, floor + 1, -1, table);
+    at.structureBox("swamp_hut", at.ox - 3, floor, at.oz - 3, at.ox + 3, floor + 6, at.oz + 3, false);
+    if (const Block pot = named(registry_, "potted_red_mushroom"); !registry_.isAir(pot)) at.put(2, floor + 2, -2, pot);
+    if (const Block fence = named(registry_, "oak_fence"); !registry_.isAir(fence)) at.put(-2, floor + 2, 3, fence);
+    {
+        NbtTag witch = NbtTag::compound();
+        witch.put("id", NbtTag::ofString("minecraft:witch"));
+        witch.put("PersistenceRequired", NbtTag::ofBool(true));
+        at.entity("minecraft:witch", at.ox + 0.5, floor + 1.0, at.oz + 0.5, 0.0f, witch);
+        NbtTag cat = NbtTag::compound();
+        cat.put("id", NbtTag::ofString("minecraft:cat"));
+        cat.put("variant", NbtTag::ofString("minecraft:all_black"));
+        cat.put("PersistenceRequired", NbtTag::ofBool(true));
+        at.entity("minecraft:cat", at.ox - 0.5, floor + 1.0, at.oz + 0.5, 0.0f, cat);
+    }
     (void)stair;
 }
 
@@ -320,7 +358,37 @@ void Structures::mansion(Placer& at) const {
     at.clear(1, oy + 1, kz);
     at.clear(0, oy + 2, kz);
     at.clear(1, oy + 2, kz);
-    if (!registry_.isAir(chest)) at.put(kx - 1, oy + 1, -kz + 1, chest);
+    if (!registry_.isAir(chest)) {
+        at.put(kx - 1, oy + 1, -kz + 1, chest);
+        NbtTag be = NbtTag::compound();
+        be.put("id", NbtTag::ofString("minecraft:chest"));
+        be.put("LootTable", NbtTag::ofString("minecraft:chests/woodland_mansion"));
+        at.blockEntity(kx - 1, oy + 1, -kz + 1, "minecraft:chest", be);
+    }
+    // Red carpet hallway runners (vanilla Woodland Mansion signature feature + illager/allay spawns).
+    if (const Block carpet = named(registry_, "red_carpet"); !registry_.isAir(carpet)) {
+        for (int floorIndex = 0; floorIndex < 3; ++floorIndex) {
+            const int y0 = oy + floorIndex * (kFloor + 1);
+            for (int x = -kx + 2; x <= kx - 2; ++x) at.put(x, y0 + 1, 0, carpet);
+        }
+    }
+    at.structureBox("mansion", at.ox - kx, oy, at.oz - kz, at.ox + kx, top + 4, at.oz + kz, false);
+    {
+        for (const auto& [ex, ey, ez] : {std::tuple{-4, oy + 1, -3}, std::tuple{4, oy + 1, 3}, std::tuple{-4, oy + kFloor + 2, 3}}) {
+            NbtTag vind = NbtTag::compound();
+            vind.put("id", NbtTag::ofString("minecraft:vindicator"));
+            vind.put("PersistenceRequired", NbtTag::ofBool(true));
+            at.entity("minecraft:vindicator", at.ox + ex + 0.5, ey, at.oz + ez + 0.5, 0.0f, vind);
+        }
+        NbtTag evoker = NbtTag::compound();
+        evoker.put("id", NbtTag::ofString("minecraft:evoker"));
+        evoker.put("PersistenceRequired", NbtTag::ofBool(true));
+        at.entity("minecraft:evoker", at.ox + 5.5, oy + kFloor + 2.0, at.oz - 3.5, 0.0f, evoker);
+        NbtTag allay = NbtTag::compound();
+        allay.put("id", NbtTag::ofString("minecraft:allay"));
+        allay.put("PersistenceRequired", NbtTag::ofBool(true));
+        at.entity("minecraft:allay", at.ox + 5.5, oy + 2 * (kFloor + 1) + 1.5, at.oz + 0.5, 0.0f, allay);
+    }
     for (int i = 0; i < 3; ++i) {
         const int x0 = -kx + i * 2, x1 = kx - i * 2, z0 = -kz + i * 2, z1 = kz - i * 2;
         if (x0 > x1 || z0 > z1) break;
@@ -355,15 +423,31 @@ void Structures::junglePyramid(Placer& at) const {
     }
     at.hollow(-2, oy + 1, -2, 2, oy + 3, 2);
     if (!registry_.isAir(chest)) {
-        at.put(-1, oy + 1, -1, chest);
-        at.put(1, oy + 1, 1, chest);
+        for (const auto& [cx, cz] : {std::pair{-1, -1}, std::pair{1, 1}}) {
+            at.put(cx, oy + 1, cz, chest);
+            NbtTag be = NbtTag::compound();
+            be.put("id", NbtTag::ofString("minecraft:chest"));
+            be.put("LootTable", NbtTag::ofString("minecraft:chests/jungle_temple"));
+            at.blockEntity(cx, oy + 1, cz, "minecraft:chest", be);
+        }
+    }
+    if (const Block disp = registry_.parse("dispenser[facing=east]").value_or(Block::Air); !registry_.isAir(disp)) {
+        at.put(-2, oy + 2, 0, disp);
+        NbtTag be = NbtTag::compound();
+        be.put("id", NbtTag::ofString("minecraft:dispenser"));
+        be.put("LootTable", NbtTag::ofString("minecraft:chests/jungle_temple_dispenser"));
+        at.blockEntity(-2, oy + 2, 0, "minecraft:dispenser", be);
+        const Block dispW = registry_.parse("dispenser[facing=west]").value_or(disp);
+        at.put(2, oy + 2, 0, dispW);
+        at.blockEntity(2, oy + 2, 0, "minecraft:dispenser", be);
     }
     at.hollow(0, oy + 4, 0, 0, oy + 6, 0);  // (the shaft from the top down into it)
     if (!registry_.isAir(vine)) {
-        const Block hanging = registry_.with(vine, "south", "true");
+        const Block vineS = registry_.with(vine, "south", "true");
+        const Block vineE = registry_.with(vine, "east", "true");
         for (int i = -4; i <= 4; i += 2) {
-            at.put(i, oy + 2, -5, hanging);
-            at.put(-5, oy + 2, i, hanging);
+            at.put(i, oy + 2, -6, vineS);  // hang on outside face instead of overwriting wall blocks
+            at.put(-6, oy + 2, i, vineE);
         }
     }
 }
@@ -378,12 +462,21 @@ void Structures::trailRuins(Placer& at) const {
     const Block terracotta = named(registry_, "terracotta");
     if (registry_.isAir(gravel) || registry_.isAir(dirt)) return;
     const int oy = at.oy;
-    // The mound: a four by four of gravel and coarse dirt with one block of mud brick showing through.
+    // The mound: gravel, coarse dirt, and brushable suspicious gravel (common/rare archaeology loot).
+    const Block suspGravel = named(registry_, "suspicious_gravel");
     for (int x = -4; x <= 4; ++x) {
         for (int z = -4; z <= 4; ++z) {
             if (at.chance(0.25f)) continue;
             const int ground = at.groundAt(x, z);
-            at.put(x, ground, z, at.chance(0.3f) ? dirt : gravel);
+            if (!registry_.isAir(suspGravel) && at.chance(0.2f)) {
+                at.put(x, ground, z, suspGravel);
+                NbtTag be = NbtTag::compound();
+                be.put("id", NbtTag::ofString("minecraft:brushable_block"));
+                be.put("LootTable", NbtTag::ofString(at.chance(0.15f) ? "minecraft:archaeology/trail_ruins_rare" : "minecraft:archaeology/trail_ruins_common"));
+                at.blockEntity(x, ground, z, "minecraft:brushable_block", be);
+            } else {
+                at.put(x, ground, z, at.chance(0.3f) ? dirt : gravel);
+            }
         }
     }
     // The tower: a three by three of mud bricks four high, with two thirds of it fallen away.
@@ -474,7 +567,14 @@ void Structures::abandonedCamp(Placer& at, const std::string& name) const {
     at.put(0, base + 5, 0, wool);
     // The camp: the fire, the chest under the tent, the barrel and the hay beside it, and a log to sit on, each resting on the terrain.
     if (!registry_.isAir(campfire)) at.put(0, at.groundAt(0, 3) + 1, 3, campfire);
-    if (!registry_.isAir(chest)) at.put(1, at.groundAt(1, 1) + 1, 1, chest);
+    if (!registry_.isAir(chest)) {
+        const int cy = at.groundAt(1, 1) + 1;
+        at.put(1, cy, 1, chest);
+        NbtTag be = NbtTag::compound();
+        be.put("id", NbtTag::ofString("minecraft:chest"));
+        be.put("LootTable", NbtTag::ofString("minecraft:chests/village/village_plains_house"));
+        at.blockEntity(1, cy, 1, "minecraft:chest", be);
+    }
     if (!registry_.isAir(barrel)) at.put(4, at.groundAt(4, 0) + 1, 0, barrel);
     if (!registry_.isAir(hay)) {
         const int hy = at.groundAt(0, -1) + 1;
@@ -531,6 +631,13 @@ void Structures::monument(Placer& at) const {
             at.put(x, oy + y, z, gold);
         }
     }
+    at.structureBox("monument", at.ox - 12, oy - 1, at.oz - 12, at.ox + 12, oy + 16, at.oz + 12, false);
+    for (const auto& [ex, ey, ez] : {std::tuple{-9, oy + 3, 0}, std::tuple{9, oy + 3, 0}, std::tuple{0, oy + 12, 0}}) {
+        NbtTag eg = NbtTag::compound();
+        eg.put("id", NbtTag::ofString("minecraft:elder_guardian"));
+        eg.put("PersistenceRequired", NbtTag::ofBool(true));
+        at.entity("minecraft:elder_guardian", at.ox + ex + 0.5, ey, at.oz + ez + 0.5, 0.0f, eg);
+    }
 }
 
 // Buried treasure: a chest under the sand of a beach, which is what the game buries (it is found by following a treasure map; here
@@ -541,10 +648,13 @@ void Structures::buriedTreasure(Placer& at) const {
     if (registry_.isAir(chest)) return;
     const int oy = at.oy;
     at.put(0, oy - 3, 0, chest);
-    at.clear(0, oy - 2, 0);
+    NbtTag be = NbtTag::compound();
+    be.put("id", NbtTag::ofString("minecraft:chest"));
+    be.put("LootTable", NbtTag::ofString("minecraft:chests/buried_treasure"));
+    at.blockEntity(0, oy - 3, 0, "minecraft:chest", be);
+    at.put(0, oy - 2, 0, sand);
     at.put(0, oy - 1, 0, sand);
     at.put(0, oy, 0, sand);
-    at.put(0, oy + 1, 0, sand);
 }
 
 }  // namespace falcon

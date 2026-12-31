@@ -14,6 +14,7 @@
 // game's postProcess is run per piece for every chunk whose writable area the piece's box touches, and its cave_air fills
 // are clipped to that chunk (StructurePiece.placeBlock tests the writable box first).
 
+#include "falcon/assets/nbt.hpp"
 #include "falcon/world/block_registry.hpp"
 
 #include <array>
@@ -100,6 +101,8 @@ public:
     [[nodiscard]] virtual int oceanFloor(int x, int z) const = 0;
     [[nodiscard]] virtual bool mineshaftBlocking(int x, int y, int z) const = 0;
     virtual void set(int x, int y, int z, Block state) = 0;
+    virtual void blockEntity(int, int, int, const std::string&, const NbtTag&) {}
+    virtual void entity(const std::string&, double, double, double, float, const NbtTag&) {}
 };
 
 // The dice a postProcess draws from (RandomSource): the chunks' decoration random, re-seeded per structure

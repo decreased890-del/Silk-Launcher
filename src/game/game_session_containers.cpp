@@ -129,7 +129,7 @@ void GameSession::storageBlockReplaced(Block old, Block now, int x, int y, int z
     // JukeboxBlockEntity.preRemoveSideEffects: the song stops with the box.
     if (storage && kind == StorageKind::Jukebox && !storage->items.item(0).isEmpty()) services_.sounds.stopWhere("music_disc." + storage->items.item(0).type().name.substr(11), "");
     if (openStoragePos_ && *openStoragePos_ == std::array<int, 3>{x, y, z}) containerCloseRequested_ = true;
-    if (!storage && (kind == StorageKind::Chest || kind == StorageKind::Barrel)) {
+    if (!storage && (kind == StorageKind::Chest || kind == StorageKind::Barrel || kind == StorageKind::Dispenser || kind == StorageKind::DecoratedPot)) {
         auto temp = std::make_unique<BlockStorage>(kind);
         unpackContainerLoot(x, y, z, *temp);
         if (temp->looted) storage = std::move(temp);
@@ -439,9 +439,12 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
         case StorageKind::Hopper:
             openLocalMenu(RemoteMenuKind::Hopper, 0, &storages_.ensure(pos, kind).items, false, text("container.hopper"), kind, &pos);
             return true;
-        case StorageKind::Dispenser:
-            openLocalMenu(RemoteMenuKind::Dispenser, 0, &storages_.ensure(pos, kind).items, false, text(name == "dropper" ? "container.dropper" : "container.dispenser"), kind, &pos);
+        case StorageKind::Dispenser: {
+            BlockStorage& disp = storages_.ensure(pos, kind);
+            unpackContainerLoot(x, y, z, disp);
+            openLocalMenu(RemoteMenuKind::Dispenser, 0, &disp.items, false, text(name == "dropper" ? "container.dropper" : "container.dispenser"), kind, &pos);
             return true;
+        }
         case StorageKind::Furnace:
         case StorageKind::BlastFurnace:
         case StorageKind::Smoker: {

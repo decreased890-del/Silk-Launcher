@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -116,6 +117,16 @@ public:
         const std::int32_t k = key(x, y, z);
         overlay_[k] = state;
         writes_.emplace_back(k, state);
+    }
+
+    void blockEntity(int x, int y, int z, const std::string& id, const NbtTag& nbt) override {
+        if ((x >> 4) != chunkX_ || (z >> 4) != chunkZ_ || y < kMinY || y >= kMaxY) return;
+        chunk_.ensureMetadata().addBlockEntity(ChunkBlockEntity{x, y, z, id, nbt});
+    }
+
+    void entity(const std::string& id, double x, double y, double z, float yaw, const NbtTag& nbt) override {
+        if ((static_cast<int>(std::floor(x)) >> 4) != chunkX_ || (static_cast<int>(std::floor(z)) >> 4) != chunkZ_) return;
+        chunk_.ensureMetadata().entities.push_back(ChunkEntitySpawn{id, x, y, z, yaw, nbt});
     }
 
     // Writes what the pieces put down into the chunk's sections, lowest section first (the way Structures::Placer does it).
@@ -237,7 +248,7 @@ void Structures::mineshaftChunk(Chunk& chunk, int chunkX, int chunkZ) const {
     // height the start side of the layout reached (the stub's y is the layout's own offset from MAGIC_START_Y).
     const auto biomeIsValid = [this](const Kind& kind, const MineshaftLayout& layout, int chunkXIn, int chunkZIn) {
         const int y = kMagicStartY + (layout.pieces.front().y0 - kMagicStartY);
-        const auto id = generator_.quartBiomeAt((chunkXIn * 16 + 8) >> 2, y >> 2, (chunkZIn * 16) >> 2);
+        const auto id = generator_.quartBiomeAt((chunkXIn * 16 + 8) >> 2, y >> 2, (chunkZIn * 16 + 8) >> 2);
         return id < kind.allowed.size() && kind.allowed[id];
     };
     for (int sx = chunkX - kReach; sx <= chunkX + kReach; ++sx) {

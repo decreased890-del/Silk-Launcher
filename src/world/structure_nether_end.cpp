@@ -77,12 +77,49 @@ bool Structures::placeTemplate(Placer& at, const char* name, int dx, int dy, int
         const int ly = block.y;
         worldgen::rotateTemplatePosition(lx, lz, templ->size, quarter);
         const std::string& stateText = templ->palette[block.palette];
-        // A data marker is not a block of the template (BlockIgnoreProcessor): the chest it speaks of is the block under it, already there.
-        if (stateText.rfind("minecraft:structure_block", 0) == 0) continue;
+        // Data markers from End City templates (Chest, Sentry shulker, Elytra item frame).
+        if (stateText.rfind("minecraft:structure_block", 0) == 0) {
+            if (block.hasNbt) {
+                const std::string meta = block.nbt.getString("metadata");
+                const int wx = at.ox + dx + lx, wy = dy + ly, wz = at.oz + dz + lz;
+                if (meta.rfind("Chest", 0) == 0) {
+                    NbtTag be = NbtTag::compound();
+                    be.put("id", NbtTag::ofString("minecraft:chest"));
+                    be.put("LootTable", NbtTag::ofString("minecraft:chests/end_city_treasure"));
+                    at.blockEntity(dx + lx, wy - 1, dz + lz, "minecraft:chest", be);
+                } else if (meta == "Sentry") {
+                    NbtTag ent = NbtTag::compound();
+                    ent.put("id", NbtTag::ofString("minecraft:shulker"));
+                    at.entity("minecraft:shulker", wx + 0.5, wy, wz + 0.5, 0.0f, ent);
+                } else if (meta == "Elytra") {
+                    NbtTag item = NbtTag::compound();
+                    item.put("id", NbtTag::ofString("minecraft:elytra"));
+                    item.put("count", NbtTag::ofInteger(NbtTag::Type::Int, 1));
+                    NbtTag ent = NbtTag::compound();
+                    ent.put("id", NbtTag::ofString("minecraft:item_frame"));
+                    ent.put("Facing", NbtTag::ofInteger(NbtTag::Type::Byte, (quarter == 0 ? 3 : quarter == 1 ? 4 : quarter == 2 ? 2 : 5)));
+                    ent.put("Item", std::move(item));
+                    at.entity("minecraft:item_frame", wx + 0.5, wy + 0.5, wz + 0.5, 0.0f, ent);
+                }
+            }
+            continue;
+        }
         const Block state = worldgen::rotateBlockState(registry_, registry_.parse(stateText).value_or(Block::Air), quarter);
         // The templates list their air as well (a city's rooms are cut out with it), so air is written as a hole.
         if (!registry_.isAir(state)) at.put(dx + lx, dy + ly, dz + lz, state);
         else if (air) at.clear(dx + lx, dy + ly, dz + lz);
+        if (block.hasNbt && !registry_.isAir(state)) {
+            at.blockEntity(dx + lx, dy + ly, dz + lz, block.nbt.getString("id"), block.nbt);
+        }
+    }
+    if (!templ->entities.empty()) {
+        for (const worldgen::StructureTemplate::Entity& ent : templ->entities) {
+            const std::string entId = ent.nbt.getString("id");
+            if (entId.empty()) continue;
+            int ex = static_cast<int>(ent.pos[0]), ez = static_cast<int>(ent.pos[2]);
+            worldgen::rotateTemplatePosition(ex, ez, templ->size, quarter);
+            at.entity(entId, at.ox + dx + ex + 0.5, dy + ent.pos[1], at.oz + dz + ez + 0.5, static_cast<float>(quarter) * 90.0f, ent.nbt);
+        }
     }
     return true;
 }
@@ -157,7 +194,7 @@ private:
         if (!generate(section, depth, parent, offset, made)) return false;
         const int mark = random_.nextInt();
         for (CityPiece& piece : made) {
-            piece.depth = mark;
+            if (piece.depth != -1) piece.depth = mark;  // preserve bridge overlap exemption
             for (const CityPiece& other : pieces) {
                 bool apart = false;
                 for (std::size_t i = 0; i < 3; ++i) apart = apart || other.high[i] < piece.low[i] || other.low[i] > piece.high[i];
@@ -291,7 +328,9 @@ void Structures::endCity(Placer& at) const {
         if (!at.touches(piece.low[0] - at.ox, piece.low[2] - at.oz, piece.high[0] - at.ox, piece.high[2] - at.oz)) continue;
         std::array<int, 3> size{};
         const std::string name = std::string("end_city/") + piece.name;
-        placeTemplate(at, name.c_str(), piece.low[0] - at.ox, piece.at[1] - at.oy, piece.low[2] - at.oz, piece.rotation, size, piece.overwrite);
+        at.structureBox("end_city", piece.low[0], piece.low[1], piece.low[2], piece.high[0], piece.high[1], piece.high[2], true);
+        // Placer::put expects absolute world Y (piece.at[1], NOT piece.at[1] - at.oy which shifted End Cities into the void).
+        placeTemplate(at, name.c_str(), piece.low[0] - at.ox, piece.at[1], piece.low[2] - at.oz, piece.rotation, size, piece.overwrite);
     }
 }
 
@@ -318,6 +357,7 @@ void Structures::fortress(Placer& at) const {
     };
     const int lengthZ = 28 + roll(8);  // (how far the long bridge runs each way)
     const int lengthX = 18 + roll(6);
+    const int fy = 48 + roll(23);      // vanilla fortress start Y range: 48..70
     const int blazeEnd = roll(2) == 0 ? -1 : 1;  // (which end of the long bridge holds the blaze room)
     const bool secondBlaze = roll(2) == 0;       // (a short bridge's room can hold another blaze spawner, as a fortress's do)
 
@@ -325,30 +365,28 @@ void Structures::fortress(Placer& at) const {
     const auto brick = [&](int lx, int ly, int lz) {
         const std::uint64_t h = mix64(static_cast<std::uint64_t>(seed_) ^
                                       (static_cast<std::uint64_t>(static_cast<std::uint32_t>(at.ox + lx)) * 0x9E3779B97F4A7C15ULL) ^
-                                      (static_cast<std::uint64_t>(static_cast<std::uint32_t>(at.oy + ly)) * 0xC2B2AE3D27D4EB4FULL) ^
+                                      (static_cast<std::uint64_t>(static_cast<std::uint32_t>(ly)) * 0xC2B2AE3D27D4EB4FULL) ^
                                       (static_cast<std::uint64_t>(static_cast<std::uint32_t>(at.oz + lz)) * 0x165667B19E3779F9ULL));
         return h % 100 < 12 ? wart : bricks;
     };
-    // The arch a bridge stands on: twelve blocks of nether bricks down into whatever is below (the ground, or the lava sea). The
-    // game's bridges are arches that stop in the air; the Nether's surface height is not a reliable floor to reach for, so this is a
-    // fixed drop.
     const auto support = [&](int lx, int lz) {
-        for (int y = at.oy - 1; y >= at.oy - 12; --y) at.put(lx, y, lz, bricks);
+        const int floorY = std::max(0, generator_.surfaceHeightAt(at.ox + lx, at.oz + lz));
+        const int bottom = std::max(std::max(0, fy - 48), std::min(fy - 12, floorY));
+        for (int y = fy - 1; y >= bottom; --y) at.put(lx, y, lz, bricks);
     };
 
-    // A bridge five wide along z: a walking floor at oy-1, railings of fence on both edges, arches every eight blocks. Nothing above:
-    // the game's bridges are open to the Nether's ceiling.
     const auto bridgeZ = [&](int xc, int za, int zb) {
         const int z0 = std::min(za, zb), z1 = std::max(za, zb);
         if (!at.touches(xc - 3, z0 - 1, xc + 3, z1 + 1)) return;
-        at.hollow(xc - 2, at.oy, z0, xc + 2, at.oy + 5, z1);
+        at.structureBox("fortress", at.ox + xc - 2, fy - 1, at.oz + z0, at.ox + xc + 2, fy + 5, at.oz + z1, true);
+        at.hollow(xc - 2, fy, z0, xc + 2, fy + 5, z1);
         for (int z = z0; z <= z1; ++z) {
             for (int x = xc - 2; x <= xc + 2; ++x) {
-                at.put(x, at.oy - 1, z, brick(x, at.oy - 1, z));
+                at.put(x, fy - 1, z, brick(x, fy - 1, z));
                 const bool edge = x == xc - 2 || x == xc + 2;
                 if (edge && !registry_.isAir(fence)) {
-                    at.put(x, at.oy, z, fence);
-                    at.put(x, at.oy + 1, z, fence);
+                    at.put(x, fy, z, fence);
+                    at.put(x, fy + 1, z, fence);
                 }
             }
             if (((z - z0) % 8) == 0) {
@@ -360,14 +398,15 @@ void Structures::fortress(Placer& at) const {
     const auto bridgeX = [&](int zc, int xa, int xb) {
         const int x0 = std::min(xa, xb), x1 = std::max(xa, xb);
         if (!at.touches(x0 - 1, zc - 3, x1 + 1, zc + 3)) return;
-        at.hollow(x0, at.oy, zc - 2, x1, at.oy + 5, zc + 2);
+        at.structureBox("fortress", at.ox + x0, fy - 1, at.oz + zc - 2, at.ox + x1, fy + 5, at.oz + zc + 2, true);
+        at.hollow(x0, fy, zc - 2, x1, fy + 5, zc + 2);
         for (int x = x0; x <= x1; ++x) {
             for (int z = zc - 2; z <= zc + 2; ++z) {
-                at.put(x, at.oy - 1, z, brick(x, at.oy - 1, z));
+                at.put(x, fy - 1, z, brick(x, fy - 1, z));
                 const bool edge = z == zc - 2 || z == zc + 2;
                 if (edge && !registry_.isAir(fence)) {
-                    at.put(x, at.oy, z, fence);
-                    at.put(x, at.oy + 1, z, fence);
+                    at.put(x, fy, z, fence);
+                    at.put(x, fy + 1, z, fence);
                 }
             }
             if (((x - x0) % 8) == 0) {
@@ -376,22 +415,21 @@ void Structures::fortress(Placer& at) const {
             }
         }
     };
-    // A room: a floor at oy-1, walls of nether bricks four high, a roof, and a doorway through each wall that `doors` names
-    // (1 +x, 2 -x, 4 +z, 8 -z).
     const auto room = [&](int xc, int zc, int halfX, int halfZ, int doors, bool blaze) {
         if (!at.touches(xc - halfX - 1, zc - halfZ - 1, xc + halfX + 1, zc + halfZ + 1)) return;
-        at.hollow(xc - halfX, at.oy, zc - halfZ, xc + halfX, at.oy + 3, zc + halfZ);
+        at.structureBox("fortress", at.ox + xc - halfX - 1, fy - 1, at.oz + zc - halfZ - 1, at.ox + xc + halfX + 1, fy + 4, at.oz + zc + halfZ + 1, true);
+        at.hollow(xc - halfX, fy, zc - halfZ, xc + halfX, fy + 3, zc + halfZ);
         for (int z = zc - halfZ - 1; z <= zc + halfZ + 1; ++z) {
             for (int x = xc - halfX - 1; x <= xc + halfX + 1; ++x) {
                 const bool wall = std::abs(x - xc) == halfX + 1 || std::abs(z - zc) == halfZ + 1;
-                at.put(x, at.oy - 1, z, brick(x, at.oy - 1, z));
-                at.put(x, at.oy + 4, z, bricks);
+                at.put(x, fy - 1, z, brick(x, fy - 1, z));
+                at.put(x, fy + 4, z, bricks);
                 if (!wall) continue;
-                for (int yy = at.oy; yy <= at.oy + 3; ++yy) at.put(x, yy, z, brick(x, yy, z));
+                for (int yy = fy; yy <= fy + 3; ++yy) at.put(x, yy, z, brick(x, yy, z));
             }
         }
         for (int i = -1; i <= 1; ++i) {
-            for (int yy = at.oy; yy <= at.oy + 2; ++yy) {
+            for (int yy = fy; yy <= fy + 2; ++yy) {
                 if ((doors & 1) != 0) at.clear(xc + halfX + 1, yy, zc + i);
                 if ((doors & 2) != 0) at.clear(xc - halfX - 1, yy, zc + i);
                 if ((doors & 4) != 0) at.clear(xc + i, yy, zc + halfZ + 1);
@@ -399,20 +437,34 @@ void Structures::fortress(Placer& at) const {
             }
         }
         if (blaze) {
-            // The blaze spawner on a platform in the middle of the room, with a fence round it (the block only: the mob a spawner
-            // makes is a block entity, which is not written).
-            if (!registry_.isAir(spawner)) at.put(xc, at.oy, zc, spawner);
+            if (!registry_.isAir(spawner)) {
+                at.put(xc, fy, zc, spawner);
+                NbtTag ent = NbtTag::compound();
+                ent.put("id", NbtTag::ofString("minecraft:blaze"));
+                NbtTag sd = NbtTag::compound();
+                sd.put("entity", std::move(ent));
+                NbtTag be = NbtTag::compound();
+                be.put("id", NbtTag::ofString("minecraft:mob_spawner"));
+                be.put("SpawnData", std::move(sd));
+                at.blockEntity(xc, fy, zc, "minecraft:mob_spawner", be);
+            }
             if (!registry_.isAir(fence) && halfX >= 3 && halfZ >= 3) {
                 for (int i = -2; i <= 2; ++i) {
-                    at.put(xc + i, at.oy, zc - 2, fence);
-                    at.put(xc + i, at.oy, zc + 2, fence);
-                    at.put(xc - 2, at.oy, zc + i, fence);
-                    at.put(xc + 2, at.oy, zc + i, fence);
+                    at.put(xc + i, fy, zc - 2, fence);
+                    at.put(xc + i, fy, zc + 2, fence);
+                    at.put(xc - 2, fy, zc + i, fence);
+                    at.put(xc + 2, fy, zc + i, fence);
                 }
             }
         }
-        if (!registry_.isAir(chest)) at.put(xc + halfX - 1, at.oy, zc + halfZ - 1, chest);
-        if (!registry_.isAir(soulsand)) at.put(xc - halfX + 1, at.oy - 1, zc + halfZ - 1, soulsand);
+        if (!registry_.isAir(chest)) {
+            at.put(xc + halfX - 1, fy, zc + halfZ - 1, chest);
+            NbtTag be = NbtTag::compound();
+            be.put("id", NbtTag::ofString("minecraft:chest"));
+            be.put("LootTable", NbtTag::ofString("minecraft:chests/nether_bridge"));
+            at.blockEntity(xc + halfX - 1, fy, zc + halfZ - 1, "minecraft:chest", be);
+        }
+        if (!registry_.isAir(soulsand)) at.put(xc - halfX + 1, fy - 1, zc + halfZ - 1, soulsand);
     };
 
     // The two bridges, crossing at the middle of the fortress, and the two spurs that reach the rooms at the ends of the long one.

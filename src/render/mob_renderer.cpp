@@ -176,6 +176,7 @@ std::string variantPicture(const std::string& type, int variant, const char* usu
     if (type == "pig") return variant == 1 ? "pig/pig_warm" : variant == 2 ? "pig/pig_cold" : usual;
     if (type == "cow") return variant == 1 ? "cow/cow_warm" : variant == 2 ? "cow/cow_cold" : usual;
     if (type == "chicken") return variant == 1 ? "chicken/chicken_warm" : variant == 2 ? "chicken/chicken_cold" : usual;
+    if (type == "cat" && variant == 10) return "cat/cat_all_black";
     return usual;
 }
 
@@ -457,6 +458,10 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int v
     std::optional<Image> image;
     if (baby) image = readPicture("textures/entity/" + picture + "_baby.png");
     if (!image) image = readPicture("textures/entity/" + picture + ".png");
+    if (!image && type == "cat" && variant == 10) {
+        if (baby) image = readPicture("textures/entity/cat/all_black_baby.png");
+        if (!image) image = readPicture("textures/entity/cat/all_black.png");
+    }
     if (!image && picture != spec->texture) image = readPicture(std::string("textures/entity/") + spec->texture + ".png");
     if (!image || image->empty()) return entry;
     entry.model = std::move(*model);

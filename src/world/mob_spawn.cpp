@@ -4,6 +4,7 @@
 #include "falcon/render/mob_renderer.hpp"
 #include "falcon/world/player.hpp"
 #include "falcon/world/spawn_tables.hpp"
+#include "falcon/worldgen/java_random.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -35,6 +36,22 @@ const std::vector<SpawnChoice>& monumentMonsters() {
     static const std::vector<SpawnChoice> list = {{"guardian", 1, 2, 4}};
     return list;
 }
+const std::vector<SpawnChoice>& swampHutMonsters() {
+    static const std::vector<SpawnChoice> list = {{"witch", 1, 1, 1}};
+    return list;
+}
+const std::vector<SpawnChoice>& swampHutCreatures() {
+    static const std::vector<SpawnChoice> list = {{"cat", 1, 1, 1}};
+    return list;
+}
+const std::vector<SpawnChoice>& outpostMonsters() {
+    static const std::vector<SpawnChoice> list = {{"pillager", 1, 1, 1}};
+    return list;
+}
+const std::vector<SpawnChoice>& emptySpawns() {
+    static const std::vector<SpawnChoice> list;
+    return list;
+}
 
 const SpawnChoice& pickChoice(const std::vector<SpawnChoice>& list, float roll01) {
     int total = 0;
@@ -58,7 +75,7 @@ bool spawnableOn(std::string_view species, std::string_view block) {
     if (species == "parrot") return block == "grass_block" || block.ends_with("_leaves") || block.ends_with("_log");
     if (species == "rabbit") return block == "grass_block" || block == "sand" || block == "snow_block";
     if (species == "wolf" || species == "fox") return block == "grass_block" || block == "snow_block" || block == "podzol" || block == "coarse_dirt";
-    if (species == "strider") return true;
+    if (species == "strider") return block == "lava";
     return block == "grass_block";
 }
 
@@ -148,17 +165,30 @@ int Mobs::spawnGroup(const std::string& id, int count, int x, int y, int z, cons
         std::string biome;
         if (in.biomeAt) (void)in.biomeAt(gx, gy, gz, biome);
         if (category == SpawnCategory::Monster) {
-            if (in.dimension == 0) {  // Monster.isDarkEnoughToSpawnMonsters: no block light at all, and the sky's under what the night leaves
+            if (id == "guardian") {
+                if (!registry.state(level.block(gx, gy, gz)).has(kStateWater)) continue;
+                if (sky > 0 && randomInt(20) != 0) continue;  // Guardian.checkGuardianSpawnRules: 1/20 if open to sky
+            } else if (in.dimension == 0) {
                 const int effective = std::max(0, sky - static_cast<int>(std::lround(in.darkSteps)));
                 if (id == "slime") {
-                    // Slime.checkSlimeSpawnRules: the swamps' surface at night, or deep down in one chunk in ten.
                     const bool swamp = biome.ends_with("swamp") && gy > 50 && gy < 70 && block <= randomInt(8);
-                    const bool deep = gy < 40 && ((chunkOf(gx) * 341873128LL ^ chunkOf(gz) * 132897987LL) % 10 == 0);
+                    const int scx = chunkOf(gx), scz = chunkOf(gz);
+                    const std::int64_t slimeSeed =
+                        (in.seed +
+                         static_cast<std::int64_t>(static_cast<std::int32_t>(scx * scx * 4987142)) +
+                         static_cast<std::int64_t>(static_cast<std::int32_t>(scx * 5947611)) +
+                         static_cast<std::int64_t>(static_cast<std::int32_t>(scz * scz)) * 4392871LL +
+                         static_cast<std::int64_t>(static_cast<std::int32_t>(scz * 389711))) ^ 987234911LL;
+                    worldgen::JavaRandom sr(slimeSeed);
+                    const bool deep = gy < 40 && sr.nextInt(10) == 0;
                     if (!swamp && !deep) continue;
                 } else if (block > 0 || effective > randomInt(8)) {
                     continue;
                 }
-            } else if (in.dimension == 2 && block > 7) {
+            } else if (in.dimension == 1) {
+                if (id == "blaze" && block > 11) continue;
+                if ((id == "wither_skeleton" || id == "skeleton") && block > 7) continue;
+            } else if (in.dimension == 2 && block > 0) {
                 continue;
             }
         } else if (category == SpawnCategory::Creature) {
@@ -209,9 +239,9 @@ void Mobs::despawn(const MobTick& in) {
         const int mcx = chunkOf(fl(m.x));
         const int mcz = chunkOf(fl(m.z));
         if (in.isChunkRendered && !in.isChunkRendered(mcx, mcz)) {
-            if (m.tamed) continue;  // (a tamed animal waits where it was left for the player to come back for it)
+            if (m.tamed || m.persistent) continue;  // persistent/tamed mobs survive leaving render distance
             m.health = 0.0f;
-            m.deathTime = 100;  // (gone: despawn in unrendered chunks)
+            m.deathTime = 100;
             continue;
         }
         // WanderingTrader.maybeDespawn: forty minutes and it moves on.
@@ -256,9 +286,26 @@ int Mobs::spawnableChunks(const MobTick& in) const {
 
 // The list a position draws from for a category: its biome's, or a structure's where one has its own.
 const std::vector<SpawnChoice>* Mobs::spawnList(const MobTick& in, SpawnCategory category, int x, int y, int z) const {
+    if (in.level != nullptr) {
+        if (const Chunk* chunk = in.level->chunk({chunkOf(x), chunkOf(z)}); chunk != nullptr && chunk->metadata) {
+            for (const ChunkStructureBox& box : chunk->metadata->structureBoxes) {
+                if (x < box.x0 || x > box.x1 || y < box.y0 || y > box.y1 || z < box.z0 || z > box.z1) continue;
+                if (box.structure == "ancient_city") return &emptySpawns();
+                if (box.structure == "fortress" && category == SpawnCategory::Monster) return &fortressMonsters();
+                if (box.structure == "monument") {
+                    if (category == SpawnCategory::Monster) return &monumentMonsters();
+                    if (category == SpawnCategory::Axolotls || category == SpawnCategory::UndergroundWater) return &emptySpawns();
+                }
+                if (box.structure == "swamp_hut") {
+                    if (category == SpawnCategory::Monster) return &swampHutMonsters();
+                    if (category == SpawnCategory::Creature) return &swampHutCreatures();
+                }
+                if (box.structure == "pillager_outpost" && category == SpawnCategory::Monster) return &outpostMonsters();
+            }
+        }
+    }
     if (in.spawns == nullptr || !in.biomeAt) return &fallback(in.dimension, category);
-    if (category == SpawnCategory::Monster && in.level->isLoaded(x, z)) {
-        // (the floor under the point: the first block that holds something up, a few down)
+    if (category == SpawnCategory::Monster && in.level != nullptr && in.level->isLoaded(x, z)) {
         for (int down = 0; down < 6 && y - down > kMinY; ++down) {
             const std::string_view below = blockRegistry().type(in.level->block(x, y - down - 1, z)).name;
             if (in.dimension == 1 && below == "nether_bricks") return &fortressMonsters();
@@ -401,7 +448,33 @@ void Mobs::populateChunks(const MobTick& in) {
         return false;
     };
 
-    const auto spawnStructureMobs = [&](const Chunk& chunk, int cx, int cz) {
+    const auto spawnStructureMobs = [&](const Chunk& chunk, int cx, int cz, bool onlyHostile) {
+        const bool hostileAllowed = in.spawnMonsters && in.difficulty > 0;
+        // First consume exact structure template/generator entities when ChunkMetadata recorded them.
+        if (chunk.metadata && !chunk.metadata->entities.empty()) {
+            bool hasMobEntity = false;
+            for (const ChunkEntitySpawn& es : chunk.metadata->entities) {
+                std::string sid = es.id;
+                if (sid.starts_with("minecraft:")) sid.erase(0, 10);
+                // Non-mob entities (item_frame, chest_minecart) are handled by GameSession.
+                if (sid == "item_frame" || sid == "glow_item_frame" || sid == "chest_minecart" || sid == "painting") continue;
+                const MobSpecies* sp = mobSpecies(sid);
+                if (sp == nullptr) continue;
+                hasMobEntity = true;
+                if (onlyHostile && sp->kind != MobKind::Hostile) continue;
+                if (sp->kind == MobKind::Hostile && !hostileAllowed) continue;
+                if (countNear(sid, static_cast<int>(std::floor(es.x)), static_cast<int>(std::floor(es.y)), static_cast<int>(std::floor(es.z)), 4.0) > 0) continue;
+                const bool persist = es.nbt.getBool("PersistenceRequired", true);
+                if (Mob* m = spawn(sid, es.x, es.y, es.z, persist)) {
+                    m->yaw = m->yawo = es.yaw;
+                    if (sid == "cat" && es.nbt.getString("variant").find("all_black") != std::string::npos) {
+                        m->variant = 10;
+                    }
+                }
+            }
+            if (hasMobEntity || onlyHostile) return;
+        }
+        if (onlyHostile) return;
         const int baseX = cx * 16;
         const int baseZ = cz * 16;
         bool hasBell = false;
@@ -542,7 +615,6 @@ void Mobs::populateChunks(const MobTick& in) {
             }
         }
 
-        const bool hostileAllowed = in.spawnMonsters && in.difficulty > 0;
         double ox = 0.0, oy = 0.0, oz = 0.0;
 
         if (hasBell) {
@@ -643,6 +715,18 @@ void Mobs::populateChunks(const MobTick& in) {
         }
     };
 
+    if (in.spawnMonsters && in.difficulty > 0 && !deferredHostile_.empty()) {
+        for (auto it = deferredHostile_.begin(); it != deferredHostile_.end();) {
+            const int dcx = it->first, dcz = it->second;
+            if (const Chunk* chunk = level.chunk({dcx, dcz}); chunk != nullptr && chunk->light != nullptr) {
+                spawnStructureMobs(*chunk, dcx, dcz, true);
+                it = deferredHostile_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
     for (int cx = pcx - r; cx <= pcx + r; ++cx) {
         for (int cz = pcz - r; cz <= pcz + r; ++cz) {
             if (in.isChunkRendered && !in.isChunkRendered(cx, cz)) continue;
@@ -653,8 +737,23 @@ void Mobs::populateChunks(const MobTick& in) {
                 for (int oz = -1; oz <= 1 && ready; ++oz) ready = level.chunk({cx + ox, cz + oz}) != nullptr && level.chunk({cx + ox, cz + oz})->light != nullptr;
             }
             if (!ready) continue;
+            // Mark populated immediately so passive template mobs never re-spawn; defer only hostile template entities on Peaceful.
+            const Chunk* chunk = level.chunk({cx, cz});
+            const bool hostileBlocked = !(in.spawnMonsters && in.difficulty > 0);
+            bool hasDeferredHostile = false;
+            if (hostileBlocked && chunk && chunk->metadata) {
+                for (const ChunkEntitySpawn& es : chunk->metadata->entities) {
+                    std::string sid = es.id;
+                    if (sid.starts_with("minecraft:")) sid.erase(0, 10);
+                    if (const MobSpecies* sp = mobSpecies(sid); sp != nullptr && sp->kind == MobKind::Hostile) {
+                        hasDeferredHostile = true;
+                        break;
+                    }
+                }
+            }
             populated_.emplace(cx, cz);
-            if (const Chunk* chunk = level.chunk({cx, cz})) spawnStructureMobs(*chunk, cx, cz);
+            if (hasDeferredHostile) deferredHostile_.emplace(cx, cz);
+            if (chunk != nullptr) spawnStructureMobs(*chunk, cx, cz, false);
             if (in.dimension != 0 || random() >= 0.1f) continue;
             const int x = cx * 16 + randomInt(16), z = cz * 16 + randomInt(16);
             const int top = host_.surfaceY ? host_.surfaceY(x, z) : 80;

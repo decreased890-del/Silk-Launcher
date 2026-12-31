@@ -528,6 +528,27 @@ void Structures::Placer::hollow(int x0, int y0, int z0, int x1, int y1, int z1) 
     }
 }
 
+void Structures::Placer::blockEntity(int lx, int ly, int lz, const std::string& id, const NbtTag& nbt) const {
+    const int wx = ox + lx, wz = oz + lz;
+    const int x = wx - chunkX * 16, z = wz - chunkZ * 16;
+    if (x < 0 || x > 15 || z < 0 || z > 15 || ly < kMinY || ly >= kMaxY) return;
+    chunk.ensureMetadata().addBlockEntity(ChunkBlockEntity{wx, ly, wz, id, nbt});
+}
+
+void Structures::Placer::entity(const std::string& id, double wx, double wy, double wz, float yaw, const NbtTag& nbt) const {
+    const int cx = static_cast<int>(std::floor(wx)) >> 4;
+    const int cz = static_cast<int>(std::floor(wz)) >> 4;
+    if (cx != chunkX || cz != chunkZ) return;
+    chunk.ensureMetadata().entities.push_back(ChunkEntitySpawn{id, wx, wy, wz, yaw, nbt});
+}
+
+void Structures::Placer::structureBox(const std::string& structure, int wx0, int wy0, int wz0, int wx1, int wy1, int wz1, bool piece) const {
+    const int cMinX = chunkX * 16, cMaxX = cMinX + 15;
+    const int cMinZ = chunkZ * 16, cMaxZ = cMinZ + 15;
+    if (wx1 < cMinX || wx0 > cMaxX || wz1 < cMinZ || wz0 > cMaxZ) return;
+    chunk.ensureMetadata().addStructureBox(ChunkStructureBox{structure, wx0, wy0, wz0, wx1, wy1, wz1, piece});
+}
+
 void Structures::Placer::post(int lx, int ly, int lz, Block block, int stopAboveGround) const {
     const int ground = groundAt(lx, lz) + stopAboveGround;
     for (int y = ly; y >= ground; --y) put(lx, y, lz, block);
@@ -590,6 +611,18 @@ bool Structures::dataJigsaw(Placer& at, const std::string& name) const {
         if (id >= found->allowed.size() || !found->allowed[id]) return false;
     }
     for (const worldgen::PlacedStructureBlock& block : layout->blocks) at.put(block.x - at.ox, block.y, block.z - at.oz, block.state);
+    for (const worldgen::PlacedBlockEntity& be : layout->blockEntities) at.blockEntity(be.x - at.ox, be.y, be.z - at.oz, be.id, be.nbt);
+    for (const worldgen::PlacedEntity& ent : layout->entities) at.entity(ent.id, ent.x, ent.y, ent.z, ent.yaw, ent.nbt);
+    if (!layout->pieces.empty()) {
+        int bx0 = layout->pieces.front().x0, by0 = layout->pieces.front().y0, bz0 = layout->pieces.front().z0;
+        int bx1 = layout->pieces.front().x1, by1 = layout->pieces.front().y1, bz1 = layout->pieces.front().z1;
+        for (const worldgen::PlacedPiece& p : layout->pieces) {
+            bx0 = std::min(bx0, p.x0); by0 = std::min(by0, p.y0); bz0 = std::min(bz0, p.z0);
+            bx1 = std::max(bx1, p.x1); by1 = std::max(by1, p.y1); bz1 = std::max(bz1, p.z1);
+            at.structureBox(name, p.x0, p.y0, p.z0, p.x1, p.y1, p.z1, true);
+        }
+        at.structureBox(name, bx0, by0, bz0, bx1, by1, bz1, false);
+    }
     if (std::getenv("FALCON_STRUCTURE_LOG") != nullptr) {
         falcon::log::line("[structure] %s layout: %zu pieces, %zu blocks, %zu junctions (start chunk %d %d)\n", name.c_str(), layout->pieces.size(),
                           layout->blocks.size(), layout->junctions.size(), at.ox >> 4, at.oz >> 4);
@@ -633,7 +666,7 @@ std::shared_ptr<const worldgen::Beardifier> Structures::beardFor(int chunkX, int
                 }
                 for (const worldgen::PlacedJunction& junction : layout->junctions) {
                     // (the game keeps a junction only when it is within 12 blocks of the chunk, exclusive)
-                    if (junction.x <= chunkMinX - 12 || junction.z <= chunkMinZ - 12 || junction.x >= chunkMinX + 27 || junction.z >= chunkMinZ + 27) continue;
+                    if (junction.x <= chunkMinX - 12 || junction.z <= chunkMinZ - 12 || junction.x > chunkMinX + 27 || junction.z > chunkMinZ + 27) continue;
                     junctions.push_back(worldgen::BeardJunction{junction.x, junction.y, junction.z});
                 }
             }
@@ -802,9 +835,12 @@ void Structures::decorateImpl(Chunk& chunk, int chunkX, int chunkZ, bool lod) co
                     Placer at{*this, chunk, chunkX, chunkZ, ox, oy, oz, {}, mix64(static_cast<std::uint64_t>(seed_) ^ (static_cast<std::uint64_t>(static_cast<std::uint32_t>(ox)) << 32) ^
                                                                                 static_cast<std::uint64_t>(static_cast<std::uint32_t>(oz)))};
                     kind.build(*this, kind, at);
-                    if (at.edits.empty()) return false;  // (a building that found the site unfitting writes nothing)
-                    at.apply();
-                    if (std::getenv("FALCON_STRUCTURE_LOG") != nullptr) falcon::log::line("[structure] %s at %d %d %d\n", kind.name.c_str(), ox, oy, oz);
+                    if (!at.edits.empty()) {
+                        at.apply();
+                        if (std::getenv("FALCON_STRUCTURE_LOG") != nullptr) falcon::log::line("[structure] %s at %d %d %d\n", kind.name.c_str(), ox, oy, oz);
+                    }
+                    // Returning true once the structure is selected prevents multi-structure sets from double-spawning
+                    // a second structure on adjacent chunks that fall outside the first structure's edit footprint.
                     return true;
                 };
                 if (group.kinds.size() == 1) {

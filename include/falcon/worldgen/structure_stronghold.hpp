@@ -22,6 +22,7 @@
 // The blocks are placed by placeStrongholdPiece, one piece at a time, into whichever chunk is being generated, the way
 // StructureStart.placeInChunk runs each piece's postProcess whose box intersects the chunk.
 
+#include "falcon/assets/nbt.hpp"
 #include "falcon/world/block_registry.hpp"
 
 #include <array>
@@ -104,6 +105,7 @@ struct StrongholdBlocks {
     Block portalFrameNorth = Block::Air, portalFrameSouth = Block::Air, portalFrameEast = Block::Air, portalFrameWest = Block::Air;
     Block portalFrameNorthEye = Block::Air, portalFrameSouthEye = Block::Air, portalFrameEastEye = Block::Air, portalFrameWestEye = Block::Air;
     Block endPortal = Block::Air;
+    const BlockRegistry* registry = nullptr;
 };
 
 [[nodiscard]] StrongholdBlocks strongholdBlocks(const BlockRegistry& registry);
@@ -116,6 +118,7 @@ public:
     virtual ~StrongholdTarget() = default;
     [[nodiscard]] virtual Block block(int x, int y, int z) const = 0;
     virtual void set(int x, int y, int z, Block state) = 0;
+    virtual void blockEntity(int, int, int, const std::string&, const NbtTag&) {}
 };
 
 // The writable area of one chunk (StructurePiece placeBlock's `box`).

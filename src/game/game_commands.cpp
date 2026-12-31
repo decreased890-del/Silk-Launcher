@@ -1884,7 +1884,6 @@ void CommandRunner::lootCommand() {
         drops = s.loot_->drops(source, tool, s.rng_, s.lootLuck());
     } else if (has("loot") || has("fish")) {
         std::string path = stripNamespace(arg("loot_table"));
-        if (path.rfind("blocks/", 0) == 0) path.erase(0, 7);
         shownTable = path;
         drops = s.loot_->roll(path, s.rng_, s.lootLuck(), has("fish"), find("tool") != nullptr ? itemArgument(arg("tool")).value_or(ItemStack()) : hand);
     } else {

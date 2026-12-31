@@ -93,8 +93,8 @@ Beardifier::Beardifier(std::vector<BeardPiece> pieces, std::vector<BeardJunction
         y1_ = std::max(y1_, y1);
         z1_ = std::max(z1_, z1);
     };
-    for (const BeardPiece& piece : pieces_) include(piece.x0, piece.y0, piece.z0, piece.x1, piece.y1, piece.z1);
-    for (const BeardJunction& junction : junctions_) include(junction.x, junction.y, junction.z, junction.x, junction.y, junction.z);
+    for (const BeardPiece& piece : pieces_) include(piece.x0 - 12, piece.y0 - 12, piece.z0 - 12, piece.x1 + 12, piece.y1 + 12, piece.z1 + 12);
+    for (const BeardJunction& junction : junctions_) include(junction.x - 12, junction.y - 12, junction.z - 12, junction.x + 12, junction.y + 12, junction.z + 12);
 }
 
 float Beardifier::sample(int x, int y, int z) const {
@@ -121,8 +121,8 @@ float Beardifier::sampleUnchecked(int x, int y, int z) const {
         }();
         switch (piece.adjustment) {
             case TerrainAdjustment::None: break;
-            case TerrainAdjustment::Bury:
-            case TerrainAdjustment::BeardThin: value += buryContribution(static_cast<float>(dx), static_cast<float>(adjust) / 2.0f, static_cast<float>(dz)); break;
+            case TerrainAdjustment::Bury: value += buryContribution(static_cast<float>(dx), static_cast<float>(adjust) / 2.0f, static_cast<float>(dz)); break;
+            case TerrainAdjustment::BeardThin: value += beardContribution(dx, adjust, dz, dy) * 0.8f; break;
             case TerrainAdjustment::BeardBox: value += beardContribution(dx, adjust, dz, dy) * 0.8f; break;
             case TerrainAdjustment::Encapsulate:
                 value += buryContribution(static_cast<float>(dx) / 2.0f, static_cast<float>(adjust) / 2.0f, static_cast<float>(dz) / 2.0f) * 0.8f;

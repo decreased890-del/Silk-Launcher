@@ -344,6 +344,7 @@ struct MobTick {
     bool playerWearsGold = false;    // any piece of gold armour: a piglin lets them be
     std::array<Item, 2> playerHolds{Item::Air, Item::Air};  // what is in the player's two hands: an animal comes after its food
     int difficulty = 2;              // 0 peaceful .. 3 hard
+    std::int64_t seed = 0;           // world seed (used by exact vanilla Slime chunk formula)
     long long dayTime = 0;
     long long gameTime = 0;          // the ticks the world has run (when a villager restocked)
     float darkSteps = 0.0f;          // how many levels of sky light the night takes away
@@ -482,7 +483,8 @@ private:
     std::vector<Projectile> shots_;
     std::vector<std::array<int, 2>> births_;  // the ids of the pairs whose baby is still to be made this tick
     std::vector<PendingSpawn> pending_;
-    std::set<std::pair<int, int>> populated_;  // chunks whose animals have been placed
+    std::set<std::pair<int, int>> populated_;        // chunks whose animals/passive structure mobs have been placed
+    std::set<std::pair<int, int>> deferredHostile_;  // Peaceful chunks awaiting hostile template entities when difficulty rises
     std::mt19937_64 rng_;
     // The kit a spawned mob is rolled with, on a source of its own: a mob's equipment must not shift the numbers its walking, its aims or its fuse are
     // drawn from (a world saved before mobs wore anything still moves its zombies the same way).

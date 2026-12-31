@@ -199,6 +199,12 @@ std::vector<std::pair<std::array<int, 3>, Block>> Structures::stampPiece(Placer&
         placed.push_back({{x, y, z}, state});
         at.put(x - at.ox, y, z - at.oz, state);
     };
+    target.blockEntity = [&](int x, int y, int z, const NbtTag& nbt) {
+        at.blockEntity(x - at.ox, y, z - at.oz, nbt.getString("id"), nbt);
+    };
+    target.entity = [&](const std::string& id, double x, double y, double z, float yaw, const NbtTag& nbt) {
+        at.entity(id, x, y, z, yaw, nbt);
+    };
     (void)worldgen::placeTemplate(*templ, piece.processors, registry_, nullptr, zero[0], zero[1], zero[2], piece.rotation, target,
                                   piece.mirror ? 2 : 0, palette);
     if (piece.cap <= 0 || placed.empty()) return placed;
@@ -213,11 +219,18 @@ std::vector<std::pair<std::array<int, 3>, Block>> Structures::stampPiece(Placer&
         std::swap(order[i - 1], order[j]);
     }
     const std::string fromName = registry_.type(piece.from).name;
+    const std::string toName = registry_.type(piece.to).name;
     for (int i = 0; i < count; ++i) {
         auto& entry = placed[order[static_cast<std::size_t>(i)]];
         if (registry_.type(entry.second).name != fromName) continue;
         entry.second = piece.to;
         at.put(entry.first[0] - at.ox, entry.first[1], entry.first[2] - at.oz, entry.second);
+        if (toName == "suspicious_sand" || toName == "suspicious_gravel") {
+            NbtTag be = NbtTag::compound();
+            be.put("id", NbtTag::ofString("minecraft:brushable_block"));
+            be.put("LootTable", NbtTag::ofString(toName == "suspicious_sand" ? "minecraft:archaeology/ocean_ruin_warm" : "minecraft:archaeology/ocean_ruin_cold"));
+            at.blockEntity(entry.first[0] - at.ox, entry.first[1], entry.first[2] - at.oz, "minecraft:brushable_block", be);
+        }
     }
     return placed;
 }
@@ -254,7 +267,22 @@ void Structures::shipwreckPieces(Placer& at, bool beached) const {
     piece.y = y;
     piece.z = chunkMinZ;
     piece.pivot = pivot;
-    stampPiece(at, piece);
+    const auto placed = stampPiece(at, piece);
+    // Fallback loot tables if the shipwreck template placed chests without LootTable BEs.
+    static constexpr const char* kShipwreckTables[3] = {"minecraft:chests/shipwreck_supply", "minecraft:chests/shipwreck_map", "minecraft:chests/shipwreck_treasure"};
+    int chestIdx = 0;
+    for (const auto& [pos, state] : placed) {
+        if (registry_.type(state).name == "chest") {
+            const bool exists = at.chunk.metadata && at.chunk.metadata->findBlockEntity(pos[0], pos[1], pos[2]) != nullptr;
+            if (!exists) {
+                NbtTag be = NbtTag::compound();
+                be.put("id", NbtTag::ofString("minecraft:chest"));
+                be.put("LootTable", NbtTag::ofString(kShipwreckTables[chestIdx % 3]));
+                at.blockEntity(pos[0] - at.ox, pos[1], pos[2] - at.oz, "minecraft:chest", be);
+            }
+            ++chestIdx;
+        }
+    }
 }
 
 // OceanRuinPieces + OceanRuinStructure: one ruin, large or small, and - nine times in ten, for a large one - a cluster of up
@@ -310,7 +338,27 @@ void Structures::oceanRuinPieces(Placer& at, bool warm, float largeProbability, 
         piece.cap = 5;  // CappedProcessor(RuleProcessor(...), ConstantInt.of(5))
         piece.from = suspiciousFrom;
         piece.to = suspiciousTo;
-        stampPiece(at, piece);
+        const auto placed = stampPiece(at, piece);
+        // OceanRuinPiece: spawn initial Drowned inside each ruin piece (1 per small, 2 per large).
+        const int drownedCount = blockRot > 0.85f ? 2 : 1;
+        for (int d = 0; d < drownedCount; ++d) {
+            NbtTag ent = NbtTag::compound();
+            ent.put("id", NbtTag::ofString("minecraft:drowned"));
+            ent.put("PersistenceRequired", NbtTag::ofBool(true));
+            at.entity("minecraft:drowned", x + 1.5 + d, y + 1.0, z + 1.5, 0.0f, ent);
+        }
+        // Ensure any chest placed by the template carries the proper Ocean Ruin loot table.
+        for (const auto& [pos, state] : placed) {
+            if (registry_.type(state).name == "chest") {
+                const bool exists = at.chunk.metadata && at.chunk.metadata->findBlockEntity(pos[0], pos[1], pos[2]) != nullptr;
+                if (!exists) {
+                    NbtTag be = NbtTag::compound();
+                    be.put("id", NbtTag::ofString("minecraft:chest"));
+                    be.put("LootTable", NbtTag::ofString(blockRot > 0.85f ? "minecraft:chests/underwater_ruin_big" : "minecraft:chests/underwater_ruin_small"));
+                    at.blockEntity(pos[0] - at.ox, pos[1], pos[2] - at.oz, "minecraft:chest", be);
+                }
+            }
+        }
     };
 
     if (warm) {
@@ -353,7 +401,7 @@ void Structures::oceanRuinPieces(Placer& at, bool warm, float largeProbability, 
         const int px0 = std::min(place[0], place[0] + near[0]), px1 = std::max(place[0], place[0] + near[0]);
         const int pz0 = std::min(place[1], place[1] + near[2]), pz1 = std::max(place[1], place[1] + near[2]);
         if (px0 <= bx1 && bx0 <= px1 && pz0 <= bz1 && bz0 <= pz1) continue;  // (it would stand in the big one)
-        addPiece(pickOne(coldRuins(false, 0), random), place[0], place[1], rotation, 0.8f);
+        addPiece(pickOne(warm ? warmRuins(false) : coldRuins(false, 0), random), place[0], place[1], rotation, 0.8f);
     }
 }
 
@@ -466,7 +514,7 @@ void Structures::iglooPieces(Placer& at) const {
     const int snowZ = baseZ + top.offset[2] + ref[2];
     for (const auto& [pos, state] : topPlaced) {
         if (pos[0] == snowX && pos[1] == snowY && pos[2] == snowZ) {
-            if (registry_.type(state).name == "minecraft:ladder" || registry_.isAir(state)) return;
+            if (registry_.type(state).name == "ladder" || registry_.isAir(state)) return;
             break;
         }
     }
@@ -546,15 +594,14 @@ void Structures::ruinedPortalPieces(Placer& at, const Kind& kind) const {
             break;
         default: y = groundY; break;  // on_land_surface, on_ocean_floor
     }
-    {
-        // The corners of the box, as the y the walk starts from.
+    if (setup->placement != 3) {
+        // The corners of the box, as the y the walk starts from (skip Overworld surface walk for in_nether portals).
         const int corners[4][2] = {{box[0], box[2]}, {box[3], box[2]}, {box[0], box[5]}, {box[3], box[5]}};
         int walk = y;
         const int minY15 = falcon::kMinY + 15;
         while (walk > minY15) {
             int solid = 0;
             for (const auto& corner : corners) {
-                // (the heightmap's own predicate over the noise column: water counts for WORLD_SURFACE_WG)
                 const int top = onOceanFloor ? surfaceHeightAt(corner[0], corner[1]) : topOccupiedAt(corner[0], corner[1]) - 1;
                 if (std::getenv("FALCON_STRUCTURE_DUMP") != nullptr) {
                     std::fprintf(stderr, "[portal] walk %d corner %d %d top %d\n", walk, corner[0], corner[1], top);
@@ -600,14 +647,23 @@ void Structures::ruinedPortalPieces(Placer& at, const Kind& kind) const {
     if (!setup->canBeCold) addRule(worldgen::TemplateProcessors::Rule::Input::RandomBlockMatch, "netherrack", 0.07f, "magma_block");
     piece.processors.steps.push_back(std::move(rules));
     const auto placed = stampPiece(at, piece);
-    // RuinedPortalPiece.postProcess: the spread only happens in the one chunk the portal's middle is in.
+    for (const auto& [pos, state] : placed) {
+        if (registry_.type(state).name == "chest") {
+            const bool exists = at.chunk.metadata && at.chunk.metadata->findBlockEntity(pos[0], pos[1], pos[2]) != nullptr;
+            if (!exists) {
+                NbtTag be = NbtTag::compound();
+                be.put("id", NbtTag::ofString("minecraft:chest"));
+                be.put("LootTable", NbtTag::ofString("minecraft:chests/ruined_portal"));
+                at.blockEntity(pos[0] - at.ox, pos[1], pos[2] - at.oz, "minecraft:chest", be);
+            }
+        }
+    }
+    // Seed spreadNetherrack from mid's chunk so every chunk touching the 29x29 spread writes its own slice seamlessly.
     const std::array<int, 6> finalBox = mirror ? mirroredPieceBox(*templ, piece.x, piece.y, piece.z, pivot, rotation) : pieceBox(*templ, piece.x, piece.y, piece.z, pivot, rotation);
     const int mid[3] = {finalBox[0] + (finalBox[3] - finalBox[0] + 1) / 2, finalBox[1] + (finalBox[4] - finalBox[1] + 1) / 2,
                        finalBox[2] + (finalBox[5] - finalBox[2] + 1) / 2};
-    if (mid[0] < at.chunkX * 16 || mid[0] > at.chunkX * 16 + 15 || mid[2] < at.chunkZ * 16 || mid[2] > at.chunkZ * 16 + 15) return;
-    // The stream the game's postProcess draws from: the chunk's decoration random, re-seeded for this structure's step.
     features::DecorationRandom random2(0);
-    const std::int64_t decorationSeed = random2.setDecorationSeed(seed_, at.chunkX * 16, at.chunkZ * 16);
+    const std::int64_t decorationSeed = random2.setDecorationSeed(seed_, (mid[0] >> 4) * 16, (mid[2] >> 4) * 16);
     random2.setFeatureSeed(decorationSeed, kind.stepIndex, kind.step);
     // What the portal wrote, by position: the spread replaces the ground (or the portal's own netherrack) and never air.
     std::unordered_map<std::int64_t, Block> written;
@@ -619,7 +675,7 @@ void Structures::ruinedPortalPieces(Placer& at, const Kind& kind) const {
     };
     const auto netherrackOrMagma = [&](int bx, int by, int bz) {
         if (!solidThere(bx, by, bz)) return;
-        if (const auto it = written.find(blockKey(bx, by, bz)); it != written.end() && registry_.type(it->second).name == "minecraft:obsidian") return;
+        if (const auto it = written.find(blockKey(bx, by, bz)); it != written.end() && registry_.type(it->second).name == "obsidian") return;
         if (!setup->canBeCold && random2.nextFloat() < 0.07f) {
             at.put(bx - at.ox, by, bz - at.oz, registry_.parse("magma_block").value_or(Block::Air));
         } else {
@@ -653,7 +709,7 @@ void Structures::ruinedPortalPieces(Placer& at, const Kind& kind) const {
     for (int x = finalBox[0] + 1; x < finalBox[3]; ++x) {
         for (int z = finalBox[2] + 1; z < finalBox[5]; ++z) {
             const auto it = written.find(blockKey(x, finalBox[1], z));
-            if (it == written.end() || registry_.type(it->second).name != "minecraft:netherrack") continue;
+            if (it == written.end() || registry_.type(it->second).name != "netherrack") continue;
             int below = finalBox[1];
             for (int depth = 8; depth > 0 && random2.nextFloat() < 0.5f; --depth) {
                 --below;

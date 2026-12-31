@@ -128,6 +128,9 @@ private:
         void clear(int lx, int ly, int lz) const;
         void box(int x0, int y0, int z0, int x1, int y1, int z1, Block block) const;
         void hollow(int x0, int y0, int z0, int x1, int y1, int z1) const;
+        void blockEntity(int lx, int ly, int lz, const std::string& id, const NbtTag& nbt) const;
+        void entity(const std::string& id, double wx, double wy, double wz, float yaw, const NbtTag& nbt = {}) const;
+        void structureBox(const std::string& structure, int wx0, int wy0, int wz0, int wx1, int wy1, int wz1, bool piece = false) const;
         // A post from `ly` down to the ground, so what stands on legs reaches the ground whatever the ground is doing.
         void post(int lx, int ly, int lz, Block block, int stopAboveGround = 0) const;
         // Writes into the chunk's sections, once, when the whole building is drawn.

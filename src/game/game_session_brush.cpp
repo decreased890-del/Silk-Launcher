@@ -39,9 +39,16 @@ void GameSession::tickBrush(ItemStack& brush) {
     brushStrokes_ = 0;
     playWorldSound(sand ? "item.brush.brushing.sand.complete" : "item.brush.brushing.gravel.complete", SoundSource::Blocks, 1.0f, 1.0f, &where);
     setBlock(at[0], at[1], at[2], registry_->parse(sand ? "sand" : "gravel").value_or(Block::Air));
-    // (the suspicious blocks in this world are the ocean ruins': warm ones are sand, cold ones gravel)
+    // Prefer exact LootTable NBT from structure metadata (desert_well, desert_pyramid, ocean_ruin_*, trail_ruins_*).
     if (loot_) {
-        for (const ItemStack& found : loot_->roll(sand ? "archaeology/ocean_ruin_warm" : "archaeology/ocean_ruin_cold", rng_)) {
+        loot_->setEnchantments(enchantments());
+        std::string table = sand ? "archaeology/ocean_ruin_warm" : "archaeology/ocean_ruin_cold";
+        if (const Chunk* chunk = renderer_.level().chunk({chunkOf(at[0]), chunkOf(at[2])}); chunk != nullptr && chunk->metadata) {
+            if (const ChunkBlockEntity* be = chunk->metadata->findBlockEntity(at[0], at[1], at[2])) {
+                if (const std::string lt = be->nbt.getString("LootTable"); !lt.empty()) table = lt;
+            }
+        }
+        for (const ItemStack& found : loot_->roll(table, rng_, lootLuck())) {
             itemEntities_.spawn(found, where[0], at[1] + 1.0, where[2], 0.0, 0.1, 0.0, 10, randomFloat() * 6.2831855f);
         }
     }

@@ -297,7 +297,7 @@ struct Box {
     int x0 = 0, y0 = 0, z0 = 0, x1 = -1, y1 = -1, z1 = -1;  // inclusive
     [[nodiscard]] bool valid() const { return x1 >= x0 && y1 >= y0 && z1 >= z0; }
     // The game's own rule: touching faces are fine, sharing blocks is not.
-    [[nodiscard]] bool intersects(const Box& other) const { return x0 < other.x1 && x1 > other.x0 && y0 < other.y1 && y1 > other.y0 && z0 < other.z1 && z1 > other.z0; }
+    [[nodiscard]] bool intersects(const Box& other) const { return x0 <= other.x1 && x1 >= other.x0 && y0 <= other.y1 && y1 >= other.y0 && z0 <= other.z1 && z1 >= other.z0; }
     [[nodiscard]] bool isInside(int cx, int cy, int cz, int distance) const {
         return x0 >= cx - distance && x1 <= cx + distance && y0 >= cy - distance && y1 <= cy + distance && z0 >= cz - distance && z1 <= cz + distance;
     }
@@ -623,6 +623,9 @@ JigsawResult buildJigsaw(const JigsawSpec& spec, const std::string& dataRoot, co
                     result.blocks.push_back(PlacedStructureBlock{wx, wy + 1, wz, Block::Air});
                     result.blocks.push_back(PlacedStructureBlock{wx, wy + 2, wz, Block::Air});
                 }
+                if (block.hasNbt && stateText.rfind("minecraft:jigsaw", 0) != 0) {
+                    result.blockEntities.push_back(PlacedBlockEntity{wx, wy, wz, block.nbt.getString("id"), block.nbt});
+                }
             } else {
                 const int wy = pieceBaseY + ly;
                 if (state == Block::Air) {
@@ -630,6 +633,9 @@ JigsawResult buildJigsaw(const JigsawSpec& spec, const std::string& dataRoot, co
                     continue;
                 }
                 result.blocks.push_back(PlacedStructureBlock{wx, wy, wz, state});
+                if (block.hasNbt && stateText.rfind("minecraft:jigsaw", 0) != 0) {
+                    result.blockEntities.push_back(PlacedBlockEntity{wx, wy, wz, block.nbt.getString("id"), block.nbt});
+                }
                 if (hasTerrain && ly == 0 && foundationBlock != Block::Air) {
                     const int colGround = spec.firstFreeHeight(wx, wz);
                     if (wy > colGround + 1) {
@@ -640,6 +646,16 @@ JigsawResult buildJigsaw(const JigsawSpec& spec, const std::string& dataRoot, co
                     }
                 }
             }
+        }
+        for (const StructureTemplate::Entity& ent : piece.templ->entities) {
+            const std::string entId = ent.nbt.getString("id");
+            if (entId.empty()) continue;
+            int ex = static_cast<int>(ent.pos[0]), ez = static_cast<int>(ent.pos[2]);
+            rotatePosition(ex, ez, piece.templ->size, piece.rotation);
+            const int wx = ox + piece.x + ex;
+            const int wz = oz + piece.z + ez;
+            const int wy = (hasTerrain && piece.terrainMatching) ? std::max(spec.firstFreeHeight(wx, wz), kSeaLevel) + static_cast<int>(ent.pos[1]) : pieceBaseY + static_cast<int>(ent.pos[1]);
+            result.entities.push_back(PlacedEntity{entId, wx + 0.5, static_cast<double>(wy), wz + 0.5, static_cast<float>(piece.rotation) * 90.0f, ent.nbt});
         }
     }
     return result;

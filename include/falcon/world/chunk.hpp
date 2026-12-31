@@ -1,5 +1,6 @@
 #pragma once
 
+#include "falcon/assets/nbt.hpp"
 #include "falcon/world/block_registry.hpp"
 
 #include <array>
@@ -95,11 +96,68 @@ struct BiomeGrid {
     }
 };
 
+// Structure-placed block entity NBT (LootTable, LootTableSeed, SpawnData, Vault/TrialSpawner configs, brushable item, etc.).
+struct ChunkBlockEntity {
+    int x = 0, y = 0, z = 0;  // world coordinates
+    std::string id;           // un-namespaced or namespaced id (e.g. "chest", "mob_spawner", "vault")
+    NbtTag nbt;
+};
+
+// Structure-placed entity spawn (Shulkers, Elytra Item Frames, Villagers, Golems, Allays, Elder Guardians, Chest Minecarts, etc.).
+struct ChunkEntitySpawn {
+    std::string id;           // e.g. "minecraft:shulker", "minecraft:item_frame", "minecraft:chest_minecart"
+    double x = 0.0, y = 0.0, z = 0.0;
+    float yaw = 0.0f;
+    NbtTag nbt;
+};
+
+// World-space bounding box of a structure or structure piece (used for exact spawn_overrides & containment checks).
+struct ChunkStructureBox {
+    std::string structure;    // un-namespaced id (e.g. "fortress", "monument", "swamp_hut", "pillager_outpost", "ancient_city")
+    int x0 = 0, y0 = 0, z0 = 0;
+    int x1 = 0, y1 = 0, z1 = 0;
+    bool piece = false;       // true for piece boxes (fortress walkways/bastion rooms), false for full bounding box
+};
+
+struct ChunkMetadata {
+    std::vector<ChunkBlockEntity> blockEntities;
+    std::vector<ChunkEntitySpawn> entities;
+    std::vector<ChunkStructureBox> structureBoxes;
+    void addBlockEntity(ChunkBlockEntity be) {
+        for (auto& existing : blockEntities) {
+            if (existing.x == be.x && existing.y == be.y && existing.z == be.z) {
+                existing = std::move(be);
+                return;
+            }
+        }
+        blockEntities.push_back(std::move(be));
+    }
+    void addStructureBox(ChunkStructureBox box) {
+        for (const auto& existing : structureBoxes) {
+            if (existing.structure == box.structure && existing.piece == box.piece &&
+                existing.x0 == box.x0 && existing.y0 == box.y0 && existing.z0 == box.z0 &&
+                existing.x1 == box.x1 && existing.y1 == box.y1 && existing.z1 == box.z1) return;
+        }
+        structureBoxes.push_back(std::move(box));
+    }
+    [[nodiscard]] const ChunkBlockEntity* findBlockEntity(int x, int y, int z) const {
+        for (const auto& be : blockEntities) {
+            if (be.x == x && be.y == y && be.z == z) return &be;
+        }
+        return nullptr;
+    }
+};
+
 // A column of 24 sections.
 struct Chunk {
     std::array<SectionPtr, kSectionCount> sections;
     std::shared_ptr<const BiomeGrid> biomes;  // null for chunks that have no biome data (Superflat)
     std::shared_ptr<const ChunkLight> light;  // null until the light engine has done this chunk
+    std::shared_ptr<ChunkMetadata> metadata;  // null for chunks without structure metadata
+    [[nodiscard]] ChunkMetadata& ensureMetadata() {
+        if (!metadata) metadata = std::make_shared<ChunkMetadata>();
+        return *metadata;
+    }
     [[nodiscard]] Block at(int x, int y, int z) const;  // x, z in 0..15, y a world height
     [[nodiscard]] SectionPtr snapshotSection(std::size_t index) const;
     [[nodiscard]] std::size_t memoryBytes() const;

@@ -112,7 +112,11 @@ struct TrialSpawnerState {
     int spawnDelay = 0;
     int remainingToSpawn = 0;
     int totalMobs = 0;
+    int configuredTotal = 0;  // NBT normal_config/ominous_config total_mobs (kept separate from active totalMobs)
+    int simultaneousMobs = 0;
     std::string mob;  // e.g. "breeze", "zombie", "skeleton", "bogged"
+    std::string lootTable;
+    std::string ominousLootTable;
     std::vector<int> spawnedIds;
 };
 
@@ -121,6 +125,8 @@ struct VaultState {
     bool ominous = false;
     bool rewarded = false;
     int stateTicks = 0;
+    int ejectRemaining = 0;
+    std::string lootTable;
 };
 
 // The contents of one block of the world.
@@ -140,6 +146,8 @@ struct BlockStorage {
     TrialSpawnerState trialSpawner;
     VaultState vault;
     bool looted = false;     // true once a structure loot table has been unpacked (even if emptied afterwards)
+    std::string lootTable;   // exact LootTable NBT from structure template / generator (e.g. "minecraft:chests/desert_pyramid")
+    std::int64_t lootTableSeed = 0;
     int lastShelfSlot = -1;  // ChiseledBookShelfBlockEntity.lastInteractedSlot, which a comparator reads
     std::string sherds;      // DecoratedPotBlockEntity's PotDecorations, as the item's pot_decorations component writes them
 };
