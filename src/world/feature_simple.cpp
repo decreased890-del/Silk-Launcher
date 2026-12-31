@@ -265,27 +265,42 @@ bool placeHugeMushroom(Context& context, const nlohmann::json& config, int x, in
     return true;
 }
 
-// BlockBlobFeature: the mossy boulders of a forest (a rough ball of the block over the ground).
+// BlockBlobFeature: the mossy boulders of a forest. The origin starts at the placement position (the heightmap column) and
+// walks down until the block below matches can_place_on, stopping at minY + 3 (where the feature gives up without a draw).
+// Then three spheres drift around the origin: each draws j, k, l = nextInt(2), radius f = (j + k + l) * 0.333f + 0.5f,
+// fills every cell of the (-j..j, -k..k, -l..l) box within f of the origin (setBlockAndUpdate: no replaceable filter),
+// and moves the origin by (-1 + nextInt(2), -nextInt(2), -1 + nextInt(2)). 26.4.1 BlockBlobFeature.place bytecode.
 bool placeBlockBlob(Context& context, const nlohmann::json& config, int x, int y, int z) {
     const auto stateJson = config.find("state");
     if (stateJson == config.end()) return false;
     const Block state = stateOf(*stateJson, context.registry, context.random);
     if (state == Block::Air) return false;
-    if (config.contains("can_place_on")) {
-        BlockPredicate predicate = parsePredicate(config["can_place_on"]);
+    BlockPredicate predicate;
+    const auto canJson = config.find("can_place_on");
+    if (canJson != config.end()) {
+        predicate = parsePredicate(*canJson, context.bounds);
         resolvePredicateStates(predicate, context.registry);
-        if (!testPredicate(predicate, context, x, y - 1, z)) return false;
+    } else {
+        predicate.kind = BlockPredicate::Kind::AlwaysTrue;
     }
-    const int radius = 2;
-    for (int dy = 0; dy <= radius * 2; ++dy) {
-        const int r = dy < radius ? radius - dy : dy - radius;
-        for (int dx = -r; dx <= r; ++dx) {
-            for (int dz = -r; dz <= r; ++dz) {
-                if (dx * dx + dz * dz > r * r + 1) continue;
-                if (!replaceable(context.registry, context.world.get(x + dx, y + dy, z + dz))) continue;
-                context.world.set(x + dx, y + dy, z + dz, state);
+    const int minY = context.bounds.minY;
+    int ox = x, oy = y, oz = z;
+    while (oy > minY + 3 && !testPredicate(predicate, context, ox, oy - 1, oz)) --oy;
+    if (oy <= minY + 3) return false;
+    for (int i = 0; i < 3; ++i) {
+        const int j = context.random.nextInt(2), k = context.random.nextInt(2), l = context.random.nextInt(2);
+        const float f = static_cast<float>(j + k + l) * 0.333f + 0.5f;
+        for (int dx = -j; dx <= j; ++dx) {
+            for (int dy = -k; dy <= k; ++dy) {
+                for (int dz = -l; dz <= l; ++dz) {
+                    const double d = static_cast<double>(dx * dx + dy * dy + dz * dz);
+                    if (d <= static_cast<double>(f * f)) context.world.set(ox + dx, oy + dy, oz + dz, state);
+                }
             }
         }
+        ox += -1 + context.random.nextInt(2);
+        oy += -context.random.nextInt(2);
+        oz += -1 + context.random.nextInt(2);
     }
     return true;
 }

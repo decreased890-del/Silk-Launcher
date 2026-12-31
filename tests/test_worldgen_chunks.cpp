@@ -1,6 +1,7 @@
 ﻿// D:/Projects/Falcon/tests/worldgen_chunks tests (the others are in D:/Projects/Falcon/tests/test_worldgen_chunks_*.cpp).
 #include "test_worldgen_chunks_support.hpp"
 #include "../src/world/features_internal.hpp"
+#include "../src/world/feature_kinds_internal.hpp"
 
 #include "falcon/world/decoration.hpp"
 #include "falcon/world/features.hpp"
@@ -238,6 +239,122 @@ void testFluidPredicates(const GameData& gd, const falcon::BlockRegistry& regist
     CHECK(matches("minecraft:lava", "lava[level=0]"));
     CHECK(matches("minecraft:empty", "stone"));
     CHECK(!matches("minecraft:empty", "water"));
+}
+
+// BlockBlobFeature (forest_rock): the origin walks down until the block below matches can_place_on (failing at minY+3), then
+// three drifting spheres are drawn, each with its own three nextInt(2) draws before the radius and three after the sphere.
+// Every block inside the sphere is overwritten with setBlockAndUpdate, whether replaceable or not.
+void testBlockBlob(const GameData& gd, const falcon::BlockRegistry& registry, const OverworldGenerator& gen) {
+    using namespace falcon::features;
+    using nlohmann::json;
+    std::string error;
+    const auto features = falcon::Features::load(gen, registry, gd.root, error);
+    CHECK(features != nullptr);
+    if (!features) return;
+    const auto& impl = features->impl();
+    ChunkExtras extras;
+    falcon::Chunk chunk;
+    falcon::Features::Nine nine;
+    nine.chunks[falcon::Features::Nine::index(0, 0)] = &chunk;
+    nine.extras[falcon::Features::Nine::index(0, 0)] = &extras;
+    FeatureWorld world(nine, 0, 0, gen, registry, *impl.tags, nullptr);
+    DecorationRandom random(1234);
+    Context context{world, random, gen, registry, *impl.support, *impl.tags, impl};
+    const json config = {
+        {"type", "minecraft:block_blob"},
+        {"state", "minecraft:mossy_cobblestone"},
+        {"can_place_on", {{"type", "minecraft:matching_block_tag"}, {"tag", "minecraft:forest_rock_can_place_on"}}},
+    };
+    const falcon::Block stone = registry.parse("stone").value();
+    const falcon::Block mossy = registry.parse("mossy_cobblestone").value();
+    const falcon::Block bedrock = registry.parse("bedrock").value();
+    const falcon::Block glass = registry.parse("glass").value();
+    const falcon::Block air = falcon::Block::Air;
+
+    // Reference geometry from the 26.4.1 bytecode: the starting ground check and the three drifting spheres with the exact draw order.
+    const auto expectedBlobs = [](int ox, int oy, int oz, DecorationRandom& ref) {
+        DecorationRandom next = ref;
+        std::set<std::array<int, 3>> cells;
+        for (int i = 0; i < 3; ++i) {
+            const int j = next.nextInt(2), k = next.nextInt(2), l = next.nextInt(2);
+            const float f = static_cast<float>((j + k + l) * 0.333f + 0.5f);
+            for (int dx = -j; dx <= j; ++dx) {
+                for (int dy = -k; dy <= k; ++dy) {
+                    for (int dz = -l; dz <= l; ++dz) {
+                        const double d = static_cast<double>(dx * dx + dy * dy + dz * dz);
+                        if (d <= static_cast<double>(f * f)) cells.insert({ox + dx, oy + dy, oz + dz});
+                    }
+                }
+            }
+            ox += -1 + next.nextInt(2);
+            oy += -next.nextInt(2);
+            oz += -1 + next.nextInt(2);
+        }
+        ref = next;
+        return cells;
+    };
+
+    // 1. The origin starts at y 74 over stone at y 70: the blob walks down to 71, places the three spheres over glass and bedrock
+    //    (non-replaceable cells included), and leaves every other cell alone.
+    world.set(10, 70, 10, stone);
+    for (int x = 7; x <= 13; ++x) {
+        for (int y = 68; y <= 78; ++y) {
+            for (int z = 7; z <= 13; ++z) {
+                if (x == 10 && y == 70 && z == 10) continue;
+                world.set(x, y, z, glass);
+            }
+        }
+    }
+    DecorationRandom reference(1234);
+    const std::set<std::array<int, 3>> blob = expectedBlobs(10, 71, 10, reference);
+    for (const auto& c : blob) {
+        if (c[0] == 10 && c[1] == 70 && c[2] == 10) continue;  // (the support block itself: can_place_on reads stone there)
+        world.set(c[0], c[1], c[2], bedrock);
+    }
+    CHECK(placeBlockBlob(context, config, 10, 74, 10));
+    int misses = 0, strays = 0;
+    for (const auto& c : blob) {
+        if (world.get(c[0], c[1], c[2]) != mossy) ++misses;
+    }
+    for (int x = 7; x <= 13; ++x) {
+        for (int y = 68; y <= 78; ++y) {
+            for (int z = 7; z <= 13; ++z) {
+                const std::array<int, 3> c{x, y, z};
+                if (blob.count(c) == 0 && world.get(x, y, z) != glass) ++strays;
+            }
+        }
+    }
+    CHECK(misses == 0);
+    CHECK(strays == 0);
+    CHECK(random.nextInt(100000) == reference.nextInt(100000));
+    CHECK(random.nextLong() == reference.nextLong());
+
+    // 2. The guard is strict: an origin already at minY+3 fails before even reading below or drawing from the random.
+    world.set(5, -62, 5, stone);
+    DecorationRandom fresh(777);
+    DecorationRandom copy(777);
+    random = fresh;
+    CHECK(!placeBlockBlob(context, config, 5, -61, 5));
+    CHECK(world.get(5, -61, 5) == air);
+    CHECK(random.nextInt(100000) == copy.nextInt(100000));
+
+    // 3. At minY+4 with stone at minY+3 the blob starts at minY+4 and writes its origin cell; with no stone anywhere it walks down
+    //    to minY+3 and fails without writing.
+    world.set(6, -61, 6, stone);
+    DecorationRandom nearRef(888);
+    const std::set<std::array<int, 3>> nearBlob = expectedBlobs(6, -60, 6, nearRef);
+    random = DecorationRandom(888);
+    CHECK(placeBlockBlob(context, config, 6, -60, 6));
+    CHECK(world.get(6, -60, 6) == mossy);
+    int nearMisses = 0;
+    for (const auto& c : nearBlob) {
+        if (world.get(c[0], c[1], c[2]) != mossy) ++nearMisses;
+    }
+    CHECK(nearMisses == 0);
+    CHECK(!placeBlockBlob(context, config, 12, -60, 12));
+    CHECK(world.get(12, -60, 12) == air);
+
+    std::printf("  block blob: %zu cells, near-bottom %zu cells\n", blob.size(), nearBlob.size());
 }
 
 // The carvers and the ores: caves cut into the rock and join across chunk borders, lava lies at the bottom of them, and the ores (the game's own ore placed
@@ -575,6 +692,7 @@ int main() {
                     std::printf("  generator created in %.0f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
                     testPrimitives(*gen, *registry);
                     testFluidPredicates(gd, *registry, *gen);
+                    testBlockBlob(gd, *registry, *gen);
                     testJungleTrees(gd, *registry);
                     Truth truth;
                     if (!std::filesystem::exists(testDataPath("chunks_seed12345.bin"))) {
