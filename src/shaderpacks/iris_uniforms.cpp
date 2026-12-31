@@ -389,12 +389,12 @@ std::vector<std::array<double, 4>> evaluateIrisVectors(const std::vector<IrisCom
     set("frameTimeCounter", frame.time);
     set("rainStrength", frame.rainStrength);
     set("wetness", frame.wetness);
-    set("thunderStrength", 0.0);
-    set("blindness", 0.0);
-    set("nightVision", 0.0);
-    set("screenBrightness", 1.0);
-    set("darknessFactor", 0.0);
-    set("darknessLightFactor", 0.0);
+    set("thunderStrength", frame.thunderStrength);
+    set("blindness", frame.blindness);
+    set("nightVision", frame.nightVision);
+    set("screenBrightness", frame.screenBrightness);
+    set("darknessFactor", frame.darknessFactor);
+    set("darknessLightFactor", frame.darknessLightFactor);
     set("centerDepthSmooth", 1.0);
     set("isEyeInWater", frame.eyeInWater ? 1.0 : 0.0);
     set("moonPhase", ((frame.worldDay % 8) + 8) % 8);

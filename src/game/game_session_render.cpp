@@ -240,7 +240,8 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
             pose.light = entityLightColor(sky, block, effectiveGamma());
             if (p.age < p.warmup + 20) mobs_->render(viewProj, camPos, "evoker_fangs", pose, mobFogColor, mobFogRange, envFog);
         } else if (p.kind != Projectile::Kind::Spit) {  // (a llama's spit is the specks it leaves)
-            const auto charge = itemRegistry().find(p.kind == Projectile::Kind::WindCharge ? "wind_charge" : p.kind == Projectile::Kind::Snowball ? "snowball" : p.kind == Projectile::Kind::Potion ? "splash_potion" : p.kind == Projectile::Kind::Trident ? "trident" : "fire_charge");
+            auto charge = itemRegistry().find(p.kind == Projectile::Kind::WindCharge ? "wind_charge" : p.kind == Projectile::Kind::Snowball ? "snowball" : p.kind == Projectile::Kind::IceBall ? "ice_ball" : p.kind == Projectile::Kind::Potion ? "splash_potion" : p.kind == Projectile::Kind::Trident ? "trident" : "fire_charge");
+            if (!charge && p.kind == Projectile::Kind::IceBall) charge = itemRegistry().find("snowball");
             if (!charge) continue;
             ItemEntity e;
             e.stack = ItemStack(*charge, 1);
@@ -312,12 +313,16 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
         skyNow.horizon = {0.0f, 0.0f, 0.0f};
         skyNow.zenith = {0.0f, 0.0f, 0.0f};
     } else if (hasEffect("darkness")) {
-        // DarknessFogFunction: gentle pulsing between ~11 and 15 blocks (start = 0.75 * end).
-        const float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(playerAgeTicks_ + partialTick_) * 0.08f);
-        fogEnd = 11.0f + 4.0f * pulse;
-        fogStart = fogEnd * 0.75f;
-        skyNow.horizon = {0.0f, 0.0f, 0.0f};
-        skyNow.zenith = {0.0f, 0.0f, 0.0f};
+        // DarknessFogFunction: gentle pulsing between ~11 and 15 blocks (start = 0.75 * end), scaled by darknessEffectScale.
+        const float strength = std::clamp(static_cast<float>(services_.options.darknessEffectScale), 0.0f, 1.0f);
+        if (strength > 0.001f) {
+            const float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(playerAgeTicks_ + partialTick_) * 0.08f);
+            const float targetEnd = 11.0f + 4.0f * pulse;
+            fogEnd = std::min(fogEnd, targetEnd + (1.0f - strength) * 96.0f);
+            fogStart = fogEnd * 0.75f;
+            skyNow.horizon = {skyNow.horizon[0] * (1.0f - strength), skyNow.horizon[1] * (1.0f - strength), skyNow.horizon[2] * (1.0f - strength)};
+            skyNow.zenith = {skyNow.zenith[0] * (1.0f - strength), skyNow.zenith[1] * (1.0f - strength), skyNow.zenith[2] * (1.0f - strength)};
+        }
     }
     renderer_.setEnvironmentFog(fogStart, fogEnd);
     renderer_.setSky(skyNow);
@@ -529,6 +534,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
         }
         if (handWithWorld) drawHand();
     };
+    renderer_.setImprovedTransparency(services_.options.improvedTransparency);
     renderer_.render(cam, framebufferWidth, framebufferHeight, renderDistance(), drawEntities);
 #ifdef __ANDROID__
     static bool sLoggedFirstReadyRender = false;

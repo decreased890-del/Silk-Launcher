@@ -266,9 +266,15 @@ void AudioEngine::switchDevice(const std::string& name) {
 
 std::uint64_t AudioEngine::playSound(std::shared_ptr<const PcmSound> sound, float volume,
                                      float pitch) {
-    if (!available_ || !sound || sound->frames() == 0 || volume <= 0.0f) return 0;
+    return playSoundPanned(std::move(sound), volume, volume, pitch);
+}
+
+std::uint64_t AudioEngine::playSoundPanned(std::shared_ptr<const PcmSound> sound, float gainL,
+                                           float gainR, float pitch) {
+    if (!available_ || !sound || sound->frames() == 0 || (gainL <= 0.0f && gainR <= 0.0f)) return 0;
     Voice voice;
-    voice.volume = volume;
+    voice.gainL = std::max(0.0f, gainL);
+    voice.gainR = std::max(0.0f, gainR);
 
     std::lock_guard<std::mutex> lock(mutex_);
     voice.step = static_cast<double>(pitch) * sound->sampleRate / sampleRate_.load();  // rate may change
@@ -279,6 +285,48 @@ std::uint64_t AudioEngine::playSound(std::shared_ptr<const PcmSound> sound, floa
     voices_.push_back(std::move(voice));
     ++soundsStarted_;
     return id;
+}
+
+std::uint64_t AudioEngine::playStream(std::unique_ptr<OggStream> stream, float gainL,
+                                      float gainR, float pitch) {
+    if (!available_ || !stream || (gainL <= 0.0f && gainR <= 0.0f)) return 0;
+    Voice voice;
+    voice.gainL = std::max(0.0f, gainL);
+    voice.gainR = std::max(0.0f, gainR);
+    voice.streamChannels = std::max(1, std::min(2, stream->channels()));
+    voice.stream = std::shared_ptr<OggStream>(std::move(stream));
+    // Pre-decode ~0.5 s on the caller thread so realtime audio callbacks never stall on stb_vorbis.
+    refillVoiceStream(voice, static_cast<std::size_t>(kMusicChunkFrames) * 6);
+    if (voice.streamFrames == 0) return 0;
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    voice.step = static_cast<double>(pitch) * voice.stream->sampleRate() / sampleRate_.load();
+    voice.id = nextVoiceId_++;
+    const std::uint64_t id = voice.id;
+    if (voices_.size() >= kMaxVoices) voices_.erase(voices_.begin());
+    voices_.push_back(std::move(voice));
+    ++soundsStarted_;
+    return id;
+}
+
+void AudioEngine::setSoundGain(std::uint64_t id, float gainL, float gainR) {
+    if (id == 0) return;
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (Voice& v : voices_) {
+        if (v.id == id) {
+            v.gainL = std::max(0.0f, gainL);
+            v.gainR = std::max(0.0f, gainR);
+            break;
+        }
+    }
+}
+
+void AudioEngine::pumpStreams() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (Voice& v : voices_) {
+        if (!v.stream || v.streamEnded) continue;
+        refillVoiceStream(v, static_cast<std::size_t>(kMusicChunkFrames) * 6);
+    }
 }
 
 void AudioEngine::stopSound(std::uint64_t id) {
@@ -336,6 +384,21 @@ void AudioEngine::setMusicVolume(float volume) {
     if (music_) music_->volume = volume;
 }
 
+void AudioEngine::fadeOutMusic(float seconds) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!music_) return;
+    if (seconds <= 0.0f || offline_) {
+        music_.reset();
+#ifdef __ANDROID__
+        ++musicGen_;
+        musicCv_.notify_one();
+#endif
+        return;
+    }
+    const float rate = static_cast<float>(std::max(1, sampleRate_.load()));
+    music_->fadeStep = 1.0f / (seconds * rate);
+}
+
 void AudioEngine::stopMusic() {
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -360,11 +423,62 @@ AudioEngine::Stats AudioEngine::stats() const {
 
 float AudioEngine::takePeak() { return peak_.exchange(0.0f); }
 
+void AudioEngine::refillVoiceStream(Voice& voice, std::size_t targetUnreadFrames) const {
+    if (!voice.stream) return;
+    const auto channels = static_cast<std::size_t>(voice.streamChannels);
+    const auto consumed = static_cast<std::size_t>(std::max(0.0, voice.position));
+    if (consumed > 0 && consumed <= voice.streamFrames) {
+        voice.streamBuffer.erase(voice.streamBuffer.begin(),
+                                 voice.streamBuffer.begin() + static_cast<std::ptrdiff_t>(consumed * channels));
+        voice.streamFrames -= consumed;
+        voice.position -= static_cast<double>(consumed);
+    }
+    while (!voice.streamEnded && voice.streamFrames < targetUnreadFrames) {
+        const std::size_t old = voice.streamBuffer.size();
+        voice.streamBuffer.resize(old + static_cast<std::size_t>(kMusicChunkFrames) * channels);
+        const int got = voice.stream->read(voice.streamBuffer.data() + old, kMusicChunkFrames);
+        voice.streamBuffer.resize(old + static_cast<std::size_t>(std::max(got, 0)) * channels);
+        if (got <= 0) {
+            voice.streamEnded = true;
+        } else {
+            voice.streamFrames += static_cast<std::size_t>(got);
+        }
+    }
+}
+
 void AudioEngine::mixVoice(Voice& voice, float* out, int frames, bool& finished) const {
+    finished = false;
+    if (voice.stream) {
+        const bool stereo = voice.streamChannels == 2;
+        for (int i = 0; i < frames; ++i) {
+            if (offline_ && static_cast<std::size_t>(voice.position) + 2 >= voice.streamFrames && !voice.streamEnded) {
+                refillVoiceStream(voice, static_cast<std::size_t>(kMusicChunkFrames) * 2);
+            }
+            const auto i0 = static_cast<std::size_t>(voice.position);
+            if (i0 >= voice.streamFrames) {
+                if (voice.streamEnded) finished = true;
+                return;
+            }
+            const std::size_t i1 = std::min(i0 + 1, voice.streamFrames - 1);
+            const auto frac = static_cast<float>(voice.position - static_cast<double>(i0));
+            const float* b = voice.streamBuffer.data();
+            float left;
+            float right;
+            if (stereo) {
+                left = b[i0 * 2] + (b[i1 * 2] - b[i0 * 2]) * frac;
+                right = b[i0 * 2 + 1] + (b[i1 * 2 + 1] - b[i0 * 2 + 1]) * frac;
+            } else {
+                left = right = b[i0] + (b[i1] - b[i0]) * frac;
+            }
+            out[i * 2] += left * voice.gainL;
+            out[i * 2 + 1] += right * voice.gainR;
+            voice.position += voice.step;
+        }
+        return;
+    }
     const PcmSound& s = *voice.sound;
     const std::size_t total = s.frames();
     const bool stereo = s.channels == 2;
-    finished = false;
 
     for (int i = 0; i < frames; ++i) {
         const auto i0 = static_cast<std::size_t>(voice.position);
@@ -382,8 +496,8 @@ void AudioEngine::mixVoice(Voice& voice, float* out, int frames, bool& finished)
         } else {
             left = right = s.samples[i0] + (s.samples[i1] - s.samples[i0]) * frac;
         }
-        out[i * 2] += left * voice.volume;
-        out[i * 2 + 1] += right * voice.volume;
+        out[i * 2] += left * voice.gainL;
+        out[i * 2 + 1] += right * voice.gainR;
         voice.position += voice.step;
     }
 }
@@ -540,8 +654,19 @@ void AudioEngine::mixMusic(float* out, int frames) {
         } else {
             left = right = b[i0] + (b[i1] - b[i0]) * frac;
         }
-        out[i * 2] += left * m.volume;
-        out[i * 2 + 1] += right * m.volume;
+        const float gain = m.volume * m.fadeGain;
+        out[i * 2] += left * gain;
+        out[i * 2 + 1] += right * gain;
+        if (m.fadeStep > 0.0f) {
+            m.fadeGain -= m.fadeStep;
+            if (m.fadeGain <= 0.0f) {
+                music_.reset();
+#ifdef __ANDROID__
+                ++musicGen_;
+#endif
+                return;
+            }
+        }
         m.position += m.step;
     }
 }

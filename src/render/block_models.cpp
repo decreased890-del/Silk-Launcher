@@ -310,6 +310,7 @@ BlockModels::BlockModels(const ResourceManager& resources, const BlockRegistry& 
     }
     // Layer 0 is the "missing" picture.
     layers_.push_back(missingTile(tile_));
+    layerNames_.emplace_back();
     layerMips_.push_back(generateMipLevels(layers_[0], kMipLevels, MipmapStrategy::Mean));
     layerTypes_.push_back(RenderType::Opaque);
     layerOf_["missingno"] = 0;
@@ -433,6 +434,7 @@ std::uint16_t BlockModels::layerFor(const std::string& texture) const {
     }
     layerTypes_.push_back(kind);
     layers_.push_back(mips[0]);
+    layerNames_.push_back(missing ? std::string() : name);
     layerMips_.push_back(std::move(mips));
     layerOf_[name] = layer;
     pendingFlag_.store(true, std::memory_order_release);
@@ -447,6 +449,29 @@ RenderType BlockModels::layerType(std::uint16_t layer) const {
 Image BlockModels::layerImage(std::uint16_t layer) const {
     std::lock_guard<std::mutex> lock(textureMutex_);
     return layer < layers_.size() ? layers_[layer] : missingTile(tile_);
+}
+
+std::string BlockModels::layerName(std::uint16_t layer) const {
+    std::lock_guard<std::mutex> lock(textureMutex_);
+    return layer < layerNames_.size() ? layerNames_[layer] : std::string{};
+}
+
+Image BlockModels::layerNormalImage(std::uint16_t layer) const {
+    const std::string name = layerName(layer);
+    if (name.empty() || name.rfind("cutout|", 0) == 0 || name == "block/end_portal" || name == "block/end_gateway") return {};
+    if (const auto bytes = resources_.readBytes(locationOf(name + "_n", "textures/", ".png"))) {
+        if (auto image = decodePng(*bytes); image && !image->empty()) return resizeNearest(firstFrame(*image), tile_);
+    }
+    return {};
+}
+
+Image BlockModels::layerSpecularImage(std::uint16_t layer) const {
+    const std::string name = layerName(layer);
+    if (name.empty() || name.rfind("cutout|", 0) == 0 || name == "block/end_portal" || name == "block/end_gateway") return {};
+    if (const auto bytes = resources_.readBytes(locationOf(name + "_s", "textures/", ".png"))) {
+        if (auto image = decodePng(*bytes); image && !image->empty()) return resizeNearest(firstFrame(*image), tile_);
+    }
+    return {};
 }
 
 std::size_t BlockModels::layerCount() const {

@@ -66,6 +66,9 @@ public:
     std::uint16_t layerFor(const std::string& texture) const;
     [[nodiscard]] RenderType layerType(std::uint16_t layer) const;
     [[nodiscard]] Image layerImage(std::uint16_t layer) const;
+    [[nodiscard]] std::string layerName(std::uint16_t layer) const;
+    [[nodiscard]] Image layerNormalImage(std::uint16_t layer) const;
+    [[nodiscard]] Image layerSpecularImage(std::uint16_t layer) const;
     [[nodiscard]] std::size_t layerCount() const;
     // Whether new pictures have been loaded since the last uploadPending().
     [[nodiscard]] bool hasPending() const { return pendingFlag_.load(std::memory_order_acquire); }
@@ -155,6 +158,7 @@ private:
     mutable std::mutex textureMutex_;
     mutable std::unordered_map<std::string, std::uint16_t> layerOf_;
     mutable std::vector<Image> layers_;
+    mutable std::vector<std::string> layerNames_;
     mutable std::vector<std::vector<Image>> layerMips_;  // per layer: its mip chain made the way the game makes it (level 0 is layers_[i])
     mutable std::vector<RenderType> layerTypes_;
     mutable std::size_t uploaded_ = 0;

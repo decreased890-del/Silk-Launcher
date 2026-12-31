@@ -159,6 +159,7 @@ private:
         std::array<std::optional<EntityPart>, 4> armorLayers;  // head, chest, legs, feet: the model's own armour layers, read when first worn
         std::array<bool, 4> armorTried{};
         std::unique_ptr<Texture2D> texture, woolTexture, collarTexture;
+        std::unique_ptr<Texture2D> eyesTexture;  // emissive eyes layer (enderman, spider, cave_spider, phantom)
         std::unique_ptr<Texture2D> tameTexture;  // a tamed wolf's own picture (its variant's tame asset)
         char kind = 's';
         float scale = 1.0f;

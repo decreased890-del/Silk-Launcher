@@ -39,6 +39,8 @@ public:
     void applyTo(ChunkPos pos, Chunk& chunk) const;
     [[nodiscard]] std::size_t size() const;
     [[nodiscard]] std::size_t chunkCount() const;
+    // Thread-safe copy of all edited chunks (used for Anvil .mca write-back).
+    [[nodiscard]] std::unordered_map<ChunkPos, std::unordered_map<std::uint32_t, std::uint16_t>, ChunkPosHash> snapshot() const;
     // Changed since the last toNbt() or fromNbt().
     [[nodiscard]] bool changed() const;
 

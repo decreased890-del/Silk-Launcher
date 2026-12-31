@@ -19,7 +19,7 @@ namespace falcon {
 // The blocks that hold items (the game's block entities with a container): what each one is, and so how many slots it has and which window it opens.
 // ModContainer is a block a mod registered that said it holds items: its slot count and its window's title come from its behaviour, not from a kind.
 // Lectern is one slot with a book on it; Crafter is the nine-slot grid a redstone pulse crafts from.
-enum class StorageKind : std::uint8_t { None, Chest, EnderChest, Barrel, Shulker, Hopper, Dispenser, Furnace, BlastFurnace, Smoker, BrewingStand, ModContainer, Beacon, Lectern, Crafter, Spawner, ChiseledBookshelf, DecoratedPot, Jukebox, Campfire };
+enum class StorageKind : std::uint8_t { None, Chest, EnderChest, Barrel, Shulker, Hopper, Dispenser, Furnace, BlastFurnace, Smoker, BrewingStand, ModContainer, Beacon, Lectern, Crafter, Spawner, ChiseledBookshelf, DecoratedPot, Jukebox, Campfire, TrialSpawner, Vault };
 
 // The kind of a block by its name ("chest", "trapped_chest", "barrel", "red_shulker_box", "hopper", "dropper", "blast_furnace" ...); None for any other block.
 [[nodiscard]] StorageKind storageKindOf(std::string_view blockName);
@@ -105,6 +105,24 @@ struct CampfireState {
     int total[4] = {0, 0, 0, 0};
 };
 
+// What a trial spawner keeps: cooldown timer, wave counts, spawned mob ids, and ominous state.
+struct TrialSpawnerState {
+    bool ominous = false;
+    int cooldownTicks = 0;
+    int spawnDelay = 0;
+    int remainingToSpawn = 0;
+    int totalMobs = 0;
+    std::string mob;  // e.g. "breeze", "zombie", "skeleton", "bogged"
+    std::vector<int> spawnedIds;
+};
+
+// What a vault keeps: whether the player already unlocked it, unlocking timer, and ominous state.
+struct VaultState {
+    bool ominous = false;
+    bool rewarded = false;
+    int stateTicks = 0;
+};
+
 // The contents of one block of the world.
 struct BlockStorage {
     explicit BlockStorage(StorageKind k) : kind(k), items(storageSlotCount(k)) {}
@@ -119,6 +137,9 @@ struct BlockStorage {
     CrafterState crafter;
     SpawnerState spawner;
     CampfireState campfire;
+    TrialSpawnerState trialSpawner;
+    VaultState vault;
+    bool looted = false;     // true once a structure loot table has been unpacked (even if emptied afterwards)
     int lastShelfSlot = -1;  // ChiseledBookShelfBlockEntity.lastInteractedSlot, which a comparator reads
     std::string sherds;      // DecoratedPotBlockEntity's PotDecorations, as the item's pot_decorations component writes them
 };

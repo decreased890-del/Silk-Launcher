@@ -16,6 +16,7 @@ struct SoundEntry {
     float volume = 1.0f;
     float pitch = 1.0f;
     int weight = 1;
+    int attenuationDistance = 16;  // sounds.json "attenuation_distance" (vanilla default 16 blocks)
     bool stream = false;     // streamed from disk instead of preloaded (music)
     bool isEvent = false;    // "type": "event": `name` is another event
 };
@@ -31,6 +32,7 @@ struct PickedSound {
     std::string name;  // file under sounds/, without extension
     float volume = 1.0f;
     float pitch = 1.0f;
+    int attenuationDistance = 16;
     bool stream = false;
 };
 

@@ -1207,6 +1207,11 @@ void GameSession::interact(double dt, bool active) {
                 swingArm(useOffHand);
                 return;
             }
+            // A Trial Vault: unlock once per player with a trial key / ominous trial key.
+            if (!remote_ && useVault(target_->x, target_->y, target_->z)) {
+                swingArm(useOffHand);
+                return;
+            }
             // AxeItem strips a log, wood, stem or hyphae: the stripped block keeps its axis and the
             // axe loses a point of durability (not in creative).
             if (!remote_) {

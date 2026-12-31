@@ -780,6 +780,7 @@ int Client::run() {
     falcon::log::line("shader packs: %zu available\n", shaderPacks.packs().size());
     // The world's picture through the chosen pack: compiled once, then one pass per frame.
     ShaderPipeline shaderPipeline;
+    int lastShaderDimension = 0;
     const auto applyShaderPack = [&] {
         const std::string& id = gameOptions.shaderPack;
         // (until a pack that names its own block ids is loaded: every block is 0)
@@ -804,9 +805,9 @@ int Client::run() {
         // An Iris/OptiFine pack: its own programs, preprocessed and compiled, over its colortex buffers.
         if (pack->iris) {
             std::string error;
-            if (shaderPipeline.setIrisPrograms(readIrisPrograms(shaderPacks, *pack), pack->name, error)) {
+            if (shaderPipeline.setIrisPrograms(readIrisPrograms(shaderPacks, *pack, lastShaderDimension), pack->name, error)) {
                 // (after load(): the pack's switches, const values and buffer sizes belong to that pack)
-                shaderPipeline.setIrisProperties(readIrisProperties(shaderPacks, *pack));
+                shaderPipeline.setIrisProperties(readIrisProperties(shaderPacks, *pack, lastShaderDimension));
                 std::vector<IrisTexture> textures = readIrisTextures(shaderPacks, *pack);
                 for (IrisTexture& t : textures) {  // "minecraft:textures/environment/clouds.png": a picture of the game's
                     const std::size_t colon = t.resource.find(':');
@@ -1833,6 +1834,10 @@ int Client::run() {
         // A shader pack draws the world into an off-screen picture (colour and depth) and puts that
         // picture on the window through its one full-screen pass; the HUD, the menus and every other
         // screen are drawn afterwards and are not touched by it (as with Iris).
+        if (session != nullptr && session->dimension() != lastShaderDimension) {
+            lastShaderDimension = session->dimension();
+            if (!gameOptions.shaderPack.empty() && gfxCaps().shaderPacks) applyShaderPack();
+        }
         const bool shaderFrame = session != nullptr && shaderPipeline.active();
         if (shaderFrame) {
             // What the pack's uniforms are given: the camera it is drawn with, and the time of the world.

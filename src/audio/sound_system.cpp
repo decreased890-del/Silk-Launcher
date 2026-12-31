@@ -1,6 +1,7 @@
 #include "falcon/audio/sound_system.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace falcon {
 namespace {
@@ -54,21 +55,124 @@ std::shared_ptr<const PcmSound> SoundSystem::loadSound(const std::string& name) 
     return sound;
 }
 
+void SoundSystem::computeSpatialGain(const std::array<double, 3>& pos, float baseVolume,
+                                     SoundSource source, int attenuationDistance,
+                                     float& outL, float& outR) const {
+    const float masterGain = calculateVolume(baseVolume, source);
+    if (!hasListener_ || masterGain <= 0.0f) {
+        outL = outR = masterGain;
+        return;
+    }
+    const double dx = pos[0] - listenerPos_[0];
+    const double dy = pos[1] - listenerPos_[1];
+    const double dz = pos[2] - listenerPos_[2];
+    const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+    const double baseRange = static_cast<double>(std::max(1, attenuationDistance));
+    const double range = baseRange * static_cast<double>(std::max(1.0f, baseVolume));
+    if (distance >= range) {
+        outL = outR = 0.0f;
+        return;
+    }
+    const float atten = static_cast<float>(1.0 - std::max(0.0, distance - 1.0) / std::max(1.0, range - 1.0));
+    const float gain = masterGain * atten;
+    const double horiz = std::sqrt(dx * dx + dz * dz);
+    if (horiz < 1e-4) {
+        outL = outR = gain;
+        return;
+    }
+    // Facing vector for MC yaw (0 = +z, +90 = -x): forward = (-sin, cos), right = (-cos, -sin).
+    const double rad = static_cast<double>(listenerYawDegrees_) * 0.017453292519943295;
+    const double rightX = -std::cos(rad);
+    const double rightZ = -std::sin(rad);
+    const double pan = std::clamp((dx * rightX + dz * rightZ) / horiz, -1.0, 1.0);
+    // Equal-power stereo curve with slight blend so sounds don't vanish completely in one ear.
+    const double angle = (pan * 0.85 + 1.0) * 0.7853981633974483;  // (p*0.85 + 1) * pi/4
+    outL = gain * static_cast<float>(std::cos(angle) * 1.15);
+    outR = gain * static_cast<float>(std::sin(angle) * 1.15);
+    outL = std::clamp(outL, 0.0f, 1.0f);
+    outR = std::clamp(outR, 0.0f, 1.0f);
+}
+
 std::uint64_t SoundSystem::play(const std::string& event, SoundSource source, float volume,
                                 float pitch) {
     const auto picked = registry_.pick(event, rng_);
     if (!picked) return 0;
-    const auto sound = loadSound(picked->name);
-    if (!sound) return 0;
-
     const float gain = calculateVolume(volume * picked->volume, source);
     if (gain <= 0.0f) return 0;  // silent sounds are not started
-    const std::uint64_t id = engine_.playSound(sound, gain, std::clamp(pitch * picked->pitch, kPitchMin, kPitchMax));
+    const float clampedPitch = std::clamp(pitch * picked->pitch, kPitchMin, kPitchMax);
+    std::uint64_t id = 0;
+    if (picked->stream) {
+        if (auto bytes = resources_.readBytes(soundFileFor(picked->name))) {
+            if (auto stream = OggStream::open(std::move(*bytes))) {
+                id = engine_.playStream(std::move(stream), gain, gain, clampedPitch);
+            }
+        }
+    }
+    if (id == 0) {
+        const auto sound = loadSound(picked->name);
+        if (!sound) return 0;
+        id = engine_.playSoundPanned(sound, gain, gain, clampedPitch);
+    }
     if (id != 0) {
-        played_.push_back({id, event, source});
-        if (played_.size() > 256) played_.pop_front();  // (as long as a one-shot sound can last)
+        played_.push_back({id, event, source, false, {}, volume * picked->volume, picked->attenuationDistance});
+        if (played_.size() > 256) played_.pop_front();
     }
     return id;
+}
+
+std::uint64_t SoundSystem::playAt(const std::string& event, SoundSource source, float volume,
+                                  float pitch, const std::array<double, 3>& pos) {
+    const auto picked = registry_.pick(event, rng_);
+    if (!picked) return 0;
+    const float baseVol = volume * picked->volume;
+    float gainL = 0.0f, gainR = 0.0f;
+    computeSpatialGain(pos, baseVol, source, picked->attenuationDistance, gainL, gainR);
+    if (gainL <= 0.0f && gainR <= 0.0f) return 0;
+    const float clampedPitch = std::clamp(pitch * picked->pitch, kPitchMin, kPitchMax);
+    std::uint64_t id = 0;
+    if (picked->stream) {
+        if (auto bytes = resources_.readBytes(soundFileFor(picked->name))) {
+            if (auto stream = OggStream::open(std::move(*bytes))) {
+                id = engine_.playStream(std::move(stream), gainL, gainR, clampedPitch);
+            }
+        }
+    }
+    if (id == 0) {
+        const auto sound = loadSound(picked->name);
+        if (!sound) return 0;
+        id = engine_.playSoundPanned(sound, gainL, gainR, clampedPitch);
+    }
+    if (id != 0) {
+        played_.push_back({id, event, source, true, pos, baseVol, picked->attenuationDistance});
+        if (played_.size() > 256) played_.pop_front();
+    }
+    return id;
+}
+
+void SoundSystem::updateListener(const std::array<double, 3>& pos, float yawDegrees) {
+    hasListener_ = true;
+    listenerPos_ = pos;
+    listenerYawDegrees_ = yawDegrees;
+    engine_.pumpStreams();
+    refreshVoiceGains();
+}
+
+void SoundSystem::refreshVoiceGains() {
+    for (PlayedVoice& voice : played_) {
+        if (voice.id == 0) continue;
+        if (!engine_.isSoundActive(voice.id)) {
+            voice.id = 0;
+            continue;
+        }
+        if (voice.positional) {
+            float gainL = 0.0f, gainR = 0.0f;
+            computeSpatialGain(voice.pos, voice.baseVolume, voice.source, voice.attenuationDistance, gainL, gainR);
+            engine_.setSoundGain(voice.id, gainL, gainR);
+        } else {
+            const float g = calculateVolume(voice.baseVolume, voice.source);
+            engine_.setSoundGain(voice.id, g, g);
+        }
+    }
 }
 
 // /stopsound: everything this system started that matches. A voice that has already finished is simply no longer there; the engine
@@ -108,6 +212,11 @@ SoundSystem::MusicStatus SoundSystem::startMusic(const std::string& event) {
     const float gain = calculateVolume(musicEntryVolume_, SoundSource::Music);
     engine_.playMusic(std::move(stream), gain);
     return gain > 0.0f ? MusicStatus::Started : MusicStatus::StartedSilently;
+}
+
+void SoundSystem::fadeOutMusic(float seconds) {
+    engine_.fadeOutMusic(seconds);
+    musicTrack_.clear();
 }
 
 void SoundSystem::stopMusic() {
@@ -150,6 +259,7 @@ void SoundSystem::preview(SoundSource source, float value) {
 
 void SoundSystem::onVolumeChanged(SoundSource source, double newValue) {
     if (source == SoundSource::Master || source == SoundSource::Music) refreshMusicGain();
+    refreshVoiceGains();
     preview(source, static_cast<float>(newValue));
 }
 

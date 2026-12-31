@@ -348,6 +348,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
             particles_.tick(&renderer_.level());
         }
         if (ready_) tickMods();
+        services_.sounds.updateListener(player_.eye(), player_.yaw);
         // the end-of-tick packet goes out at the end of the tick, after the level has ticked, not with
         // the movement (which is sent before the level ticks). It is not held back until the world has
         // loaded, as the movement is.
@@ -449,10 +450,10 @@ void GameSession::mobHitsPlayer(float amount, double fromX, double fromZ, float 
     if (mobSim_) {
         for (const Projectile& shot : mobSim_->projectiles()) {
             if (std::abs(shot.x - fromX) > 2.0 || std::abs(shot.z - fromZ) > 2.0) continue;
-            kind = (shot.kind == Projectile::Kind::Arrow || shot.kind == Projectile::Kind::ShulkerBullet || shot.kind == Projectile::Kind::WindCharge || shot.kind == Projectile::Kind::WitherSkull || shot.kind == Projectile::Kind::Spit || shot.kind == Projectile::Kind::Trident) ? DamageKind::Projectile
+            kind = (shot.kind == Projectile::Kind::Arrow || shot.kind == Projectile::Kind::ShulkerBullet || shot.kind == Projectile::Kind::WindCharge || shot.kind == Projectile::Kind::WitherSkull || shot.kind == Projectile::Kind::Spit || shot.kind == Projectile::Kind::Trident || shot.kind == Projectile::Kind::IceBall) ? DamageKind::Projectile
                  : (shot.kind == Projectile::Kind::Fangs) ? DamageKind::Generic
                  : DamageKind::Fire;
-            cause = shot.kind == Projectile::Kind::Trident ? "trident" : shot.kind == Projectile::Kind::Spit ? "spit" : shot.kind == Projectile::Kind::Arrow ? "arrow" : shot.kind == Projectile::Kind::Fangs ? "indirectMagic" : "fireball";
+            cause = shot.kind == Projectile::Kind::Trident ? "trident" : shot.kind == Projectile::Kind::Spit ? "spit" : shot.kind == Projectile::Kind::Arrow ? "arrow" : shot.kind == Projectile::Kind::IceBall ? "frostbite" : shot.kind == Projectile::Kind::Fangs ? "indirectMagic" : "fireball";
             if (shot.ownerId > 0) source = mobSim_->find(shot.ownerId);
             break;
         }
@@ -599,14 +600,6 @@ void GameSession::dropFromPlayer(const ItemStack& stack, bool scatter) {
 }
 
 void GameSession::playWorldSound(const std::string& event, SoundSource source, float volume, float pitch, const std::array<double, 3>* at) {
-    if (at != nullptr) {  // fades linearly with the distance from the head: gone at 16 blocks (more for a louder sound)
-        const auto head = player_.eye();
-        const double dx = (*at)[0] - head[0], dy = (*at)[1] - head[1], dz = (*at)[2] - head[2];
-        const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
-        const double range = 16.0 * std::max(1.0f, volume);
-        if (distance >= range) return;
-        volume *= static_cast<float>(1.0 - std::max(0.0, distance - 1.0) / (range - 1.0));
-    }
     pitch = std::clamp(pitch, 0.5f, 2.0f);
     if (services_.options.showSubtitles) {
         if (const SoundEvent* ev = services_.sounds.registry().find(event); ev != nullptr && !ev->subtitle.empty()) {
@@ -636,7 +629,12 @@ void GameSession::playWorldSound(const std::string& event, SoundSource source, f
     }
     static const bool log = std::getenv("FALCON_SOUND_LOG") != nullptr;  // (for tests, which run muted: what would have been heard)
     if (log) falcon::log::line("sound %s volume %.2f pitch %.2f\n", event.c_str(), static_cast<double>(volume), static_cast<double>(pitch));
-    services_.sounds.play(event, source, volume, pitch);
+    if (at != nullptr) {
+        services_.sounds.updateListener(player_.eye(), player_.yaw);
+        services_.sounds.playAt(event, source, volume, pitch, *at);
+    } else {
+        services_.sounds.play(event, source, volume, pitch);
+    }
 }
 
 void GameSession::playBlockSound(Block block, const char* kind, SoundMix mix, SoundSource source, const std::array<double, 3>* at) {
@@ -1167,7 +1165,7 @@ void GameSession::tickFreezing() {
         leather = leather || (!worn.isEmpty() && worn.type().name.starts_with("leather_"));
     }
     const bool canFreeze = !leather && info_.gameType != 3;  // (a spectator is not in a body that freezes)
-    player_.freezeTime = powdersnow::freezeStep(player_.freezeTime, inPowderSnow, canFreeze);
+    player_.freezeTime = powdersnow::freezeStep(player_.freezeTime, inPowderSnow || hasEffect("freezing"), canFreeze);
     if (powdersnow::freezeHurts(player_.freezeTime, gameTime_) && gameRuleOn("freeze_damage") && survivalBars()) hurt(1.0f, false, true, DamageKind::Generic, "freeze");
 }
 

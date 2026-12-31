@@ -124,8 +124,10 @@ float GameSession::effectLightScale() const {
     float scale = 1.0f;
     if (hasEffect("blindness")) scale = std::min(scale, 0.35f);
     if (hasEffect("darkness")) {
+        const float strength = std::clamp(static_cast<float>(services_.options.darknessEffectScale), 0.0f, 1.0f);
         const float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(playerAgeTicks_ + partialTick_) * 0.08f);
-        scale = std::min(scale, 0.35f + 0.35f * pulse);
+        const float dim = 0.35f + 0.35f * pulse;
+        scale = std::min(scale, 1.0f - (1.0f - dim) * strength);
     }
     return scale;
 }

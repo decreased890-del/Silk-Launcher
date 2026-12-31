@@ -96,7 +96,8 @@ int BlockLoot::sampleCount(const json& provider, Context& c) const {
 }
 
 bool BlockLoot::allMet(const json& holder, const char* key, Context& c) const {
-    const auto it = holder.find(key);
+    auto it = holder.find(key);
+    if (it == holder.end() && std::string_view(key) == "condition") it = holder.find("conditions");
     return it == holder.end() || met(*it, c);
 }
 
@@ -353,7 +354,9 @@ void BlockLoot::runEntry(const json& entry, Context& c, std::vector<ItemStack>& 
         const auto item = itemRegistry().find(entry.value("name", std::string()));
         if (!item || *item == Item::Air) return;
         ItemStack stack(*item, 1);
-        if (const auto modifiers = entry.find("modifier"); modifiers != entry.end()) applyModifiers(*modifiers, c, stack);
+        auto modifiers = entry.find("modifier");
+        if (modifiers == entry.end()) modifiers = entry.find("functions");
+        if (modifiers != entry.end()) applyModifiers(*modifiers, c, stack);
         if (stack.count > 0) out.push_back(std::move(stack));
     }
     // empty, tag, dynamic: nothing a bare block (or a fishing hook) gives

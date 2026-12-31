@@ -89,13 +89,13 @@ struct IrisProperties {
     std::map<std::string, IrisBufferSize> sizes;       // size.buffer.<name>=<scale>|WxH
 };
 
-[[nodiscard]] IrisProperties readIrisProperties(const ShaderPacks& packs, const ShaderPackInfo& pack);
+[[nodiscard]] IrisProperties readIrisProperties(const ShaderPacks& packs, const ShaderPackInfo& pack, int dimension = 0);
 
 // Every program the pack has, in the order Iris runs them: setup, begin, the shadow programs, the
 // gbuffers, the deferred ones, the composite ones and final. Both layouts are read: the current
 // one (shaders/program/<name>.glsl, each file holding its stages under VERTEX_SHADER and
 // FRAGMENT_SHADER) and the older one (shaders/<name>.vsh and .fsh).
-[[nodiscard]] std::vector<IrisProgram> readIrisPrograms(const ShaderPacks& packs, const ShaderPackInfo& pack);
+[[nodiscard]] std::vector<IrisProgram> readIrisPrograms(const ShaderPacks& packs, const ShaderPackInfo& pack, int dimension = 0);
 
 // Custom textures declared in shaders/shaders.properties (texture.<sampler> or texture.<stage>.<sampler>).
 [[nodiscard]] std::vector<IrisTexture> readIrisTextures(const ShaderPacks& packs, const ShaderPackInfo& pack);

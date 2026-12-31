@@ -1135,7 +1135,9 @@ bool Redstone::vibrationOccluded(int fx, int fy, int fz, int tx, int ty, int tz)
 //
 // Not modelled: a player who is sneaking or a spectator (isValidVibration), whose step a sensor would not hear.
 void Redstone::vibrate(int x, int y, int z, int frequency) {
-    if (frequency <= 0 || sensors_.empty()) return;
+    if (frequency <= 0) return;
+    if (host_.onVibration) host_.onVibration(x, y, z, frequency);
+    if (sensors_.empty()) return;
     for (const std::array<int, 3>& p : sensors_) {
         if (!level_.isLoaded(p[0], p[2])) continue;
         const Block b = block(p[0], p[1], p[2]);

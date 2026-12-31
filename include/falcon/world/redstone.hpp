@@ -98,6 +98,8 @@ public:
         // Many block changes at once: between the two, the world only records the sections it touched and remeshes and relights them once, at the end
         // (a wire that changes sixty times in one propagation used to remesh its section sixty times). Counted, so they may nest. May be null.
         std::function<void()> beginBatch, endBatch;
+        // Notifies gameplay listeners (sculk shriekers, wardens) of a non-occluded vibration event.
+        std::function<void(int x, int y, int z, int frequency)> onVibration;
     };
 
     Redstone(const Level& level, Host host, std::uint32_t seed, std::shared_ptr<const BlockBehaviours> behaviours = nullptr);

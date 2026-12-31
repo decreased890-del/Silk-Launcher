@@ -523,6 +523,137 @@ void WorldRenderer::ensureVariantPrograms() {
     }
 }
 
+bool WorldRenderer::ensureOitTargets(int width, int height) {
+    if (!glApi_ || width <= 0 || height <= 0) return false;
+    if (gfxActiveApi() != GraphicsApi::OpenGL && gfxActiveApi() != GraphicsApi::OpenGL31) return false;
+    // GLES 3.00 requires GL_EXT_color_buffer_float or GL_EXT_color_buffer_half_float to render to RGBA16F.
+    if (gl::glslVersion() == 300) {
+        static int sFloatOk = -1;
+        if (sFloatOk < 0) {
+            bool ok = false;
+            if (const char* exts = reinterpret_cast<const char*>(gl::GetString(static_cast<gl::GLenum>(0x1F03)))) {
+                const std::string s(exts);
+                ok = s.find("GL_EXT_color_buffer_float") != std::string::npos ||
+                     s.find("GL_EXT_color_buffer_half_float") != std::string::npos;
+            }
+            sFloatOk = ok ? 1 : 0;
+        }
+        if (sFloatOk == 0) return false;
+    }
+    if (!oitReady_) {
+        const auto replaceFinal = [](std::string src, const char* replacement) {
+            const std::string needle = "frag = vec4(mix(c.rgb * (vTint * lightColor(vLight.x, blockLight)), uFogColor, fog), c.a * vFade);";
+            const std::size_t pos = src.find(needle);
+            if (pos != std::string::npos) src.replace(pos, needle.size(), replacement);
+            return src;
+        };
+        const std::string vert = worldShaderSource(kWorldVertexBody);
+        const std::string baseFrag = worldShaderSource(kWorldFragmentBody);
+        const std::string accumFrag = replaceFinal(
+            baseFrag,
+            "vec3 lit = mix(c.rgb * (vTint * lightColor(vLight.x, blockLight)), uFogColor, fog);\n"
+            "    float a = clamp(c.a * vFade, 0.0, 1.0);\n"
+            "    float z = clamp(gl_FragCoord.z, 0.0, 1.0);\n"
+            "    float w = clamp(a * max(1e-2, 300.0 * pow(1.0 - z, 3.0)), 1e-2, 300.0);\n"
+            "    frag = vec4(lit * a * w, a * w);");
+        const std::string revealFrag = replaceFinal(
+            baseFrag,
+            "float a = clamp(c.a * vFade, 0.0, 1.0);\n"
+            "    frag = vec4(a, a, a, a);");
+        oitAccum_ = ShaderProgram("world_oit_accum", vert.c_str(), accumFrag.c_str());
+        oitReveal_ = ShaderProgram("world_oit_reveal", vert.c_str(), revealFrag.c_str());
+        oitComposite_ = ShaderProgram(
+            "world_oit_composite",
+            "#version 330 core\n"
+            "out vec2 vUv;\n"
+            "void main() {\n"
+            "    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n"
+            "    vUv = p;\n"
+            "    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n"
+            "}\n",
+            "#version 330 core\n"
+            "in vec2 vUv;\n"
+            "uniform sampler2D uAccum;\n"
+            "uniform sampler2D uReveal;\n"
+            "out vec4 frag;\n"
+            "void main() {\n"
+            "    float reveal = texture(uReveal, vUv).r;\n"
+            "    if (reveal >= 0.9999) discard;\n"
+            "    vec4 accum = texture(uAccum, vUv);\n"
+            "    vec3 avg = accum.rgb / max(accum.a, 1e-5);\n"
+            "    frag = vec4(clamp(avg, 0.0, 1.0), clamp(reveal, 0.0, 1.0));\n"
+            "}\n");
+        oitAccumUni_ = queryUniforms(oitAccum_);
+        oitRevealUni_ = queryUniforms(oitReveal_);
+        oitCompAccum_ = oitComposite_.uniform("uAccum");
+        oitCompReveal_ = oitComposite_.uniform("uReveal");
+        oitReady_ = true;
+    }
+    if (oitFboAccum_ != 0 && oitWidth_ == width && oitHeight_ == height) return true;
+    if (oitFboAccum_ != 0) gl::DeleteFramebuffers(1, &oitFboAccum_);
+    if (oitFboReveal_ != 0) gl::DeleteFramebuffers(1, &oitFboReveal_);
+    if (oitAccumTex_ != 0) gl::DeleteTextures(1, &oitAccumTex_);
+    if (oitRevealTex_ != 0) gl::DeleteTextures(1, &oitRevealTex_);
+    if (oitDepthTex_ != 0) gl::DeleteTextures(1, &oitDepthTex_);
+    oitFboAccum_ = oitFboReveal_ = oitAccumTex_ = oitRevealTex_ = oitDepthTex_ = 0;
+
+    constexpr gl::GLenum kDepthStencil = 0x84F9;
+    constexpr gl::GLenum kDepth24Stencil8 = 0x88F0;
+    constexpr gl::GLenum kUnsignedInt248 = 0x84FA;
+    constexpr gl::GLenum kDepthStencilAtt = 0x821A;
+
+    gl::GenTextures(1, &oitDepthTex_);
+    gl::BindTexture(gl::TEXTURE_2D, oitDepthTex_);
+    gl::TexImage2D(gl::TEXTURE_2D, 0, static_cast<gl::GLint>(kDepth24Stencil8), width, height, 0, kDepthStencil, kUnsignedInt248, nullptr);
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, static_cast<gl::GLint>(gl::NEAREST));
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(gl::NEAREST));
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, static_cast<gl::GLint>(gl::CLAMP_TO_EDGE));
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, static_cast<gl::GLint>(gl::CLAMP_TO_EDGE));
+
+    gl::GenTextures(1, &oitAccumTex_);
+    gl::BindTexture(gl::TEXTURE_2D, oitAccumTex_);
+    gl::TexImage2D(gl::TEXTURE_2D, 0, static_cast<gl::GLint>(gl::RGBA16F), width, height, 0, gl::RGBA, gl::HALF_FLOAT, nullptr);
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, static_cast<gl::GLint>(gl::LINEAR));
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(gl::LINEAR));
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, static_cast<gl::GLint>(gl::CLAMP_TO_EDGE));
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, static_cast<gl::GLint>(gl::CLAMP_TO_EDGE));
+
+    gl::GenTextures(1, &oitRevealTex_);
+    gl::BindTexture(gl::TEXTURE_2D, oitRevealTex_);
+    gl::TexImage2D(gl::TEXTURE_2D, 0, static_cast<gl::GLint>(gl::R8), width, height, 0, gl::RED, gl::UNSIGNED_BYTE, nullptr);
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, static_cast<gl::GLint>(gl::LINEAR));
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(gl::LINEAR));
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, static_cast<gl::GLint>(gl::CLAMP_TO_EDGE));
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, static_cast<gl::GLint>(gl::CLAMP_TO_EDGE));
+
+    gl::GenFramebuffers(1, &oitFboAccum_);
+    gl::BindFramebuffer(gl::FRAMEBUFFER, oitFboAccum_);
+    gl::FramebufferTexture2D(gl::FRAMEBUFFER, gl::COLOR_ATTACHMENT0, gl::TEXTURE_2D, oitAccumTex_, 0);
+    gl::FramebufferTexture2D(gl::FRAMEBUFFER, kDepthStencilAtt, gl::TEXTURE_2D, oitDepthTex_, 0);
+    const gl::GLenum okA = gl::CheckFramebufferStatus(gl::FRAMEBUFFER);
+
+    gl::GenFramebuffers(1, &oitFboReveal_);
+    gl::BindFramebuffer(gl::FRAMEBUFFER, oitFboReveal_);
+    gl::FramebufferTexture2D(gl::FRAMEBUFFER, gl::COLOR_ATTACHMENT0, gl::TEXTURE_2D, oitRevealTex_, 0);
+    gl::FramebufferTexture2D(gl::FRAMEBUFFER, kDepthStencilAtt, gl::TEXTURE_2D, oitDepthTex_, 0);
+    const gl::GLenum okR = gl::CheckFramebufferStatus(gl::FRAMEBUFFER);
+    gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
+
+    if (okA != gl::FRAMEBUFFER_COMPLETE || okR != gl::FRAMEBUFFER_COMPLETE) {
+        gl::DeleteFramebuffers(1, &oitFboAccum_);
+        gl::DeleteFramebuffers(1, &oitFboReveal_);
+        gl::DeleteTextures(1, &oitAccumTex_);
+        gl::DeleteTextures(1, &oitRevealTex_);
+        gl::DeleteTextures(1, &oitDepthTex_);
+        oitFboAccum_ = oitFboReveal_ = oitAccumTex_ = oitRevealTex_ = oitDepthTex_ = 0;
+        oitWidth_ = oitHeight_ = 0;
+        return false;
+    }
+    oitWidth_ = width;
+    oitHeight_ = height;
+    return true;
+}
+
 void WorldRenderer::selectWorldPrograms(bool endPortal) {
     if (endPortal == portalBound_) return;
     if (!portalReady_) {
@@ -756,6 +887,11 @@ WorldRenderer::~WorldRenderer() {
     gl::DeleteVertexArrays(1, &crackVao_);
     if (heldVao_ != 0) gl::DeleteVertexArrays(1, &heldVao_);
     if (heldVbo_ != 0) gl::DeleteBuffers(1, &heldVbo_);
+    if (oitFboAccum_ != 0) gl::DeleteFramebuffers(1, &oitFboAccum_);
+    if (oitFboReveal_ != 0) gl::DeleteFramebuffers(1, &oitFboReveal_);
+    if (oitAccumTex_ != 0) gl::DeleteTextures(1, &oitAccumTex_);
+    if (oitRevealTex_ != 0) gl::DeleteTextures(1, &oitRevealTex_);
+    if (oitDepthTex_ != 0) gl::DeleteTextures(1, &oitDepthTex_);
     gl::DeleteQueries(3, queries_);
 }
 
@@ -1116,7 +1252,7 @@ void WorldRenderer::requestChunk(ChunkPos pos, float priority, bool forTheLods) 
             if (!published) {
                 if (auto anvil = anvilRegions_; anvil && anvil->hasRegions()) {
                     auto imported = std::make_shared<Chunk>();
-                    if (anvil->loadChunk(*imported, pos.x, pos.z, models_.registry())) {
+                    if (anvil->loadChunk(*imported, pos.x, pos.z, models_.registry(), overworld_ ? &overworld_->biomes() : nullptr)) {
                         publish(pos, std::move(imported));
                         published = true;
                     }

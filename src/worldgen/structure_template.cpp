@@ -83,6 +83,20 @@ std::optional<StructureTemplate> StructureTemplate::read(const std::vector<unsig
         if (block.palette >= out.palette.size()) continue;  // (a file that does not make sense: leave the block out)
         out.blocks.push_back(std::move(block));
     }
+    if (const NbtTag* ents = root->get("entities"); ents != nullptr && ents->type == NbtTag::Type::List) {
+        out.entities.reserve(ents->items.size());
+        for (const NbtTag& ent : ents->items) {
+            Entity e;
+            if (const NbtTag* pos = ent.get("pos"); pos != nullptr && pos->items.size() == 3) {
+                for (std::size_t i = 0; i < 3; ++i) e.pos[i] = pos->items[i].isNumber() ? pos->items[i].real : 0.0;
+            }
+            if (const NbtTag* bp = ent.get("blockPos"); bp != nullptr && bp->items.size() == 3) {
+                for (std::size_t i = 0; i < 3; ++i) e.blockPos[i] = static_cast<int>(intOf(*bp, i));
+            }
+            if (const NbtTag* nbt = ent.get("nbt")) e.nbt = *nbt;
+            out.entities.push_back(std::move(e));
+        }
+    }
     return out;
 }
 

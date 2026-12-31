@@ -856,7 +856,91 @@ void swimmer(MobActs& a) {
 
 }  // namespace
 
+// Warden: blind apex predator using darkness aura, heavy melee slam, and armor/shield-piercing sonic boom.
+void wardenBrain(MobActs& a) {
+    Mob& m = a.m;
+    const double dist = std::sqrt(a.distSq);
+    const bool hunting = a.in.playerTargetable && a.in.difficulty > 0 && (dist < 20.0 || m.angry || m.target > 0);
+    if (!hunting) {
+        m.action = std::max(0.0f, m.action - 0.08f);
+        a.wander();
+        return;
+    }
+    m.angry = true;
+    m.target = 1;
+    // Darkness pulsing aura every 120 ticks within 20 blocks.
+    if (dist <= 20.0 && (a.in.gameTime % 120) == 0) {
+        a.effectPlayer("darkness", 260, 0);
+    }
+    a.turnBody(yawTowards(a.dx, a.dz), 20.0f);
+    a.lookAt(a.in.player[0], a.in.playerEyeY, a.in.player[2]);
+    if (dist > 2.2) {
+        a.walkTo(a.in.player[0], a.in.player[1], a.in.player[2], 1.15f);
+    } else {
+        a.stop();
+    }
+    if (dist <= 3.0 && m.attackCooldown <= 0) {
+        m.attackCooldown = 18;
+        m.action = 1.0f;
+        a.sound("entity.warden.attack_impact", 2.0f, 1.0f);
+        a.hurtPlayer(m.species->attack, 1.2f);
+        return;
+    }
+    // Sonic boom: ignores blocks, armor, and shields at 4..15 blocks (vanilla ~100t cooldown).
+    if (dist >= 4.0 && dist <= 15.0 && std::abs(a.dy) <= 20.0 && --m.shootCooldown <= 0) {
+        m.shootCooldown = 100;
+        m.action = 1.0f;
+        a.sound("entity.warden.sonic_boom", 3.0f, 1.0f);
+        const int steps = std::max(1, static_cast<int>(std::floor(dist)));
+        for (int s = 1; s <= steps; ++s) {
+            const double t = static_cast<double>(s) / static_cast<double>(steps);
+            a.particle("sonic_boom", m.x + a.dx * t, m.y + 1.6 + a.dy * t, m.z + a.dz * t);
+        }
+        a.hurtPlayerRaw(10.0f, 2.5f);
+    } else {
+        m.action = std::max(0.0f, m.action - 0.08f);
+    }
+}
+
+// MC 26.4 Frostbite: keeps mid-range and hurls freezing ice balls.
+void frostbiteBrain(MobActs& a) {
+    Mob& m = a.m;
+    const double dist = std::sqrt(a.distSq);
+    const bool hunting = a.in.playerTargetable && a.in.difficulty > 0 && dist < 24.0;
+    m.target = hunting ? 1 : 0;
+    if (!hunting) {
+        a.wander();
+        return;
+    }
+    a.turnBody(yawTowards(a.dx, a.dz), 30.0f);
+    a.lookAt(a.in.player[0], a.in.playerEyeY, a.in.player[2]);
+    if (dist > 11.0) {
+        a.walkTo(a.in.player[0], a.in.player[1], a.in.player[2], 1.05f);
+    } else if (dist < 5.0) {
+        const double inv = 1.0 / std::max(1e-4, dist);
+        a.walkTo(m.x - a.dx * inv * 6.0, m.y, m.z - a.dz * inv * 6.0, 1.0f);
+    } else {
+        a.stop();
+    }
+    if (--m.shootCooldown <= 0 && a.canSeePlayer()) {
+        m.shootCooldown = 45 + a.randomInt(20);
+        const double sy = m.y + static_cast<double>(m.height) * 0.78;
+        const double tx = a.dx, ty = a.in.player[1] + 0.9 - sy, tz = a.dz;
+        const double len = std::max(1e-6, std::sqrt(tx * tx + ty * ty + tz * tz));
+        a.mobs.shoot(Projectile::Kind::IceBall, m.x, sy, m.z, tx / len * 1.15, ty / len * 1.15 + 0.08, tz / len * 1.15, 3.0f, m.id);
+        a.sound("entity.snow_golem.shoot", 1.0f, 0.7f + a.random() * 0.3f);
+    }
+}
+
 bool tickSpecialBrain(MobActs& a) {
+    if (std::string_view(a.m.species->id) == "warden") {
+        wardenBrain(a);
+        return true;
+    }
+    if (std::string_view(a.m.species->id) == "frostbite") {
+        frostbiteBrain(a);
+        return true;
+    }
     if (std::string_view(a.m.species->id) == "creaking") {
         creaking(a);
         return true;

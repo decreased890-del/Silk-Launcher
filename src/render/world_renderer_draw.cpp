@@ -599,7 +599,9 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
         // The picture: colortex0 and the scene depth, through gbuffers_terrain and gbuffers_water.
         iris_->beginGeometry(framebufferWidth, framebufferHeight,
                             BlockAtlasLayers{models_.tileSize(), static_cast<int>(models_.layerCount()),
-                                            [this](int layer) { return models_.layerImage(static_cast<std::uint16_t>(layer)); }},
+                                            [this](int layer) { return models_.layerImage(static_cast<std::uint16_t>(layer)); },
+                                            [this](int layer) { return models_.layerNormalImage(static_cast<std::uint16_t>(layer)); },
+                                            [this](int layer) { return models_.layerSpecularImage(static_cast<std::uint16_t>(layer)); }},
                             lightmapTex_);
         gl::BindVertexArray(arenaVao_);
         iris_->useTerrain(false);
@@ -790,11 +792,69 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
             gl::BindVertexArray(arenaVaoInstanced_);
             gl::Uniform1f(uni_.instanced, 1.0f);
         }
-        gl::Enable(gl::BLEND);
-        gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
-        gl::DepthMask(gl::FALSE_);
-        gl::Uniform1f(uni_.alphaCut, 0.01f);
-        drawRange(translucentBegin, fadingBegin);
+        if (improvedTransparency_ && translucentBegin < fadingBegin && ensureOitTargets(framebufferWidth, framebufferHeight)) {
+            constexpr gl::GLenum kReadFb = 0x8CA8;
+            constexpr gl::GLenum kDrawFb = 0x8CA9;
+            gl::BindFramebuffer(kReadFb, 0);
+            gl::BindFramebuffer(kDrawFb, oitFboAccum_);
+            gl::BlitFramebuffer(0, 0, framebufferWidth, framebufferHeight, 0, 0, framebufferWidth, framebufferHeight, gl::DEPTH_BUFFER_BIT, gl::NEAREST);
+
+            gl::BindFramebuffer(gl::FRAMEBUFFER, oitFboAccum_);
+            gl::Viewport(0, 0, framebufferWidth, framebufferHeight);
+            gl::ClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+            gl::Clear(gl::COLOR_BUFFER_BIT);
+            gl::DepthMask(gl::FALSE_);
+            gl::Enable(gl::BLEND);
+            gl::BlendFuncSeparate(gl::ONE, gl::ONE, gl::ONE, gl::ONE);
+            oitAccum_.use();
+            bindTerrainState(oitAccumUni_);
+            gl::BindVertexArray(arenaVaoInstanced_);
+            gl::Uniform1f(oitAccumUni_.instanced, 1.0f);
+            gl::Uniform1f(oitAccumUni_.alphaCut, 0.01f);
+            drawRange(translucentBegin, fadingBegin);
+
+            gl::BindFramebuffer(gl::FRAMEBUFFER, oitFboReveal_);
+            gl::Viewport(0, 0, framebufferWidth, framebufferHeight);
+            gl::ClearColor(1.0f, 1.0f, 1.0f, 1.0f);
+            gl::Clear(gl::COLOR_BUFFER_BIT);
+            gl::BlendFuncSeparate(gl::ZERO, gl::ONE_MINUS_SRC_COLOR, gl::ZERO, gl::ONE_MINUS_SRC_ALPHA);
+            oitReveal_.use();
+            bindTerrainState(oitRevealUni_);
+            gl::BindVertexArray(arenaVaoInstanced_);
+            gl::Uniform1f(oitRevealUni_.instanced, 1.0f);
+            gl::Uniform1f(oitRevealUni_.alphaCut, 0.01f);
+            drawRange(translucentBegin, fadingBegin);
+
+            gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
+            gl::Viewport(0, 0, framebufferWidth, framebufferHeight);
+            gl::Disable(gl::DEPTH_TEST);
+            gl::Disable(gl::CULL_FACE);
+            gl::BlendFuncSeparate(gl::ONE_MINUS_SRC_ALPHA, gl::SRC_ALPHA, gl::ZERO, gl::ONE);
+            oitComposite_.use();
+            gl::ActiveTexture(gl::TEXTURE0);
+            gl::BindTexture(gl::TEXTURE_2D, oitAccumTex_);
+            gl::Uniform1i(oitCompAccum_, 0);
+            gl::ActiveTexture(gl::TEXTURE1);
+            gl::BindTexture(gl::TEXTURE_2D, oitRevealTex_);
+            gl::Uniform1i(oitCompReveal_, 1);
+            gl::BindVertexArray(emptyVao_);
+            gl::DrawArrays(gl::TRIANGLES, 0, 3);
+            gl::ActiveTexture(gl::TEXTURE0);
+            gl::Enable(gl::DEPTH_TEST);
+            gl::Enable(gl::CULL_FACE);
+            gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
+            world_.use();
+            bindTerrainState(uni_);
+            gl::BindVertexArray(arenaVaoInstanced_);
+            gl::Uniform1f(uni_.instanced, 1.0f);
+            gl::Uniform1f(uni_.alphaCut, 0.01f);
+        } else {
+            gl::Enable(gl::BLEND);
+            gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
+            gl::DepthMask(gl::FALSE_);
+            gl::Uniform1f(uni_.alphaCut, 0.01f);
+            drawRange(translucentBegin, fadingBegin);
+        }
         if (fadingBegin < commands_.size()) {  // (the fading sections: still blended, depth test on, depth writes off, each command's own fade and alpha test)
             gl::Uniform1f(uni_.instanced, 1.0f);
             drawRange(fadingBegin, commands_.size());
@@ -933,16 +993,77 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
             bindTerrainState(uni_);
             gl::BindVertexArray(arenaVao_);
         }
-        gl::Enable(gl::BLEND);
-        gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
-        gl::DepthMask(gl::FALSE_);
-        gl::Uniform1f(uni_.alphaCut, 0.01f);
-        for (const VisibleSection* v : translucentOrder_) {
-            gl::Uniform3f(uni_.offset, v->ox, v->oy, v->oz);
-            drawArenaElements(v->section->translucentVertices / 4 * 6, static_cast<gl::GLint>(v->section->arenaBase) + v->section->opaqueVertices + v->section->cutoutVertices, arenaBuffer_);
-            quads += static_cast<std::size_t>(v->section->translucentVertices / 4);
-            ++drawCalls;
-            ++drawCommands;
+        if (improvedTransparency_ && !combineOpaqueCutout_ && !translucentOrder_.empty() && ensureOitTargets(framebufferWidth, framebufferHeight)) {
+            constexpr gl::GLenum kReadFb = 0x8CA8;
+            constexpr gl::GLenum kDrawFb = 0x8CA9;
+            gl::BindFramebuffer(kReadFb, 0);
+            gl::BindFramebuffer(kDrawFb, oitFboAccum_);
+            gl::BlitFramebuffer(0, 0, framebufferWidth, framebufferHeight, 0, 0, framebufferWidth, framebufferHeight, gl::DEPTH_BUFFER_BIT, gl::NEAREST);
+
+            gl::BindFramebuffer(gl::FRAMEBUFFER, oitFboAccum_);
+            gl::Viewport(0, 0, framebufferWidth, framebufferHeight);
+            gl::ClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+            gl::Clear(gl::COLOR_BUFFER_BIT);
+            gl::DepthMask(gl::FALSE_);
+            gl::Enable(gl::BLEND);
+            gl::BlendFuncSeparate(gl::ONE, gl::ONE, gl::ONE, gl::ONE);
+            oitAccum_.use();
+            bindTerrainState(oitAccumUni_);
+            gl::BindVertexArray(arenaVao_);
+            gl::Uniform1f(oitAccumUni_.alphaCut, 0.01f);
+            for (const VisibleSection* v : translucentOrder_) {
+                gl::Uniform3f(oitAccumUni_.offset, v->ox, v->oy, v->oz);
+                drawArenaElements(v->section->translucentVertices / 4 * 6, static_cast<gl::GLint>(v->section->arenaBase) + v->section->opaqueVertices + v->section->cutoutVertices, arenaBuffer_);
+                quads += static_cast<std::size_t>(v->section->translucentVertices / 4);
+                ++drawCalls;
+                ++drawCommands;
+            }
+
+            gl::BindFramebuffer(gl::FRAMEBUFFER, oitFboReveal_);
+            gl::Viewport(0, 0, framebufferWidth, framebufferHeight);
+            gl::ClearColor(1.0f, 1.0f, 1.0f, 1.0f);
+            gl::Clear(gl::COLOR_BUFFER_BIT);
+            gl::BlendFuncSeparate(gl::ZERO, gl::ONE_MINUS_SRC_COLOR, gl::ZERO, gl::ONE_MINUS_SRC_ALPHA);
+            oitReveal_.use();
+            bindTerrainState(oitRevealUni_);
+            gl::BindVertexArray(arenaVao_);
+            gl::Uniform1f(oitRevealUni_.alphaCut, 0.01f);
+            for (const VisibleSection* v : translucentOrder_) {
+                gl::Uniform3f(oitRevealUni_.offset, v->ox, v->oy, v->oz);
+                drawArenaElements(v->section->translucentVertices / 4 * 6, static_cast<gl::GLint>(v->section->arenaBase) + v->section->opaqueVertices + v->section->cutoutVertices, arenaBuffer_);
+                ++drawCalls;
+                ++drawCommands;
+            }
+
+            gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
+            gl::Viewport(0, 0, framebufferWidth, framebufferHeight);
+            gl::Disable(gl::DEPTH_TEST);
+            gl::Disable(gl::CULL_FACE);
+            gl::BlendFuncSeparate(gl::ONE_MINUS_SRC_ALPHA, gl::SRC_ALPHA, gl::ZERO, gl::ONE);
+            oitComposite_.use();
+            gl::ActiveTexture(gl::TEXTURE0);
+            gl::BindTexture(gl::TEXTURE_2D, oitAccumTex_);
+            gl::Uniform1i(oitCompAccum_, 0);
+            gl::ActiveTexture(gl::TEXTURE1);
+            gl::BindTexture(gl::TEXTURE_2D, oitRevealTex_);
+            gl::Uniform1i(oitCompReveal_, 1);
+            gl::BindVertexArray(emptyVao_);
+            gl::DrawArrays(gl::TRIANGLES, 0, 3);
+            gl::ActiveTexture(gl::TEXTURE0);
+            gl::Enable(gl::DEPTH_TEST);
+            gl::Enable(gl::CULL_FACE);
+        } else {
+            gl::Enable(gl::BLEND);
+            gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
+            gl::DepthMask(gl::FALSE_);
+            gl::Uniform1f(uni_.alphaCut, 0.01f);
+            for (const VisibleSection* v : translucentOrder_) {
+                gl::Uniform3f(uni_.offset, v->ox, v->oy, v->oz);
+                drawArenaElements(v->section->translucentVertices / 4 * 6, static_cast<gl::GLint>(v->section->arenaBase) + v->section->opaqueVertices + v->section->cutoutVertices, arenaBuffer_);
+                quads += static_cast<std::size_t>(v->section->translucentVertices / 4);
+                ++drawCalls;
+                ++drawCommands;
+            }
         }
     }
     gl::DepthMask(gl::TRUE_);

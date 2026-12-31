@@ -43,7 +43,7 @@ int MusicManager::maxDelay() const {
 void MusicManager::setSituation(Situation situation) {
     if (situation == situation_) return;
     situation_ = situation;
-    sounds_.stopMusic();  // the old situation's track ends
+    sounds_.fadeOutMusic(1.5f);  // smooth fade out for the old situation's track
     currentMusic_ = false;
     nextSongDelay_ = kStartingDelay;  // the first song comes a few seconds in
 }

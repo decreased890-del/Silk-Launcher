@@ -42,6 +42,7 @@ constexpr MobSpec kMobs[] = {
     {"zombie_villager", "zombie_villager", "zombie_villager/zombie_villager", 'a', 1.0f, 0.6f, 1.95f},
     {"skeleton", "skeleton", "skeleton/skeleton", 'b', 1.0f, 0.6f, 1.99f},
     {"stray", "stray", "skeleton/stray", 'b', 1.0f, 0.6f, 1.99f},
+    {"frostbite", "stray", "skeleton/stray", 'b', 1.0f, 0.6f, 1.99f},  // MC 26.4 fallback model/texture until 26.4 asset pack is loaded
     {"bogged", "bogged", "skeleton/bogged", 'b', 1.0f, 0.6f, 1.99f},
     {"wither_skeleton", "wither_skeleton", "skeleton/wither_skeleton", 'b', 1.2f, 0.7f, 2.4f},
     {"piglin", "piglin", "piglin/piglin", 'b', 1.0f, 0.6f, 1.95f},
@@ -509,6 +510,16 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int v
         std::string outerError;
         if (auto outer = loadEntityModel(dataDir_, "minecraft:slime#outer", outerError)) entry.outer = std::move(*outer);
     }
+    const char* eyesPath = nullptr;
+    if (type == "enderman") eyesPath = "textures/entity/enderman/enderman_eyes.png";
+    else if (type == "spider") eyesPath = "textures/entity/spider/spider_eyes.png";
+    else if (type == "cave_spider") eyesPath = "textures/entity/spider/cave_spider_eyes.png";
+    else if (type == "phantom") eyesPath = "textures/entity/phantom/phantom_eyes.png";
+    if (eyesPath != nullptr) {
+        if (auto eyesImg = readPicture(eyesPath); eyesImg && !eyesImg->empty()) {
+            entry.eyesTexture = std::make_unique<Texture2D>(*eyesImg, FilterMode::Nearest);
+        }
+    }
     entry.ok = true;
     return entry;
 }
@@ -826,6 +837,30 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         // (the shader writes an opaque alpha, so the shell is mixed by its own colour: what is behind shows through, tinted)
         gl::BlendFuncSeparate(gl::SRC_COLOR, gl::ONE_MINUS_SRC_COLOR, gl::ONE, gl::ZERO);
         draw(list, loaded.outerTexture ? *loaded.outerTexture : *loaded.texture, 1.0f, 1.0f, 1.0f);
+        gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
+        gl::Disable(gl::BLEND);
+    }
+    if (loaded.eyesTexture && !vertices.empty()) {
+        // EyesLayer: additive fullbright pass with depth writes off and zero hurt/fog color tint.
+        gl::Enable(gl::BLEND);
+        gl::BlendFuncSeparate(gl::ONE, gl::ONE, gl::ZERO, gl::ONE);
+        gl::DepthFunc(gl::LEQUAL);
+        gl::DepthMask(gl::FALSE_);
+        shader_.use();
+        gl::UniformMatrix4fv(uProj_, 1, 0, viewProj.m.data());
+        gl::Uniform3f(uLight_, 1.0f, 1.0f, 1.0f);
+        gl::Uniform1i(uSkin_, 0);
+        if (uFogColor_ >= 0) gl::Uniform3f(uFogColor_, 0.0f, 0.0f, 0.0f);
+        if (uFogRange_ >= 0) gl::Uniform2f(uFogRange_, fogRange[0], fogRange[1]);
+        if (uEnvFog_ >= 0) gl::Uniform2f(uEnvFog_, envFog[0], envFog[1]);
+        gl::Uniform1f(uHurt_, 0.0f);
+        gl::Uniform3f(uTint_, 1.0f, 1.0f, 1.0f);
+        loaded.eyesTexture->bind(0);
+        gl::BindVertexArray(vao_);
+        gl::BindBuffer(gl::ARRAY_BUFFER, vbo_);
+        gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(vertices.size() * sizeof(Vertex)), vertices.data(), gl::STREAM_DRAW);
+        gl::DrawArrays(gl::TRIANGLES, 0, static_cast<gl::GLsizei>(vertices.size()));
+        gl::DepthMask(gl::TRUE_);
         gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
         gl::Disable(gl::BLEND);
     }

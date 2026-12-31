@@ -36,6 +36,8 @@ StorageKind storageKindOf(std::string_view name) {
     if (name == "decorated_pot") return StorageKind::DecoratedPot;
     if (name == "jukebox") return StorageKind::Jukebox;
     if (name == "campfire" || name == "soul_campfire") return StorageKind::Campfire;
+    if (name == "trial_spawner") return StorageKind::TrialSpawner;
+    if (name == "vault") return StorageKind::Vault;
     return StorageKind::None;
 }
 
@@ -70,6 +72,8 @@ int storageSlotCount(StorageKind kind) {
         case StorageKind::DecoratedPot: return 1;
         case StorageKind::Jukebox: return 1;
         case StorageKind::Campfire: return 4;
+        case StorageKind::TrialSpawner:
+        case StorageKind::Vault: return 0;
         case StorageKind::ModContainer: break;     // (the count is the block's own: BlockBehaviours::containerSlots)
         case StorageKind::None: break;
     }
@@ -120,18 +124,21 @@ NbtTag BlockStorages::toNbt() const {
             s.put("slot", integer(i));
             slots.push_back(std::move(s));
         }
-        if (slots.empty() && !isFurnaceKind(storage->kind) &&  // (an empty chest is the same as none)
+        if (slots.empty() && !storage->looted && !isFurnaceKind(storage->kind) &&  // (an empty unlooted chest is the same as none)
             !(storage->kind == StorageKind::BrewingStand && (storage->brewing.fuel > 0 || storage->brewing.brewTime > 0)) &&
             !(storage->kind == StorageKind::Beacon && (storage->beacon.level > 0 || !storage->beacon.primary.empty())) &&
             !(storage->kind == StorageKind::Lectern && storage->lectern.page > 0) &&
             !(storage->kind == StorageKind::Crafter && storage->crafter.disabled != 0) &&
             !(storage->kind == StorageKind::Spawner && !storage->spawner.mob.empty()) && storage->kind != StorageKind::Hopper &&
+            !(storage->kind == StorageKind::TrialSpawner && (storage->trialSpawner.cooldownTicks > 0 || !storage->trialSpawner.mob.empty() || storage->trialSpawner.ominous)) &&
+            !(storage->kind == StorageKind::Vault && (storage->vault.rewarded || storage->vault.ominous)) &&
             !(storage->kind == StorageKind::ChiseledBookshelf && storage->lastShelfSlot >= 0) &&  // (an empty hopper still pulls)
             !(storage->kind == StorageKind::DecoratedPot && !storage->sherds.empty())) {
             continue;
         }
         NbtTag t = NbtTag::compound();
         t.put("x", integer(pos[0])).put("y", integer(pos[1])).put("z", integer(pos[2])).put("kind", integer(static_cast<int>(storage->kind)));
+        if (storage->looted) t.put("looted", NbtTag::ofBool(true));
         t.put("items", NbtTag::ofList(std::move(slots)));
         if (storage->kind == StorageKind::ModContainer) t.put("slots", integer(storage->items.size()));  // (the block's own count: the kind cannot say it)
         if (isFurnaceKind(storage->kind)) {
@@ -166,6 +173,14 @@ NbtTag BlockStorages::toNbt() const {
             t.put("mob", NbtTag::ofString(s.mob)).put("delay", integer(s.delay)).put("spawnCount", integer(s.spawnCount));
             t.put("maxNearby", integer(s.maxNearby)).put("spawnRange", integer(s.spawnRange)).put("playerRange", integer(s.requiredPlayerRange));
         }
+        if (storage->kind == StorageKind::TrialSpawner) {
+            const TrialSpawnerState& ts = storage->trialSpawner;
+            t.put("ominous", NbtTag::ofBool(ts.ominous)).put("cooldown", integer(ts.cooldownTicks)).put("mob", NbtTag::ofString(ts.mob));
+        }
+        if (storage->kind == StorageKind::Vault) {
+            const VaultState& v = storage->vault;
+            t.put("ominous", NbtTag::ofBool(v.ominous)).put("rewarded", NbtTag::ofBool(v.rewarded));
+        }
         list.push_back(std::move(t));
     }
     return NbtTag::ofList(std::move(list));
@@ -176,11 +191,12 @@ void BlockStorages::fromNbt(const NbtTag& list) {
     if (list.type != NbtTag::Type::List) return;
     for (const NbtTag& t : list.items) {
         const int kindNumber = static_cast<int>(t.getInt("kind", 0));
-        if (kindNumber <= 0 || kindNumber > static_cast<int>(StorageKind::Campfire)) continue;
+        if (kindNumber <= 0 || kindNumber > static_cast<int>(StorageKind::Vault)) continue;
         const auto kind = static_cast<StorageKind>(kindNumber);
         const Pos pos = {static_cast<int>(t.getInt("x")), static_cast<int>(t.getInt("y")), static_cast<int>(t.getInt("z"))};
         // A mod container was written with its own slot count; every other kind has one.
         BlockStorage& storage = kind == StorageKind::ModContainer ? ensure(pos, kind, static_cast<int>(t.getInt("slots", 9))) : ensure(pos, kind);
+        storage.looted = t.getBool("looted", false);
         if (const NbtTag* slots = t.get("items"); slots != nullptr) {
             for (const NbtTag& s : slots->items) {
                 ItemStack stack = stackFromNbt(s);
@@ -231,6 +247,15 @@ void BlockStorages::fromNbt(const NbtTag& list) {
             s.maxNearby = std::max(1, static_cast<int>(t.getInt("maxNearby", 6)));
             s.spawnRange = std::max(1, static_cast<int>(t.getInt("spawnRange", 4)));
             s.requiredPlayerRange = std::max(1, static_cast<int>(t.getInt("playerRange", 16)));
+        }
+        if (kind == StorageKind::TrialSpawner) {
+            storage.trialSpawner.ominous = t.getBool("ominous", false);
+            storage.trialSpawner.cooldownTicks = static_cast<int>(t.getInt("cooldown", 0));
+            storage.trialSpawner.mob = t.getString("mob");
+        }
+        if (kind == StorageKind::Vault) {
+            storage.vault.ominous = t.getBool("ominous", false);
+            storage.vault.rewarded = t.getBool("rewarded", false);
         }
     }
 }

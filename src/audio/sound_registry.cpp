@@ -2,6 +2,7 @@
 
 #include "falcon/text/language.hpp"
 
+#include <algorithm>
 #include <nlohmann/json.hpp>
 
 namespace falcon {
@@ -90,6 +91,7 @@ private:
         if (key_ == "volume") entry_.volume = static_cast<float>(value);
         if (key_ == "pitch") entry_.pitch = static_cast<float>(value);
         if (key_ == "weight") entry_.weight = static_cast<int>(value);
+        if (key_ == "attenuation_distance") entry_.attenuationDistance = std::max(1, static_cast<int>(value));
         return true;
     }
 
@@ -178,12 +180,13 @@ std::optional<PickedSound> SoundRegistry::pickInternal(const std::string& eventI
     }
 
     if (!chosen->isEvent) {
-        return PickedSound{chosen->name, chosen->volume, chosen->pitch, chosen->stream};
+        return PickedSound{chosen->name, chosen->volume, chosen->pitch, chosen->attenuationDistance, chosen->stream};
     }
     auto inner = pickInternal(chosen->name, rng, depth + 1);
     if (!inner) return std::nullopt;
     inner->volume *= chosen->volume;
     inner->pitch *= chosen->pitch;
+    inner->attenuationDistance = std::max(inner->attenuationDistance, chosen->attenuationDistance);
     inner->stream = inner->stream || chosen->stream;
     return inner;
 }

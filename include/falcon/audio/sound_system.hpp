@@ -6,6 +6,7 @@
 #include "falcon/audio/sound_source.hpp"
 #include "falcon/game/game_options.hpp"
 
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <memory>
@@ -33,6 +34,12 @@ public:
     // volume (before the sound entry's own volume). Returns the voice id, 0 if silent/unknown.
     std::uint64_t play(const std::string& event, SoundSource source, float volume = 1.0f,
                        float pitch = 1.0f);
+    // Plays a world-positioned sound event with stereo panning, attenuation_distance, streaming
+    // support (for music discs / long SFX), and live per-frame distance/pan updates.
+    std::uint64_t playAt(const std::string& event, SoundSource source, float volume, float pitch,
+                         const std::array<double, 3>& pos);
+    // Updates listener pose for active positional voices and refills streaming SFX buffers.
+    void updateListener(const std::array<double, 3>& pos, float yawDegrees);
 
     // /stopsound: stops every voice this system started of that event ("" for any) and of that category ("" for any), and returns how
     // many it stopped. What is playing is remembered for the last few hundred voices, which is as long as a one-shot sound lasts.
@@ -46,6 +53,7 @@ public:
     // Picks a track of `event` (e.g. "music.menu") and starts streaming it. The category gain
     // is applied live, so a track started at 0% volume plays silently until it is raised.
     MusicStatus startMusic(const std::string& event);
+    void fadeOutMusic(float seconds);
     void stopMusic();
     [[nodiscard]] bool musicActive() const { return engine_.musicPlaying(); }
     [[nodiscard]] const std::string& currentMusicTrack() const { return musicTrack_; }
@@ -69,6 +77,9 @@ public:
 private:
     [[nodiscard]] std::shared_ptr<const PcmSound> loadSound(const std::string& name);
     void refreshMusicGain();
+    void refreshVoiceGains();
+    void computeSpatialGain(const std::array<double, 3>& pos, float baseVolume, SoundSource source,
+                            int attenuationDistance, float& outL, float& outR) const;
     void preview(SoundSource source, float value);
 
     const ResourceManager& resources_;
@@ -86,8 +97,15 @@ private:
         std::uint64_t id = 0;
         std::string event;
         SoundSource source = SoundSource::Master;
+        bool positional = false;
+        std::array<double, 3> pos{};
+        float baseVolume = 1.0f;
+        int attenuationDistance = 16;
     };
     std::deque<PlayedVoice> played_;
+    bool hasListener_ = false;
+    std::array<double, 3> listenerPos_{};
+    float listenerYawDegrees_ = 0.0f;
 
     std::uint64_t previewId_ = 0;
     SoundSource previewSource_ = SoundSource::Master;

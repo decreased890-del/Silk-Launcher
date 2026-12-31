@@ -98,6 +98,7 @@ const std::vector<MobSpecies>& makeSpecies() {
         {"strider", MobKind::Passive, 20.0f, 0.2f, 0.0f, 16.0f, kMobFireImmune | kMobHurtByWater, 1, {{{"string", 2, 5, 1.0f}}}},
         {"phantom", MobKind::Hostile, 20.0f, 0.3f, 2.0f, 35.0f, kMobFlies | kMobNoFallDamage | kMobBurnsInDaylight, 5, {{{"phantom_membrane", 0, 1, 1.0f}}}},
         {"warden", MobKind::Hostile, 500.0f, 0.3f, 30.0f, 35.0f, 0, 5, {{{"sculk_catalyst", 1, 1, 1.0f}}}},
+        {"frostbite", MobKind::Hostile, 24.0f, 0.25f, 4.0f, 24.0f, 0, 6, {{{"snowball", 1, 3, 1.0f}, {"packed_ice", 0, 1, 0.5f}}}},
         {"enderman", MobKind::Neutral, 40.0f, 0.3f, 7.0f, 64.0f, kMobTeleports | kMobAngryWhenLookedAt | kMobHurtByWater, 5, {{{"ender_pearl", 0, 1, 1.0f}}}},
         {"zombified_piglin", MobKind::Neutral, 20.0f, 0.23f, 5.0f, 35.0f, kMobAngryWhenHurt | kMobFireImmune, 5, {{{"rotten_flesh", 0, 1, 1.0f}, {"gold_nugget", 0, 1, 1.0f}}}},
         {"blaze", MobKind::Hostile, 20.0f, 0.23f, 6.0f, 48.0f, kMobFlies | kMobFireballs | kMobFireImmune | kMobNoFallDamage | kMobHurtByWater, 10, {{{"blaze_rod", 0, 1, 1.0f}}}},
@@ -434,7 +435,7 @@ Mob* Mobs::spawn(const std::string& type, double x, double y, double z, bool per
     m.yaw = m.yawo = random() * 360.0f - 180.0f;
     m.health = species->health;
     rollMountAttributes(m, [this] { return equipUniform_(equipRng_); });
-    m.persistent = persistent || type == "elder_guardian" || type == "shulker" || type == "wither";  // (the ones that never go away)
+    m.persistent = persistent || type == "elder_guardian" || type == "shulker" || type == "wither" || type == "warden";  // (the ones that never go away)
     m.ambientTimer = -randomInt(80);
     m.eggTimer = 6000 + randomInt(6000);
     m.flyAngle = random() * 6.28318f;
@@ -591,7 +592,7 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
     if (byPlayer && knockback > 0.0f && (kind == "guardian" || kind == "elder_guardian") && std::abs(fromX - playerAt_[0]) < 0.6 && std::abs(fromZ - playerAt_[1]) < 0.6 && host_.hurtPlayer) {
         host_.hurtPlayer(2.0f, m->x, m->z, 0.0f);
     }
-    knockback *= kind == "ravager" ? 0.25f : kind == "zoglin" ? 0.4f : 1.0f;  // (KNOCKBACK_RESISTANCE)
+    knockback *= kind == "ravager" ? 0.25f : kind == "zoglin" ? 0.4f : kind == "warden" ? 0.0f : 1.0f;  // (KNOCKBACK_RESISTANCE)
     if (knockback > 0.0f && !dragon) push(id, knockback, fromX - m->x, fromZ - m->z);  // (pushed away from where the blow came from; the dragon keeps its course)
     const bool hostile = m->species->kind != MobKind::Passive;
     const std::string base = std::string("entity.") + m->species->id + ".";
@@ -990,6 +991,10 @@ struct MobBrain final : MobActs {
     int randomInt(int bound) override { return mobs.randomInt(bound); }
     void hurtPlayer(float amount, float knockback) override {
         if (mobs.host_.hurtPlayer) mobs.host_.hurtPlayer(scaleForDifficulty(amount, in.difficulty), m.x, m.z, knockback);
+    }
+    void hurtPlayerRaw(float amount, float knockback) override {
+        if (mobs.host_.hurtPlayerRaw) mobs.host_.hurtPlayerRaw(scaleForDifficulty(amount, in.difficulty), m.x, m.z, knockback);
+        else if (mobs.host_.hurtPlayer) mobs.host_.hurtPlayer(scaleForDifficulty(amount, in.difficulty), m.x, m.z, knockback);
     }
     void effectPlayer(const char* effect, int ticks, int amplifier) override {
         if (mobs.host_.effectPlayer) mobs.host_.effectPlayer(effect, ticks, amplifier);
@@ -2571,6 +2576,28 @@ void Mobs::tickShots(const MobTick& in) {
             const double ax = std::fabs(p.vx), ay = std::fabs(p.vy), az = std::fabs(p.vz);
             const int face = ax >= ay && ax >= az ? (p.vx > 0.0 ? 1 : 0) : ay >= az ? (p.vy > 0.0 ? 3 : 2) : (p.vz > 0.0 ? 5 : 4);
             host_.projectileHitBlock(hitX, hitY, hitZ, face, p.x, p.y, p.z, p.kind == Projectile::Kind::Arrow, p.flame);
+        }
+        if (p.kind == Projectile::Kind::IceBall) {
+            // MC 26.4 Frostbite Ice Ball: applies freezing + modest projectile damage unless blocked by a shield.
+            const double hw = static_cast<double>(in.playerWidth) / 2.0 + 0.3;
+            const bool met = in.playerTargetable && std::abs(p.x - in.player[0]) < hw && std::abs(p.z - in.player[2]) < hw && p.y > in.player[1] - 0.5 &&
+                             p.y < in.player[1] + static_cast<double>(in.playerHeight) + 0.3;
+            if (met) {
+                const bool blocked = host_.shieldBlocks && host_.shieldBlocks(p.x - p.vx, p.z - p.vz);
+                if (host_.hurtPlayer) host_.hurtPlayer(scaleForDifficulty(p.damage, in.difficulty), p.x - p.vx, p.z - p.vz, 0.3f);
+                if (!blocked && host_.effectPlayer) host_.effectPlayer("freezing", 140, 0);
+            }
+            if (met || hitBlock) {
+                if (host_.particle) {
+                    for (int pi = 0; pi < 6; ++pi) host_.particle("snowflake", p.x, p.y, p.z, (random() - 0.5) * 0.2, 0.1, (random() - 0.5) * 0.2);
+                }
+                if (host_.sound) host_.sound("block.glass.break", p.x, p.y, p.z, 0.6f, 1.4f + random() * 0.3f, true);
+                p.age = 100000;
+            }
+            p.vx *= 0.99;
+            p.vy = p.vy * 0.99 - 0.03;
+            p.vz *= 0.99;
+            continue;
         }
         if (p.kind == Projectile::Kind::WindCharge) {
             // BreezeWindCharge: a point of damage and a hard shove; it bursts on whatever it meets.

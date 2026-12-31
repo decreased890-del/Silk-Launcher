@@ -182,8 +182,20 @@ void sanitizeTargetFormatForGles(gl::GLenum& internal, gl::GLenum& format, gl::G
     if (internal == gl::RGBA16F || internal == kRGB16F || internal == kRGBA32F || internal == kRGB32F ||
         internal == kR11F_G11F_B10F || internal == kR16F || internal == gl::RG16F || internal == kR32F || internal == kRG32F) {
         if (floatOk) {
-            // 3-channel float textures (RGB16F/RGB32F) are not color-renderable in GLES 3.00; promote to RGBA16F.
-            if (internal == kR16F || internal == kR32F) {
+            bool fullFloat = false;
+            if (const char* exts = reinterpret_cast<const char*>(gl::GetString(static_cast<gl::GLenum>(0x1F03)))) {
+                fullFloat = std::string(exts).find("GL_EXT_color_buffer_float") != std::string::npos;
+            }
+            if (internal == kR32F && fullFloat) {
+                format = gl::RED;
+                type = kFLOAT;
+            } else if (internal == kRG32F && fullFloat) {
+                format = gl::RG;
+                type = kFLOAT;
+            } else if (internal == kR11F_G11F_B10F && fullFloat) {
+                format = kRGB;
+                type = 0x8C3B;  // GL_UNSIGNED_INT_10F_11F_11F_REV
+            } else if (internal == kR16F || internal == kR32F) {
                 internal = kR16F;
                 format = gl::RED;
                 type = kHALF_FLOAT;
@@ -335,6 +347,12 @@ void IrisPipeline::release() {
         if (pass.timing.query != 0) gl::DeleteQueries(1, &pass.timing.query);
     }
     passes_.clear();
+    for (Pass& pass : shadowCompute_) {
+        if (pass.program != 0) gl::DeleteProgram(pass.program);
+    }
+    shadowCompute_.clear();
+    hasNormalAtlas_ = false;
+    hasSpecularAtlas_ = false;
     for (Timing* timing : {&shadowTiming_, &opaqueTiming_, &waterTiming_}) {
         if (timing->query != 0) gl::DeleteQueries(1, &timing->query);
         *timing = {};
@@ -555,6 +573,7 @@ bool IrisPipeline::load(const std::vector<IrisProgram>& programs, const std::str
         bool srgbWanted = false;
         for (const IrisProgram& program : programs) {
             if (name.empty()) name = formatOf(program.fragmentSource, i);
+            if (name.empty()) name = formatOf(program.vertexSource, i);
             if (!clearOf(program.fragmentSource, i) || !clearOf(program.vertexSource, i)) shouldClear = false;
             if (std::find(program.drawBuffers.begin(), program.drawBuffers.end(), i) != program.drawBuffers.end()) {
                 colortexWritten_[static_cast<std::size_t>(i)] = true;
@@ -612,7 +631,62 @@ bool IrisPipeline::load(const std::vector<IrisProgram>& programs, const std::str
     std::vector<std::string> byTheGame;  // (the gbuffers drawn by the game's own shaders, listed once)
     for (const IrisProgram& program : programs) {
         if (!program.enabled) continue;
-        if (program.compute) continue;
+        if (program.compute) {
+            if (!program.fragmentSource.empty() && gl::computeShadersAvailable() && gl::DispatchCompute != nullptr && gl::MemoryBarrier != nullptr) {
+                std::string src = program.fragmentSource;
+                if (src.find("#version") == std::string::npos) src = "#version 430 core\n" + src;
+                const gl::GLuint shader = gl::CreateShader(gl::COMPUTE_SHADER);
+                const char* text = src.c_str();
+                gl::ShaderSource(shader, 1, &text, nullptr);
+                gl::CompileShader(shader);
+                gl::GLint compiled = 0;
+                gl::GetShaderiv(shader, gl::COMPILE_STATUS, &compiled);
+                if (compiled == 0) {
+                    gl::GLint len = 0;
+                    gl::GetShaderiv(shader, gl::INFO_LOG_LENGTH, &len);
+                    std::string msg(static_cast<std::size_t>(std::max(1, len)), '\0');
+                    gl::GetShaderInfoLog(shader, len, nullptr, msg.data());
+                    log::warn("shaders", "'%s' compute pass %s did not compile: %s", packName_.c_str(), program.name.c_str(), msg.c_str());
+                    gl::DeleteShader(shader);
+                } else {
+                    const gl::GLuint prog = gl::CreateProgram();
+                    gl::AttachShader(prog, shader);
+                    gl::LinkProgram(prog);
+                    gl::DeleteShader(shader);
+                    gl::GLint linked = 0;
+                    gl::GetProgramiv(prog, gl::LINK_STATUS, &linked);
+                    if (linked == 0) {
+                        gl::GLint len = 0;
+                        gl::GetProgramiv(prog, gl::INFO_LOG_LENGTH, &len);
+                        std::string msg(static_cast<std::size_t>(std::max(1, len)), '\0');
+                        gl::GetProgramInfoLog(prog, len, nullptr, msg.data());
+                        log::warn("shaders", "'%s' compute pass %s did not link: %s", packName_.c_str(), program.name.c_str(), msg.c_str());
+                        gl::DeleteProgram(prog);
+                    } else {
+                        Pass cp;
+                        cp.name = program.name;
+                        cp.program = prog;
+                        cp.targets = {0};
+                        // Store parsed local_size_x/y in stage/entityId for dispatch sizing (defaults 8x8).
+                        int lx = 8, ly = 8;
+                        if (const std::size_t pos = src.find("local_size_x"); pos != std::string::npos) {
+                            const std::size_t eq = src.find('=', pos);
+                            if (eq != std::string::npos) lx = std::clamp(std::atoi(src.c_str() + eq + 1), 1, 1024);
+                        }
+                        if (const std::size_t pos = src.find("local_size_y"); pos != std::string::npos) {
+                            const std::size_t eq = src.find('=', pos);
+                            if (eq != std::string::npos) ly = std::clamp(std::atoi(src.c_str() + eq + 1), 1, 1024);
+                        }
+                        cp.stage = lx;
+                        cp.entityId = ly;
+                        shadowCompute_.push_back(std::move(cp));
+                    }
+                }
+            } else if (!program.fragmentSource.empty()) {
+                log::line("shaders: '%s': skipping compute pass %s (needs OpenGL 4.3 compute shaders)\n", packName_.c_str(), program.name.c_str());
+            }
+            continue;
+        }
         if (program.fragmentSource.empty()) continue;
         const std::string& name = program.name;
         // The programs the world's own geometry is drawn through (the game's chunks), and the
@@ -983,6 +1057,8 @@ void IrisPipeline::ensureTargets(int width, int height) {
     }
 
     for (const auto& [name, texel] : {std::pair<const char*, std::array<unsigned char, 4>>{"normals", {128, 128, 255, 255}}, {"specular", {0, 0, 0, 0}}}) {
+        const bool isNormal = std::strcmp(name, "normals") == 0;
+        if ((isNormal && hasNormalAtlas_) || (!isNormal && hasSpecularAtlas_)) continue;
         Target& target = targets_[name];
         if (target.texture == 0) gl::GenTextures(1, &target.texture);
         gl::BindTexture(gl::TEXTURE_2D, target.texture);
@@ -1357,7 +1433,7 @@ void IrisPipeline::setUniforms(Pass& pass, const IrisFrame& frame, bool shadow) 
     scalar("shadowAngle", sunPhase < 0.5f ? sunPhase : sunPhase - 0.5f);
     scalar("rainStrength", frame.rainStrength);
     scalar("wetness", frame.wetness);
-    scalar("thunderStrength", 0.0f);
+    scalar("thunderStrength", frame.thunderStrength);
     scalar("aspectRatio", static_cast<float>(width_) / static_cast<float>(std::max(1, height_)));
     scalar("viewWidth", static_cast<float>(width_));
     scalar("viewHeight", static_cast<float>(height_));
@@ -1376,11 +1452,11 @@ void IrisPipeline::setUniforms(Pass& pass, const IrisFrame& frame, bool shadow) 
     scalar("irisFog.density", 1.0f);
     scalar("alphaTestRef", pass.alphaTestOff ? 0.0f : pass.alphaTest);
     scalar("falconAlphaRef", pass.alphaTestOff ? -1.0f : pass.alphaTest);
-    scalar("blindness", 0.0f);
-    scalar("nightVision", 0.0f);
-    scalar("screenBrightness", 1.0f);
-    scalar("darknessFactor", 0.0f);
-    scalar("darknessLightFactor", 0.0f);
+    scalar("blindness", frame.blindness);
+    scalar("nightVision", frame.nightVision);
+    scalar("screenBrightness", frame.screenBrightness);
+    scalar("darknessFactor", frame.darknessFactor);
+    scalar("darknessLightFactor", frame.darknessLightFactor);
     scalar("centerDepthSmooth", centerDepth_ < 0.0f ? 1.0f : centerDepth_);
     const gl::GLint texel = uniform(pass, "texelSize");
     if (texel >= 0) gl::Uniform2f(texel, 1.0f / static_cast<float>(std::max(1, width_)), 1.0f / static_cast<float>(std::max(1, height_)));
@@ -1978,6 +2054,52 @@ void IrisPipeline::ensureAtlas(const BlockAtlasLayers& atlas) {
     gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(kNEAREST));
     gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, static_cast<gl::GLint>(kCLAMP));
     gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, static_cast<gl::GLint>(kCLAMP));
+
+    // LabPBR normals (_n) & specular (_s) atlases: only allocated when the active resource pack ships at least one map.
+    const auto buildPbrAtlas = [&](const char* targetName, const std::function<Image(int)>& fetch, std::array<unsigned char, 4> fallback, bool& flag) {
+        if (!fetch) {
+            flag = false;
+            return;
+        }
+        bool any = false;
+        std::vector<unsigned char> pbr;
+        for (std::size_t layer = 0; layer < layers; ++layer) {
+            const Image img = fetch(static_cast<int>(layer));
+            if (img.empty()) continue;
+            if (!any) {
+                any = true;
+                pbr.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4);
+                for (std::size_t p = 0; p < pbr.size(); p += 4) {
+                    pbr[p] = fallback[0];
+                    pbr[p + 1] = fallback[1];
+                    pbr[p + 2] = fallback[2];
+                    pbr[p + 3] = fallback[3];
+                }
+            }
+            const int cellX = static_cast<int>(layer % columns) * tile;
+            const int cellY = static_cast<int>(layer / columns) * tile;
+            for (int y = 0; y < std::min(tile, img.height); ++y) {
+                for (int x = 0; x < std::min(tile, img.width); ++x) {
+                    const std::size_t from = (static_cast<std::size_t>(y) * static_cast<std::size_t>(img.width) + static_cast<std::size_t>(x)) * 4;
+                    const std::size_t to = (static_cast<std::size_t>(cellY + y) * static_cast<std::size_t>(width) +
+                                            static_cast<std::size_t>(cellX + x)) * 4;
+                    for (int c = 0; c < 4; ++c) pbr[to + static_cast<std::size_t>(c)] = img.rgba[from + static_cast<std::size_t>(c)];
+                }
+            }
+        }
+        flag = any;
+        if (!any) return;
+        Target& target = targets_[targetName];
+        if (target.texture == 0) gl::GenTextures(1, &target.texture);
+        gl::BindTexture(gl::TEXTURE_2D, target.texture);
+        gl::TexImage2D(gl::TEXTURE_2D, 0, static_cast<gl::GLint>(gl::RGBA8), width, height, 0, gl::RGBA, gl::UNSIGNED_BYTE, pbr.data());
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, static_cast<gl::GLint>(kNEAREST));
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(kNEAREST));
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, static_cast<gl::GLint>(kCLAMP));
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, static_cast<gl::GLint>(kCLAMP));
+    };
+    buildPbrAtlas("normals", atlas.normalImage, {128, 128, 255, 255}, hasNormalAtlas_);
+    buildPbrAtlas("specular", atlas.specularImage, {0, 0, 0, 0}, hasSpecularAtlas_);
 }
 
 
@@ -2416,6 +2538,18 @@ void IrisPipeline::copyShadowOpaqueDepth() {
 }
 
 void IrisPipeline::endShadow() {
+    if (!shadowCompute_.empty() && gl::computeShadersAvailable() && gl::DispatchCompute != nullptr && gl::MemoryBarrier != nullptr) {
+        for (Pass& cp : shadowCompute_) {
+            if (cp.program == 0) continue;
+            gl::UseProgram(cp.program);
+            setUniforms(cp, frame_, true);
+            bindTextures(cp);
+            const gl::GLuint gx = static_cast<gl::GLuint>((shadowSize_ + std::max(1, cp.stage) - 1) / std::max(1, cp.stage));
+            const gl::GLuint gy = static_cast<gl::GLuint>((shadowSize_ + std::max(1, cp.entityId) - 1) / std::max(1, cp.entityId));
+            gl::DispatchCompute(gx, gy, 1);
+            gl::MemoryBarrier(0x00000008u | 0x00000020u);  // GL_TEXTURE_FETCH_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT
+        }
+    }
     endTiming(shadowTiming_);
     inShadow_ = false;
     current_ = nullptr;

@@ -64,7 +64,7 @@ std::string withoutNumber(const std::string& name) {
 
 // The macros Iris has already defined when a program is compiled: the game's version, Iris's own,
 // the dimension's, the program's name, and which stage is being read.
-std::map<std::string, std::string> environment(const ProgramSpec& spec, bool vertex) {
+std::map<std::string, std::string> environment(const ProgramSpec& spec, bool vertex, int dimension = 0) {
     std::map<std::string, std::string> macros;
     const std::string_view gv = activeGameVersionName();
     macros["MC_VERSION"] = gv == "26.4" ? "260400" : "260300";  // (as Iris numbers Minecraft 26.x releases)
@@ -75,7 +75,9 @@ std::map<std::string, std::string> environment(const ProgramSpec& spec, bool ver
     macros["IRIS_VERSION_MAJOR"] = "1";
     macros["IRIS_VERSION_MINOR"] = "11";
     macros["IRIS_VERSION_PATCH"] = "5";
-    macros["OVERWORLD"] = "1";
+    if (dimension == 1) macros["NETHER"] = "1";
+    else if (dimension == 2) macros["END"] = "1";
+    else macros["OVERWORLD"] = "1";
     macros["MC_HAND_DEPTH"] = "0.125";
     macros["MC_NORMAL_MAP"] = "1";  // (Iris always says so; without a resource pack's maps they are flat and dull)
     macros["MC_SPECULAR_MAP"] = "1";
@@ -772,10 +774,10 @@ namespace {
 
 // shaders.properties as Iris reads it: the #if blocks chosen and the pack's own options (the #defines its
 // sources offer, at their defaults) put in. Every other "#" line is a comment.
-std::optional<std::string> readPropertiesText(const ShaderPacks& packs, const ShaderPackInfo& pack) {
+std::optional<std::string> readPropertiesText(const ShaderPacks& packs, const ShaderPackInfo& pack, int dimension = 0) {
     const std::optional<std::string> raw = packs.readShaderFile(pack, "shaders/shaders.properties");
     if (!raw) return std::nullopt;
-    std::map<std::string, std::string> defines = environment(ProgramSpec{}, false);
+    std::map<std::string, std::string> defines = environment(ProgramSpec{}, false, dimension);
     // An option is a "#define NAME value // [choices]", or a bare "#define NAME" that #ifdef asks for.
     for (const std::string& path : packs.shaderFiles(pack)) {
         if (!path.ends_with(".glsl") && !path.ends_with(".fsh") && !path.ends_with(".vsh")) continue;
@@ -816,10 +818,11 @@ std::optional<std::string> readPropertiesText(const ShaderPacks& packs, const Sh
 
 }  // namespace
 
-IrisProperties readIrisProperties(const ShaderPacks& packs, const ShaderPackInfo& pack) {
+IrisProperties readIrisProperties(const ShaderPacks& packs, const ShaderPackInfo& pack, int dimension) {
     IrisProperties props;
-    const std::optional<std::string> properties = readPropertiesText(packs, pack);
+    const std::optional<std::string> properties = readPropertiesText(packs, pack, dimension);
     if (!properties) return props;
+    const std::string worldPrefix = dimension == 1 ? "world-1" : (dimension == 2 ? "world1" : "world0");
     std::size_t start = 0;
     while (start < properties->size()) {
         std::size_t end = properties->find('\n', start);
@@ -833,17 +836,21 @@ IrisProperties readIrisProperties(const ShaderPacks& packs, const ShaderPackInfo
         std::string key = trimText(line.substr(0, equals));
         const std::string value = trimText(line.substr(equals + 1));
 
-        // (a "world0/" prefix is this overworld; world-1 and world1 are the other dimensions)
+        // Dimension-scoped properties: world0 (Overworld), world-1 (Nether), world1 (End).
         if (key.rfind("world", 0) == 0) {
             const std::size_t slash = key.find('/');
-            if (slash == std::string::npos || key.substr(0, slash) != "world0") continue;
+            if (slash == std::string::npos || key.substr(0, slash) != worldPrefix) continue;
             key = key.substr(slash + 1);
         }
 
         if (key.rfind("program.", 0) == 0 && key.size() > 16 && key.compare(key.size() - 8, 8, ".enabled") == 0) {
             bool on = true;
             std::string program = key.substr(8, key.size() - 16);
-            if (program.rfind("world0/", 0) == 0) program.erase(0, 7);
+            if (program.rfind("world", 0) == 0) {
+                const std::size_t slash = program.find('/');
+                if (slash == std::string::npos || program.substr(0, slash) != worldPrefix) continue;
+                program.erase(0, slash + 1);
+            }
             if (readOnOff(value, on)) props.enabled[program] = on;
             continue;
         }
@@ -942,23 +949,20 @@ IrisProperties readIrisProperties(const ShaderPacks& packs, const ShaderPackInfo
     return props;
 }
 
-std::vector<IrisProgram> readIrisPrograms(const ShaderPacks& packs, const ShaderPackInfo& pack) {
+std::vector<IrisProgram> readIrisPrograms(const ShaderPacks& packs, const ShaderPackInfo& pack, int dimension) {
     const auto readFile = [&packs, &pack](const std::string& path) {
         return packs.readShaderFile(pack, "shaders/" + path);
     };
 
-    // shaders.properties can switch a program off ("program.world0/composite7.enabled=false"),
-    // turn blending on or off per output ("blend.gbuffers_water.colortex3=off") and set the alpha
-    // test each program draws cutouts with ("alphaTest.gbuffers_terrain=0.5"). Only flags are
-    // followed: a condition (BSL's "shadow.enabled=SHADOW") leaves the program on, which is what a
-    // pack expects when it asks for a switch this renderer does not implement.
-    const IrisProperties properties = readIrisProperties(packs, pack);
+    const IrisProperties properties = readIrisProperties(packs, pack, dimension);
 
-    // A pack may keep a dimension's programs in a folder of their own (world0 is the Overworld); Iris then reads that folder and not the root.
+    // Dimension program folder: world0 (Overworld), world-1 (Nether), world1 (End).
+    const std::string worldFolder = dimension == 1 ? "world-1/" : (dimension == 2 ? "world1/" : "world0/");
     std::string folder;
     for (const ProgramSpec& spec : allPrograms()) {
-        if (readFile("world0/" + spec.name + ".fsh") || readFile("world0/" + spec.name + ".vsh")) {
-            folder = "world0/";
+        if (readFile(worldFolder + spec.name + ".fsh") || readFile(worldFolder + spec.name + ".vsh") ||
+            (spec.compute && readFile(worldFolder + spec.name + ".csh"))) {
+            folder = worldFolder;
             break;
         }
     }
@@ -980,6 +984,23 @@ std::vector<IrisProgram> readIrisPrograms(const ShaderPacks& packs, const Shader
             program.alphaTest = it->second.value;
             program.alphaTestOff = it->second.off;
         }
+        if (spec.compute) {
+            const std::string computeFile = folder + spec.name + ".csh";
+            if (readFile(computeFile)) {
+                auto env = environment(spec, false, dimension);
+                env["COMPUTE_SHADER"] = "1";
+                env["CSH"] = "1";
+                GlslPreprocessor preprocessor(readFile, env);
+                auto result = preprocessor.run(computeFile);
+                program.errors.insert(program.errors.end(), result.errors.begin(), result.errors.end());
+                if (hasMain(result.source)) {
+                    program.fragmentFile = "shaders/" + computeFile;
+                    program.fragmentSource = std::move(result.source);
+                    programs.push_back(std::move(program));
+                }
+            }
+            continue;
+        }
         // The current layout: one file for the program, each stage inside its own #ifdef (of
         // VERTEX_SHADER or VSH, and FRAGMENT_SHADER or FSH).
         const std::string programFile = folder.empty() ? "program/" + spec.name + ".glsl" : std::string();
@@ -988,7 +1009,7 @@ std::vector<IrisProgram> readIrisPrograms(const ShaderPacks& packs, const Shader
             // into spaces, so it is not in what comes out of the two runs below)
             program.srgb = wantsSrgb(*text);
             {
-                GlslPreprocessor preprocessor(readFile, environment(spec, true));
+                GlslPreprocessor preprocessor(readFile, environment(spec, true, dimension));
                 auto result = preprocessor.run(programFile);
                 program.errors.insert(program.errors.end(), result.errors.begin(), result.errors.end());
                 if (hasMain(result.source)) {
@@ -996,7 +1017,7 @@ std::vector<IrisProgram> readIrisPrograms(const ShaderPacks& packs, const Shader
                     program.vertexSource = std::move(result.source);
                 }
             }
-            GlslPreprocessor preprocessor(readFile, environment(spec, false));
+            GlslPreprocessor preprocessor(readFile, environment(spec, false, dimension));
             auto result = preprocessor.run(programFile);
             program.errors.insert(program.errors.end(), result.errors.begin(), result.errors.end());
             if (hasMain(result.source)) {
@@ -1011,7 +1032,7 @@ std::vector<IrisProgram> readIrisPrograms(const ShaderPacks& packs, const Shader
         // The older layout: shaders/<name>.vsh and shaders/<name>.fsh.
         const std::string vertexFile = folder + spec.name + ".vsh";
         if (readFile(vertexFile)) {
-            GlslPreprocessor preprocessor(readFile, environment(spec, true));
+            GlslPreprocessor preprocessor(readFile, environment(spec, true, dimension));
             auto result = preprocessor.run(vertexFile);
             program.errors.insert(program.errors.end(), result.errors.begin(), result.errors.end());
             if (hasMain(result.source)) {
@@ -1022,7 +1043,7 @@ std::vector<IrisProgram> readIrisPrograms(const ShaderPacks& packs, const Shader
         const std::string fragmentFile = folder + spec.name + ".fsh";
         if (const auto text = readFile(fragmentFile)) {
             program.srgb = wantsSrgb(*text);  // (from the file, not from the preprocessed source)
-            GlslPreprocessor preprocessor(readFile, environment(spec, false));
+            GlslPreprocessor preprocessor(readFile, environment(spec, false, dimension));
             auto result = preprocessor.run(fragmentFile);
             program.errors.insert(program.errors.end(), result.errors.begin(), result.errors.end());
             if (hasMain(result.source)) {

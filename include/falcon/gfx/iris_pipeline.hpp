@@ -29,7 +29,14 @@ struct IrisFrame {
     float sunAngle = 0.0f;     // radians: 0 at sunrise, pi/2 at noon
     float shadowAngle = 0.0f;
     float rainStrength = 0.0f;
+    float thunderStrength = 0.0f;
     float wetness = 0.0f;
+    float blindness = 0.0f;
+    float nightVision = 0.0f;
+    float darknessFactor = 0.0f;
+    float darknessLightFactor = 0.0f;
+    float screenBrightness = 1.0f;
+    int dimension = 0;  // 0 Overworld, 1 Nether, 2 End
     float centerDistance = 1.0e9f;  // blocks to what is in the middle of the screen (for depth of field)
     float nearPlane = 0.05f;
     float farPlane = 512.0f;
@@ -77,7 +84,7 @@ inline std::vector<IrisStateValue> irisStateValues(const IrisFrame& f, const std
             whole("hideGUI", f.hideGui ? 1 : 0),
             whole("isRightHanded", 1),
             whole("firstPersonCamera", f.firstPerson ? 1 : 0),
-            whole("hasSkylight", 1),
+            whole("hasSkylight", f.dimension == 0 ? 1 : 0),
             whole("bedrockLevel", -64),
             whole("heightLimit", 384),
             whole("logicalHeightLimit", 384),
@@ -131,6 +138,8 @@ struct BlockAtlasLayers {
     int tile = 0;
     int count = 0;
     std::function<Image(int)> image;
+    std::function<Image(int)> normalImage;
+    std::function<Image(int)> specularImage;
 };
 
 class IrisPipeline {
@@ -388,6 +397,9 @@ private:
     Pass clouds_;        // gbuffers_clouds: the clouds the game's own cloud quads are drawn through
     Pass shadow_;        // shadow: the shadow map
     Pass shadowWater_;   // shadow_water, when the pack has one
+    std::vector<Pass> shadowCompute_;  // shadowcomp* compute shaders (OpenGL 4.3+ only)
+    bool hasNormalAtlas_ = false;
+    bool hasSpecularAtlas_ = false;
     IrisFrame frame_;
     // The frame before this one: gbufferPreviousModelView/Projection and previousCameraPosition,
     // which a pack's temporal effects (TAA, motion blur) and its clouds' drift are built on.

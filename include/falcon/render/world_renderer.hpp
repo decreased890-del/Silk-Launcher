@@ -258,6 +258,8 @@ public:
     void reloadChunks() { remeshAll(); }  // F3 + A: every section is built again
     // The Leaves video option: true draws leaves see-through (Cutout), false solid (Opaque). Re-meshes the world on a change.
     void setCutoutLeaves(bool on);
+    // Order-independent transparency (WBOIT) for translucent terrain blocks (26.3+ improvedTransparency).
+    void setImprovedTransparency(bool on) { improvedTransparency_ = on; }
     // Ground plants are drawn out to this many chunks only; 0: as far as everything else.
     void setPlantDistance(int chunks) { plantDistance_ = chunks; }
     // Which graphics API this renderer draws with: the variants of the world shader (the opaque pass without a discard, for early-Z; the
@@ -530,6 +532,16 @@ private:
         gl::GLint endSky = -1, endPortal = -1, endTime = -1, endPortalLayer = -1, endGatewayLayer = -1;
     };
     TerrainUniforms uni_, uniSolid_;
+    // Weighted Blended OIT (OpenGL 3.3 / GLES 3.00 with float/half-float render targets) for improvedTransparency.
+    bool improvedTransparency_ = false;
+    bool oitReady_ = false;
+    ShaderProgram oitAccum_, oitReveal_, oitComposite_;
+    TerrainUniforms oitAccumUni_, oitRevealUni_;
+    gl::GLint oitCompAccum_ = -1, oitCompReveal_ = -1;
+    gl::GLuint oitFboAccum_ = 0, oitFboReveal_ = 0;
+    gl::GLuint oitAccumTex_ = 0, oitRevealTex_ = 0, oitDepthTex_ = 0;
+    int oitWidth_ = 0, oitHeight_ = 0;
+    bool ensureOitTargets(int width, int height);
     // The same two programs with the End portals' starfield compiled in (made when a portal first comes into view).
     ShaderProgram portalWorld_, portalWorldSolid_;
     TerrainUniforms portalUni_, portalUniSolid_;

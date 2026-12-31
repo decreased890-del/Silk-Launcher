@@ -32,7 +32,8 @@ struct LargeDripstoneConfig {
 
 LargeDripstoneConfig readLargeDripstone(Context& context, const nlohmann::json& config) {
     LargeDripstoneConfig out;
-    out.base = blockNamed(context, "minecraft:dripstone_block");
+    out.base = blockNamed(context, config.value("base_block", std::string("minecraft:dripstone_block")));
+    if (out.base == Block::Air) out.base = blockNamed(context, "minecraft:packed_ice");
     out.water = blockNamed(context, "minecraft:water");
     out.lava = blockNamed(context, "minecraft:lava");
     const auto replaceableJson = config.find("replaceable_blocks");

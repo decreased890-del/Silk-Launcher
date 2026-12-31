@@ -275,7 +275,7 @@ struct Mob {
 
 // A shot: an arrow (from a skeleton, from the player's bow, from a dispenser) or a fireball (blaze: small, ghast: large), or the fangs an evoker raises out of the ground.
 struct Projectile {
-    enum class Kind : std::uint8_t { Arrow, SmallFireball, LargeFireball, Fangs, ShulkerBullet, WitherSkull, WindCharge, Snowball, Potion, Spit, Trident };
+    enum class Kind : std::uint8_t { Arrow, SmallFireball, LargeFireball, Fangs, ShulkerBullet, WitherSkull, WindCharge, Snowball, Potion, Spit, Trident, IceBall };
     Kind kind = Kind::Arrow;
     int id = 0;
     double x = 0.0, y = 0.0, z = 0.0;
@@ -306,6 +306,8 @@ struct Projectile {
 struct MobsHost {
     std::function<void(const std::string& event, double x, double y, double z, float volume, float pitch, bool hostile)> sound;
     std::function<void(float amount, double fromX, double fromZ, float knockback)> hurtPlayer;
+    // Bypasses armor and shields (Warden sonic boom).
+    std::function<void(float amount, double fromX, double fromZ, float knockback)> hurtPlayerRaw;
     std::function<void(double x, double y, double z, float power)> explode;
     // The player's shield is up towards a blow from (fromX, fromZ): asked before hurtPlayer, so what the blow would have left on them (poison,
     // wither, hunger, fire) is left off too, as the game applies those only to a hit that got through.

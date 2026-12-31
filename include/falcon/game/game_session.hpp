@@ -1412,6 +1412,17 @@ private:
     };
     std::map<int, MapPicture> mapTextures_;
     std::unordered_set<ChunkPos, ChunkPosHash> spawnerScanned_;  // loaded chunks already searched for spawner blocks
+    std::unordered_set<ChunkPos, ChunkPosHash> endCityScanned_;  // End chunks already scanned for End City elytra frames
+    float smoothedWetness_ = 0.0f;
+    int shriekerWarningLevel_ = 0;
+    int shriekerDecayTicks_ = 0;
+    void onWorldVibration(int x, int y, int z, int frequency);
+    void triggerSculkShrieker(int x, int y, int z);
+    bool trySculkCatalystAbsorb(int points, double x, double y, double z);
+    void unpackContainerLoot(int x, int y, int z, BlockStorage& storage);
+    bool useVault(int x, int y, int z);
+    void tickTrialSpawners();
+    void tickEndCityEntities();
     Player player_;
 
     Inventory inventory_;

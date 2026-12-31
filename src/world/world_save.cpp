@@ -270,6 +270,11 @@ std::size_t WorldEdits::chunkCount() const {
     return chunks_.size();
 }
 
+std::unordered_map<ChunkPos, std::unordered_map<std::uint32_t, std::uint16_t>, ChunkPosHash> WorldEdits::snapshot() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return chunks_;
+}
+
 bool WorldEdits::changed() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return changed_;

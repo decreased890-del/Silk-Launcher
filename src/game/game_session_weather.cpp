@@ -78,6 +78,9 @@ void GameSession::tickWeather() {
     }
     tickWeatherSound();
     tickRainSplashes();
+    // Iris wetness smoothing (slower drying than wetting, matching wetnessHalfLife).
+    smoothedWetness_ += (weather_.rainLevel - smoothedWetness_) * (weather_.rainLevel > smoothedWetness_ ? 0.008f : 0.002f);
+    smoothedWetness_ = std::clamp(smoothedWetness_, 0.0f, 1.0f);
     static const bool log = std::getenv("FALCON_WEATHER_LOG") != nullptr;  // (a test aid: the weather, once a second)
     if (log && gameTime_ % 20 == 0) {
         falcon::log::line("weather: %s%s, rain in %d ticks, thunder in %d, clear for %d, levels %.2f/%.2f\n", weather_.raining ? "rain" : "clear",

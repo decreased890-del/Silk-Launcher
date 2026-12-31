@@ -494,6 +494,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                 redstone.setBlock = [this](int x, int y, int z, Block b) { return setBlock(x, y, z, b); };
                 redstone.beginBatch = [this] { renderer_.beginBatch(); };  // (one remesh per section for a whole propagation, not one per wire that changes)
                 redstone.endBatch = [this] { renderer_.endBatch(); };
+                redstone.onVibration = [this](int x, int y, int z, int frequency) { onWorldVibration(x, y, z, frequency); };
                 redstone.sound = [this](const std::string& event, float volume, float pitch, double x, double y, double z) {
                     const std::array<double, 3> at = {x, y, z};
                     playWorldSound(event, SoundSource::Blocks, volume, pitch, &at);
@@ -651,6 +652,16 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                 playWorldSound(event, hostile ? SoundSource::Hostile : SoundSource::Neutral, volume, pitch, &at);
             };
             mobHost.hurtPlayer = [this](float amount, double fromX, double fromZ, float knockback) { mobHitsPlayer(amount, fromX, fromZ, knockback); };
+            mobHost.hurtPlayerRaw = [this](float amount, double fromX, double fromZ, float knockback) {
+                if (!hurt(amount, true, true, DamageKind::Generic, "sonic_boom")) return;
+                const double dx = fromX - player_.x, dz = fromZ - player_.z;
+                const double len = std::sqrt(dx * dx + dz * dz);
+                if (len > 1.0e-4) {
+                    player_.vx = player_.vx * 0.5 - dx / len * static_cast<double>(knockback) * 0.6;
+                    player_.vz = player_.vz * 0.5 - dz / len * static_cast<double>(knockback) * 0.6;
+                    player_.vy = std::min(0.6, player_.vy * 0.5 + 0.35);
+                }
+            };
             mobHost.explode = [this](double x, double y, double z, float power) {
                 if (physics_) physics_->explode(x, y, z, power);
             };
@@ -698,7 +709,9 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
             };
             // (a death or a birth drops its experience where it happened: the game rule mob_drops is about the items, and the experience
             // is dropped even when it is off)
-            mobHost.addExperience = [this](int points, double x, double y, double z) { awardExperienceOrbs(points, x, y, z); };
+            mobHost.addExperience = [this](int points, double x, double y, double z) {
+                if (!trySculkCatalystAbsorb(points, x, y, z)) awardExperienceOrbs(points, x, y, z);
+            };
             mobHost.particle = [this](const char* name, double x, double y, double z, double vx, double vy, double vz) { particles_.spawnNamed(name, x, y, z, vx, vy, vz); };
             mobHost.burnPlayer = [this](int ticks) { burnTicks_ = std::max(burnTicks_, ticks); };
             mobHost.barter = [this](double x, double y, double z) {  // (data/minecraft/loot_table/gameplay/piglin_bartering)
@@ -990,9 +1003,24 @@ void GameSession::save(bool inBackground) {
     auto write = [file = savePath_, out = std::move(out), edits = dims_[0].edits, registry = registry_, others = std::move(others)] {
         try {
             const std::string error = writeWorldSave(file, out, *edits, *registry);
+            // Lossless Anvil .mca write-back for imported Java worlds (atomic .tmp rename + one-time .mca.bak backup).
+            {
+                const int dv = activeDataVersion();
+                AnvilRegionStore owAnvil(file.parent_path() / "region");
+                if (owAnvil.hasRegions()) {
+                    const std::size_t updated = owAnvil.writeEditedBlocks(edits->snapshot(), *registry, dv);
+                    if (updated > 0) falcon::log::line("anvil: wrote %zu edited chunk(s) to region/*.mca\n", updated);
+                }
+            }
             for (const OtherDimension& other : others) {
                 const std::string otherError = writeWorldSave(other.file, other.save, *other.edits, *registry);
                 if (!otherError.empty()) falcon::log::line("could not save the %s: %s\n", other.dimension == 1 ? "Nether" : "End", otherError.c_str());
+                const std::filesystem::path dimRegion = other.file.parent_path() / (other.dimension == 1 ? "DIM-1" : "DIM1") / "region";
+                AnvilRegionStore dimAnvil(dimRegion);
+                if (dimAnvil.hasRegions()) {
+                    const std::size_t updated = dimAnvil.writeEditedBlocks(other.edits->snapshot(), *registry, activeDataVersion());
+                    if (updated > 0) falcon::log::line("anvil: wrote %zu edited chunk(s) to %s\n", updated, dimRegion.string().c_str());
+                }
             }
             if (!error.empty()) {
                 falcon::log::line("could not save the world: %s\n", error.c_str());
@@ -1061,7 +1089,27 @@ IrisFrame GameSession::irisFrame(int framebufferWidth, int framebufferHeight, fl
     frame.eyeBlockLight = block;
     frame.eyeInWater = ready_ && player_.isUnderWater();
     frame.rainStrength = weather_.rainLevel;
-    frame.wetness = frame.rainStrength;
+    frame.thunderStrength = weather_.thunderLevel;
+    frame.wetness = smoothedWetness_;
+    frame.blindness = hasEffect("blindness") ? 1.0f : 0.0f;
+    if (hasEffect("night_vision")) {
+        float nv = 1.0f;
+        for (const ActiveEffect& e : effects_) {
+            if (e.id == "night_vision" && e.duration < 200) {
+                nv = 0.7f + 0.3f * std::sin((static_cast<float>(e.duration) - static_cast<float>(partialTick_)) * 3.14159265f * 0.2f);
+                break;
+            }
+        }
+        frame.nightVision = std::clamp(nv, 0.0f, 1.0f);
+    }
+    if (hasEffect("darkness")) {
+        const float strength = std::clamp(static_cast<float>(services_.options.darknessEffectScale), 0.0f, 1.0f);
+        const float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(playerAgeTicks_ + partialTick_) * 0.08f);
+        frame.darknessFactor = strength * (0.45f + 0.55f * (1.0f - pulse));
+        frame.darknessLightFactor = strength * (0.35f + 0.45f * (1.0f - pulse));
+    }
+    frame.screenBrightness = static_cast<float>(services_.options.gamma);
+    frame.dimension = dimension_;
     frame.maxHealth = vitals_.maxHealth;
     if (survivalBars()) {
         frame.health = vitals_.maxHealth > 0.0f ? vitals_.health / vitals_.maxHealth : 1.0f;

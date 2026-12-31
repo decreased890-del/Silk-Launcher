@@ -114,7 +114,7 @@ void GameSession::storageBlockReplaced(Block old, Block now, int x, int y, int z
     // A block a mod registered that holds items is not flagged as a block entity by the registry: its behaviour says it holds them.
     const StorageKind kind = behaviours_ ? storageKindOf(*registry_, *behaviours_, old) : storageKindOf(registry_->type(old).name);
     // (a mod's container and a beacon keep their things whether or not the registry flags the state as one with a block entity)
-    if (kind == StorageKind::None || (!registry_->state(old).has(kStateBlockEntity) && kind != StorageKind::ModContainer && kind != StorageKind::Beacon && kind != StorageKind::Spawner)) return;
+    if (kind == StorageKind::None || (!registry_->state(old).has(kStateBlockEntity) && kind != StorageKind::ModContainer && kind != StorageKind::Beacon && kind != StorageKind::Spawner && kind != StorageKind::TrialSpawner && kind != StorageKind::Vault)) return;
     if (kind == StorageKind::Chest) {
         const std::string_view type = registry_->get(old, "type");
         const int facing = directionOf(registry_->get(old, "facing"));
@@ -125,10 +125,15 @@ void GameSession::storageBlockReplaced(Block old, Block now, int x, int y, int z
             if (registry_->state(partner).block == registry_->state(old).block && registry_->get(partner, "type") != "single") setBlock(px, y, pz, registry_->with(partner, "type", "single"));
         }
     }
-    const auto storage = storages_.take({x, y, z});
+    auto storage = storages_.take({x, y, z});
     // JukeboxBlockEntity.preRemoveSideEffects: the song stops with the box.
     if (storage && kind == StorageKind::Jukebox && !storage->items.item(0).isEmpty()) services_.sounds.stopWhere("music_disc." + storage->items.item(0).type().name.substr(11), "");
     if (openStoragePos_ && *openStoragePos_ == std::array<int, 3>{x, y, z}) containerCloseRequested_ = true;
+    if (!storage && (kind == StorageKind::Chest || kind == StorageKind::Barrel)) {
+        auto temp = std::make_unique<BlockStorage>(kind);
+        unpackContainerLoot(x, y, z, *temp);
+        if (temp->looted) storage = std::move(temp);
+    }
     if (!storage) return;
     // A shulker box does not spill: what it holds goes with the box (packBrokenShulkers, once the box's own drop is in the world).
     if (kind == StorageKind::Shulker) {
@@ -402,6 +407,7 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
         case StorageKind::Chest: {
             if (blockedAbove(x, y, z)) return true;  // ChestBlock.isChestBlockedAt: a solid block on top keeps it shut
             BlockStorage& self = storages_.ensure(pos, kind);
+            unpackContainerLoot(x, y, z, self);
             const std::string_view type = registry_->get(block, "type");
             const int facing = directionOf(registry_->get(block, "facing"));
             if ((type == "left" || type == "right") && facing >= 0) {
@@ -411,6 +417,7 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
                 if (registry_->state(other).block == registry_->state(block).block && registry_->get(other, "type") != "single") {
                     if (blockedAbove(px, y, pz)) return true;
                     BlockStorage& partner = storages_.ensure({px, y, pz}, kind);
+                    unpackContainerLoot(px, y, pz, partner);
                     // The right half is the first of the two (DoubleBlockCombiner: the "first" block of a double chest is the right one).
                     openCompound_ = type == "right" ? std::make_unique<CompoundContainer>(self.items, partner.items) : std::make_unique<CompoundContainer>(partner.items, self.items);
                     openLocalMenu(RemoteMenuKind::Chest, 6, openCompound_.get(), false, text("container.chestDouble"), kind, &pos);
@@ -420,9 +427,12 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
             openLocalMenu(RemoteMenuKind::Chest, 3, &self.items, false, text("container.chest"), kind, &pos);
             return true;
         }
-        case StorageKind::Barrel:
-            openLocalMenu(RemoteMenuKind::Chest, 3, &storages_.ensure(pos, kind).items, false, text("container.barrel"), kind, &pos);
+        case StorageKind::Barrel: {
+            BlockStorage& barrel = storages_.ensure(pos, kind);
+            unpackContainerLoot(x, y, z, barrel);
+            openLocalMenu(RemoteMenuKind::Chest, 3, &barrel.items, false, text("container.barrel"), kind, &pos);
             return true;
+        }
         case StorageKind::Shulker:
             openLocalMenu(RemoteMenuKind::Shulker, 3, &storages_.ensure(pos, kind).items, false, text("block.minecraft." + name), kind, &pos);
             return true;

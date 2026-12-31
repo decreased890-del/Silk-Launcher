@@ -82,6 +82,15 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
         const float armSwing = pose.action > 0.01f ? (-2.0f + 1.5f * std::sin(pose.action * 3.1415927f)) : (-0.2f + 1.5f * std::cos(p) * s);
         if (EntityPart* arm = model.find("right_arm")) arm->rotation[0] = armSwing;
         if (EntityPart* arm = model.find("left_arm")) arm->rotation[0] = pose.action > 0.01f ? armSwing : (-0.2f - 1.5f * std::cos(p) * s);
+    } else if (type == "warden") {  // WardenModel: heavy sway, arms raise during sonic boom / roar (pose.action)
+        const float swing = std::cos(pose.walkPosition * 0.6662f) * pose.walkSpeed * 0.6f;
+        turn("left_leg", 0, swing);
+        turn("right_leg", 0, -swing);
+        const float roar = pose.action > 0.01f ? -1.4f * std::sin(pose.action * 3.1415927f) : 0.0f;
+        turn("left_arm", 0, -swing * 0.7f + roar);
+        turn("right_arm", 0, swing * 0.7f + roar);
+        turn("left_tendril", 0, std::sin(age * 0.35f) * 0.25f);
+        turn("right_tendril", 0, -std::sin(age * 0.35f) * 0.25f);
     } else if (type == "villager" || type == "wandering_trader" || type == "witch" || type == "pillager" || type == "vindicator" || type == "evoker" || type == "illusioner") {
         // VillagerModel / IllagerModel.setupAnim: brisk stride on both legs.
         const float p = pose.walkPosition * 0.6662f, s = pose.walkSpeed;

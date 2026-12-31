@@ -73,12 +73,21 @@ public:
     // Starts a one-shot sound. `pitch` scales playback speed (1 = original). Returns an id for
     // stopSound()/isSoundActive(), or 0 if nothing was started.
     std::uint64_t playSound(std::shared_ptr<const PcmSound> sound, float volume, float pitch = 1.0f);
+    // Starts a one-shot sound with independent left/right gains (stereo panning).
+    std::uint64_t playSoundPanned(std::shared_ptr<const PcmSound> sound, float gainL, float gainR, float pitch = 1.0f);
+    // Starts a streaming Ogg sound effect (e.g., music discs / long ambient loops) with stereo gains.
+    std::uint64_t playStream(std::unique_ptr<OggStream> stream, float gainL, float gainR, float pitch = 1.0f);
+    // Updates stereo gains on an active voice (dynamic distance attenuation, panning, slider changes).
+    void setSoundGain(std::uint64_t id, float gainL, float gainR);
+    // Refills streaming SFX voices on the caller thread (safe outside the realtime OS audio callback).
+    void pumpStreams();
     void stopSound(std::uint64_t id);
     [[nodiscard]] bool isSoundActive(std::uint64_t id) const;
 
     // Starts streaming music, replacing whatever music was playing.
     void playMusic(std::unique_ptr<OggStream> stream, float volume);
     void setMusicVolume(float volume);
+    void fadeOutMusic(float seconds);
     void stopMusic();
     [[nodiscard]] bool musicPlaying() const;
 
@@ -97,9 +106,15 @@ private:
     struct Voice {
         std::uint64_t id = 0;
         std::shared_ptr<const PcmSound> sound;
+        std::shared_ptr<OggStream> stream;
+        std::vector<float> streamBuffer;
+        std::size_t streamFrames = 0;
+        int streamChannels = 1;
+        bool streamEnded = false;
         double position = 0.0;  // in source frames
         double step = 1.0;      // source frames per output frame
-        float volume = 1.0f;
+        float gainL = 1.0f;
+        float gainR = 1.0f;
     };
     struct Music {
         std::shared_ptr<OggStream> stream;
@@ -108,10 +123,13 @@ private:
         double position = 0.0;
         double step = 1.0;
         float volume = 1.0f;
+        float fadeGain = 1.0f;
+        float fadeStep = 0.0f;  // subtracted per output frame while fading out
         bool endOfStream = false;
     };
 
     void mixVoice(Voice& voice, float* out, int frames, bool& finished) const;
+    void refillVoiceStream(Voice& voice, std::size_t targetUnreadFrames) const;
     void mixMusic(float* out, int frames);
     void refillMusic();
 #ifdef __ANDROID__
