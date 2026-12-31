@@ -103,6 +103,7 @@ struct JigsawResult {
 struct PlacedPiece {
     int x0 = 0, y0 = 0, z0 = 0, x1 = -1, y1 = -1, z1 = -1;  // inclusive, world
     int groundDelta = 0;
+    bool rigid = true;  // a terrain_matching piece follows the ground: the Beardifier leaves the ground under it alone
 };
 struct PlacedJunction {
     int x = 0, y = 0, z = 0;

@@ -45,6 +45,8 @@ inline std::string format(const char* pattern, ...) {
 inline unsigned logicalCores() { return std::max(1u, std::thread::hardware_concurrency()); }
 // The Highest FPS Test (falcon/game/fps_test.hpp) makes every job the game hands out use every core of the PC, where it otherwise leaves one or two free.
 inline unsigned everyCore() { return std::max(2u, logicalCores()); }
+// Every worker that has made terrain keeps about 10 MB of scratch memory of its own, so a wide processor is not given all of them.
+constexpr unsigned kMostWorkers = 6;
 // Chunk generation and meshing scale with the processor: every logical processor but two (but one on a small
 // PC, a dual core included: the frame thread and the Direct3D 9 driver need a whole one) takes jobs while the game is played. The rest is left to the frame thread, the driver and whatever
 // else runs; the workers are below-normal priority, so the frame thread takes its core back at once when it
@@ -63,7 +65,7 @@ inline unsigned workerCount() {
 #else
     if (fps_test::useAllCores()) return std::clamp(cores, 3u, 32u);
     const unsigned leave = cores >= 6 ? 2u : (cores >= 2 ? 1u : 0u);
-    return std::clamp(cores - leave, 1u, 24u);
+    return std::clamp(cores - leave, 1u, kMostWorkers);
 #endif
 }
 // ... and while the world loads (the loading screen: nothing else is going on) every processor but one,
@@ -74,12 +76,12 @@ inline unsigned loadWorkerCount() {
     const std::uint64_t ram = systemInfo().totalMemory;
     const unsigned cap = (ram > 0 && ram <= 3500ULL * 1024ULL * 1024ULL) ? 2u
                        : (ram > 0 && ram <= 4800ULL * 1024ULL * 1024ULL) ? 4u
-                                                                         : 7u;
+                                                                         : 6u;
     const unsigned want = cores > 1 ? cores - 1u : 1u;
     return std::clamp(want, workerCount(), cap);
 #else
     if (fps_test::useAllCores()) return std::clamp(cores, 3u, 32u);
-    return std::clamp(std::max(cores > 1 ? cores - 1 : 1u, std::min(cores, 2u)), workerCount(), 32u);
+    return std::clamp(std::max(cores > 1 ? cores - 1 : 1u, std::min(cores, 2u)), workerCount(), kMostWorkers);
 #endif
 }
 // ... and while LOD tiles are being made (just arrived, or flying fast): the same, until the tiles are there. One tile is shared out over those

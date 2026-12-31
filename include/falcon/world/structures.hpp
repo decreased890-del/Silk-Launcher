@@ -197,11 +197,6 @@ private:
 
     // ---- the buildings (structure_buildings.cpp) ----
     void pyramid(Placer& at) const;
-    void village(Placer& at, const std::string& variant) const;
-    // The village from the game's own structure templates (worldgen/structure_jigsaw.hpp); false when the data set has no
-    // templates, and the hand-made village below is drawn instead.
-    bool villageFromTemplates(Placer& at, const std::string& variant) const;
-    void villageApproximation(Placer& at, const std::string& variant) const;
     void swampHut(Placer& at) const;
     void mansion(Placer& at) const;
     void junglePyramid(Placer& at) const;

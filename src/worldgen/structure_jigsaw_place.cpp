@@ -134,7 +134,10 @@ struct Element {
     std::vector<ElementPart> parts;
     bool rigid = true;
     int weight = 1;
-    [[nodiscard]] bool hasParts() const { return !parts.empty(); }
+    // A FeaturePoolElement: no template, a 1 x 1 x 1 piece with one connector of its own. It is a piece like any other (it
+    // takes its place and its rotations are drawn), so leaving it out moves every draw after it.
+    std::string feature;
+    [[nodiscard]] bool hasParts() const { return !parts.empty() || !feature.empty(); }
 };
 
 struct Pool {
@@ -220,6 +223,12 @@ private:
 
 Box Assembler::elementBox(const Element& element, int x, int y, int z, int rotation) const {
     Box box;
+    if (!element.feature.empty()) {
+        box.x0 = box.x1 = x;
+        box.y0 = box.y1 = y;
+        box.z0 = box.z1 = z;
+        return box;
+    }
     for (const ElementPart& part : element.parts) {
         const Box one = part.templ ? templateBox(*part.templ, x, y, z, rotation) : Box{};
         if (!one.valid()) continue;
@@ -272,7 +281,8 @@ const Pool& Assembler::pool(const std::string& name) {
         element.rigid = one.value("projection", std::string("rigid")) != "terrain_matching";
         if (!empty) {
             ElementPart part = makePart(one);
-            if (!part.templ) return;
+            // (A pool may name a template the game does not ship: ancient_city/walls/intact_horizontal_wall_stairs_5. The game
+            //  keeps it as a choice with no blocks and no connectors, so it still counts in every shuffle of the pool.)
             element.parts.push_back(std::move(part));
         }
         const int index = static_cast<int>(loaded.elements.size());
@@ -301,11 +311,11 @@ const Pool& Assembler::pool(const std::string& name) {
             loaded.elements.push_back(std::move(element));
             for (int i = 0; i < weight; ++i) loaded.flat.push_back(index);
         } else if (type == "feature_pool_element") {
-            // (a feature with no template blocks: skip without acting like an empty_pool_element terminator)
             Element element;
             element.weight = weight;
-            element.empty = false;
             element.rigid = elementJson.value("projection", std::string("rigid")) != "terrain_matching";
+            element.feature = elementJson.value("feature", std::string{});
+            if (element.feature.empty()) continue;
             const int index = static_cast<int>(loaded.elements.size());
             loaded.elements.push_back(std::move(element));
             for (int i = 0; i < weight; ++i) loaded.flat.push_back(index);
@@ -376,6 +386,9 @@ const std::vector<Assembler::RawJig>& Assembler::rawJigs(const StructureTemplate
         }
         list.push_back(std::move(jig));
     }
+    // StructureTemplate.buildInfoList: a loaded template's blocks with a tag are sorted by y, then x, then z, whatever order
+    // the file has them in; the shuffle of the connectors starts from that order.
+    std::stable_sort(list.begin(), list.end(), [](const RawJig& a, const RawJig& b) { return a.y != b.y ? a.y < b.y : a.x != b.x ? a.x < b.x : a.z < b.z; });
     return jigCache_.emplace(&templ, std::move(list)).first->second;
 }
 
@@ -405,7 +418,21 @@ std::vector<Jig> Assembler::jigsawsOf(const StructureTemplate& templ, int px, in
 
 std::vector<Jig> Assembler::shuffledJigsaws(const Element& element, int px, int py, int pz, int rotation) {
     std::vector<Jig> list;
-    if (element.hasParts() && element.parts.front().templ) list = jigsawsOf(*element.parts.front().templ, px, py, pz, rotation);
+    if (!element.parts.empty() && element.parts.front().templ) list = jigsawsOf(*element.parts.front().templ, px, py, pz, rotation);
+    if (!element.feature.empty()) {
+        // FeaturePoolElement.getShuffledJigsawBlocks: facing down, whatever the rotation, to hang on a "bottom" connector.
+        Jig jig;
+        jig.x = px;
+        jig.y = py;
+        jig.z = pz;
+        jig.front = directionOfName("down");
+        jig.top = directionOfName("south");
+        jig.name = "minecraft:bottom";
+        jig.hasName = true;
+        jig.target = jig.pool = "minecraft:empty";
+        jig.rollable = true;
+        list.push_back(std::move(jig));
+    }
     shuffle(list, random_);
     // sortBySelectionPriority: stable, highest first.
     std::stable_sort(list.begin(), list.end(), [](const Jig& a, const Jig& b) { return a.selectionPriority > b.selectionPriority; });
@@ -564,11 +591,24 @@ JigsawPlacement Assembler::run(int minY, int maxY) {
         // (the world is not read: protected_blocks keeps a block that is already there, and the pieces are written into a
         // fresh chunk; a piece placed over another piece's block is not a case vanilla's protected blocks covers)
         target.existing = [](int, int, int) { return Block::Air; };
-        target.set = [&out](int x, int y, int z, Block state) { out.blocks.push_back(PlacedStructureBlock{x, y, z, state}); };
-        target.blockEntity = [&out](int x, int y, int z, const NbtTag& nbt) {
+        // GravityProcessor(WORLD_SURFACE_WG, -1), which a terrain_matching element carries: each block keeps its height in the template but
+        // over the ground of its own column, so a street climbs a hill instead of cutting through it.
+        const bool drape = !piece.element->rigid && spec_.firstFreeHeight;
+        target.set = [&out, &piece, drape, this](int x, int y, int z, Block state) {
+            if (drape) {
+                y = spec_.firstFreeHeight(x, z) - 1 + (y - piece.y);
+            } else if (state == Block::Air && spec_.firstFreeHeight && y <= spec_.firstFreeHeight(x, z)) {
+                // Keep natural grass/ground intact where rigid house bounding boxes overlap outside slopes.
+                return;
+            }
+            out.blocks.push_back(PlacedStructureBlock{x, y, z, state});
+        };
+        target.blockEntity = [&out, &piece, drape, this](int x, int y, int z, const NbtTag& nbt) {
+            if (drape) y = spec_.firstFreeHeight(x, z) - 1 + (y - piece.y);
             out.blockEntities.push_back(PlacedBlockEntity{x, y, z, nbt.getString("id"), nbt});
         };
-        target.entity = [&out](const std::string& id, double x, double y, double z, float yaw, const NbtTag& nbt) {
+        target.entity = [&out, &piece, drape, this](const std::string& id, double x, double y, double z, float yaw, const NbtTag& nbt) {
+            if (drape) y = static_cast<double>(spec_.firstFreeHeight(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(z))) - 1) + (y - static_cast<double>(piece.y));
             out.entities.push_back(PlacedEntity{id, x, y, z, yaw, nbt});
         };
         for (const ElementPart& part : piece.element->parts) {
@@ -580,7 +620,7 @@ JigsawPlacement Assembler::run(int minY, int maxY) {
             }
             (void)placeTemplate(*part.templ, part.processors, registry_, tags_, piece.x, piece.y, piece.z, piece.rotation, target, 0, palette);
         }
-        out.pieces.push_back(PlacedPiece{piece.box.x0, piece.box.y0, piece.box.z0, piece.box.x1, piece.box.y1, piece.box.z1, piece.groundDelta});
+        out.pieces.push_back(PlacedPiece{piece.box.x0, piece.box.y0, piece.box.z0, piece.box.x1, piece.box.y1, piece.box.z1, piece.groundDelta, piece.element->rigid});
     }
     return out;
 }

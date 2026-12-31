@@ -53,8 +53,9 @@ std::array<int, 3> transformAboutPivot(int x, int y, int z, const std::array<int
 // The `zero` corner placeTemplate wants for a piece whose template is turned about `pivot`: turning about the pivot is
 // turning about the corner and moving the corner by (pivot - rotation(pivot)).
 std::array<int, 3> zeroForPivot(int x, int y, int z, const std::array<int, 3>& pivot, int rotation) {
+    // StructureTemplate.transform leaves y alone, so the pivot's y does not move the piece: the corner's y stays at y.
     const std::array<int, 3> turned = transformAboutPivot(pivot[0], 0, pivot[2], {0, 0, 0}, rotation);
-    return {x + pivot[0] - turned[0], y + pivot[1] - turned[1], z + pivot[2] - turned[2]};
+    return {x + pivot[0] - turned[0], y, z + pivot[2] - turned[2]};
 }
 
 // StructureTemplate.getBoundingBox(pos, rotation, pivot, Mirror.NONE): the box a piece covers.
@@ -495,7 +496,6 @@ void Structures::iglooPieces(Placer& at) const {
     // column by construction, so one shift serves them all.
     const std::array<int, 3> ref = transformAboutPivot(3 - top.offset[0], 0, -top.offset[2], top.pivot, rotation);
     const int shift = worldSurfaceAt(baseX + ref[0], baseZ + ref[2]) - 90 - 1;
-    std::vector<std::pair<std::array<int, 3>, Block>> topPlaced;
     for (const Part& part : parts) {
         TemplatePiece piece;
         piece.name = part.name;
@@ -504,22 +504,29 @@ void Structures::iglooPieces(Placer& at) const {
         piece.x = baseX + part.offset[0];
         piece.y = 90 + part.offset[1] - part.below + shift;
         piece.z = baseZ + part.offset[2];
-        if (part.name == top.name) topPlaced = stampPiece(at, piece);
-        else (void)stampPiece(at, piece);
+        (void)stampPiece(at, piece);
     }
-    // IglooPiece.postProcess: a snow block under the middle of the igloo's floor, unless the template left that place empty
-    // or put a ladder there.
-    const int snowX = baseX + top.offset[0] + ref[0];
-    const int snowY = 90 + shift - 1;
-    const int snowZ = baseZ + top.offset[2] + ref[2];
-    for (const auto& [pos, state] : topPlaced) {
-        if (pos[0] == snowX && pos[1] == snowY && pos[2] == snowZ) {
-            if (registry_.type(state).name == "ladder" || registry_.isAir(state)) return;
-            break;
+    // IglooPiece.postProcess: the top piece puts a snow block at templatePosition + transform((3, 0, 5)) unless the block
+    // below that position is air or a ladder (the lid of the hidden ladder shaft). The reference position is the pivot (3,5)
+    // of the template, so it stays put through every rotation; the block itself is at the shifted templatePosition y.
+    const std::array<int, 3> snowRel = transformAboutPivot(3, 0, 5, top.pivot, rotation);
+    const int snowX = baseX + snowRel[0];
+    const int snowY = 90 + shift;
+    const int snowZ = baseZ + snowRel[2];
+    const int snowCx = snowX - at.chunkX * 16, snowCz = snowZ - at.chunkZ * 16;
+    if (snowCx >= 0 && snowCx < 16 && snowCz >= 0 && snowCz < 16 && snowY >= kMinY && snowY < kMaxY) {
+        // The pieces below the top have already been stamped into at.edits: read the block under the snow from those edits
+        // first (a ladder from a middle piece sits there in an igloo with a laboratory), then from the chunk itself.
+        Block below = at.chunk.at(snowCx, snowY - 1, snowCz);
+        for (const Edit& edit : at.edits) {
+            if (edit.y == snowY - 1 && edit.x == snowCx && edit.z == snowCz) below = edit.block;
+        }
+        const std::string& belowName = registry_.type(below).name;
+        if (!registry_.isAir(below) && belowName != "ladder") {
+            const Block snow = registry_.parse("snow_block").value_or(Block::Air);
+            if (!registry_.isAir(snow)) at.put(snowX - at.ox, snowY, snowZ - at.oz, snow);
         }
     }
-    const Block snow = registry_.parse("snow_block").value_or(Block::Air);
-    if (!registry_.isAir(snow)) at.put(snowX - at.ox, snowY, snowZ - at.oz, snow);
 }
 
 // RuinedPortalStructure + RuinedPortalPiece: one of the game's thirteen portal templates, mirrored half the time and turned,

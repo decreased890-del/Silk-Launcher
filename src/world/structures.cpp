@@ -95,11 +95,11 @@ Structures::Structures(std::filesystem::path dataRoot, const worldgen::Overworld
     const Entry overworld[] = {
         {"desert_pyramid", "desert_pyramids", kSurface, 16},
         {"igloo", "igloos", kSurface, 8},
-        {"village_plains", "villages", kSurface, 96},
-        {"village_desert", "villages", kSurface, 96},
-        {"village_savanna", "villages", kSurface, 96},
-        {"village_snowy", "villages", kSurface, 96},
-        {"village_taiga", "villages", kSurface, 96},
+        {"village_plains", "villages", kJigsaw, 96},
+        {"village_desert", "villages", kJigsaw, 96},
+        {"village_savanna", "villages", kJigsaw, 96},
+        {"village_snowy", "villages", kJigsaw, 96},
+        {"village_taiga", "villages", kJigsaw, 96},
         {"swamp_hut", "swamp_huts", kSurface, 8},
         {"ruined_portal", "ruined_portals", kPortal, 32},
         {"ruined_portal_desert", "ruined_portals", kPortal, 32},
@@ -149,7 +149,6 @@ Structures::Structures(std::filesystem::path dataRoot, const worldgen::Overworld
         return std::function<void(const Structures&, const Kind&, Placer&)>([name](const Structures& self, const Kind& kind, Placer& at) {
             if (name == "desert_pyramid") return self.pyramid(at);
             if (name == "igloo") return self.iglooPieces(at);
-            if (name.rfind("village_", 0) == 0) return self.village(at, name);
             if (name == "swamp_hut") return self.swampHut(at);
             if (name == "mansion") return self.mansion(at);
             if (name == "jungle_pyramid") return self.junglePyramid(at);
@@ -160,7 +159,7 @@ Structures::Structures(std::filesystem::path dataRoot, const worldgen::Overworld
             if (name.rfind("ocean_ruin", 0) == 0) return self.oceanRuinPieces(at, kind.oceanRuinWarm, kind.largeProbability, kind.clusterProbability);
             if (name.rfind("ruined_portal", 0) == 0) return self.ruinedPortalPieces(at, kind);
             if (name == "buried_treasure") return self.buriedTreasure(at);
-            if (name == "trial_chambers" || name == "ancient_city" || name == "pillager_outpost" || name == "bastion_remnant") return (void)self.dataJigsaw(at, name);
+            if (name.rfind("village_", 0) == 0 || name == "trial_chambers" || name == "ancient_city" || name == "pillager_outpost" || name == "bastion_remnant") return (void)self.dataJigsaw(at, name);
             if (name == "nether_fossil") return self.netherFossilPieces(at, kind);
             if (name == "fortress") return self.fortress(at);
             if (name == "end_city") return self.endCity(at);
@@ -661,7 +660,7 @@ std::shared_ptr<const worldgen::Beardifier> Structures::beardFor(int chunkX, int
                     return x1 >= chunkMinX - 12 && x0 <= chunkMinX + 15 + 12 && z1 >= chunkMinZ - 12 && z0 <= chunkMinZ + 15 + 12;
                 };
                 for (const worldgen::PlacedPiece& piece : layout->pieces) {
-                    if (!close(piece.x0, piece.z0, piece.x1, piece.z1)) continue;
+                    if (!piece.rigid || !close(piece.x0, piece.z0, piece.x1, piece.z1)) continue;
                     pieces.push_back(worldgen::BeardPiece{piece.x0, piece.y0, piece.z0, piece.x1, piece.y1, piece.z1, jigsawKind->jigsaw.terrainAdjustment, piece.groundDelta});
                 }
                 for (const worldgen::PlacedJunction& junction : layout->junctions) {
