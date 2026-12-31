@@ -64,7 +64,8 @@ void NetherCarver::carveEllipsoid(Context& c, double x, double y, double z, doub
     const int midX = c.minX + 8, midZ = c.minZ + 8;
     if (std::abs(x - midX) > 16.0 + hr * 2.0 || std::abs(z - midZ) > 16.0 + hr * 2.0) return;
     const int x0 = std::max(javaFloor(x - hr) - c.minX - 1, 0), x1 = std::min(javaFloor(x + hr) - c.minX, 15);
-    const int y0 = std::max(javaFloor(y - vr) - 1, 0), y1 = std::min(javaFloor(y + vr) + 1, kMaxY);
+    // (never the floor's own layer, nor the top 7 under the roof: CarvingMask's range, as the Overworld's carvers have it)
+    const int y0 = std::max(javaFloor(y - vr) - 1, 1), y1 = std::min(javaFloor(y + vr) + 1, kMaxY - 7);
     const int z0 = std::max(javaFloor(z - hr) - c.minZ - 1, 0), z1 = std::min(javaFloor(z + hr) - c.minZ, 15);
     for (int lx = x0; lx <= x1; ++lx) {
         const double dx = (c.minX + lx + 0.5 - x) / hr;
