@@ -1306,8 +1306,6 @@ private:
     // The y of the highest block of a column that is not air (kMinY - 1 for a column of nothing, or one that is not loaded): where a bolt comes
     // down, and the ground a strike sets fire to.
     [[nodiscard]] int weatherTopAt(int x, int z) const;
-    // The rain's own sound (the game loops weather.rain; this plays it again every couple of seconds, and weather.rain.above under cover).
-    void tickWeatherSound();
     void pumpRemote();
     // What is sent to the server each tick. A rider (`riding`) sends how it looks round and nothing of its position; one who steers a boat also sends the boat's place.
     void sendRemoteTick(const PlayerInput& input, bool riding = false, const BoatBody* steered = nullptr);
@@ -1667,7 +1665,7 @@ private:
     bool timeFrozen_ = false;  // --time
     // The weather (world/weather.hpp): the cycle the world keeps, the rain and thunder it is easing towards, and the flash of the last bolt. Saved with the world.
     weather::Weather weather_;
-    int weatherSoundTicks_ = 0;   // ticks to the next rain sound (the game loops one; this plays it again every couple of seconds)
+    int rainSoundTime_ = 0;   // ticks of drops since the rain was last heard (ClientLevel.rainSoundTime)
     int lightningTestTicks_ = 0;  // FALCON_TEST_LIGHTNING: counts to the next bolt a test run strikes near the player
     // ---- what the commands keep (game_commands.cpp) ----
     std::set<std::string> tags_;                 // /tag: the tags on the player (the game's scoreboard tags; not saved yet)

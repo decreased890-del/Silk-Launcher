@@ -76,7 +76,6 @@ void GameSession::tickWeather() {
             strikeLightning(at[0], at[1], at[2]);
         }
     }
-    tickWeatherSound();
     tickRainSplashes();
     // Iris wetness smoothing (slower drying than wetting, matching wetnessHalfLife).
     smoothedWetness_ += (weather_.rainLevel - smoothedWetness_) * (weather_.rainLevel > smoothedWetness_ ? 0.008f : 0.002f);
@@ -89,11 +88,13 @@ void GameSession::tickWeather() {
     }
 }
 
-// WeatherEffectRenderer.tickRainParticles: drops splash on whatever the rain reaches within ten blocks, and steam off what is hot.
+// ClientLevel.tickWeatherEffects: drops splash on whatever the rain reaches within ten blocks, steam comes off what is hot, and the rain is heard from
+// where one of them landed. A short sound is started every few ticks and they overlap, so the rain never breaks off.
 void GameSession::tickRainSplashes() {
     const float level = weather_.rainLevel;
     if (level <= 0.05f) return;
     const int px = static_cast<int>(std::floor(player_.x)), py = static_cast<int>(std::floor(player_.y)), pz = static_cast<int>(std::floor(player_.z));
+    std::optional<std::array<int, 3>> heard;  // the last place a drop landed
     for (int i = static_cast<int>(100.0f * level * level); i > 0; --i) {
         const int x = px + randomInt(21) - 10, z = pz + randomInt(21) - 10;
         const int y = weatherTopAt(x, z);
@@ -103,20 +104,14 @@ void GameSession::tickRainSplashes() {
         const bool hot = name == "lava" || name == "magma_block" || (name.ends_with("campfire") && registry_->get(block, "lit") == "true");
         const double top = y + (name == "water" ? 0.9 : hot ? 0.6 : 1.0);
         particles_.spawnNamed(hot ? "smoke" : "rain", x + randomFloat(), top, z + randomFloat(), 0.0, 0.0, 0.0);
+        heard = std::array<int, 3>{x, y + 1, z};
     }
-}
-
-void GameSession::tickWeatherSound() {
-    if (weatherSoundTicks_ > 0) {
-        --weatherSoundTicks_;
-        return;
-    }
-    weatherSoundTicks_ = 40;  // (the game's weather handler holds one looping sound; this plays it again every two seconds)
-    if (weather_.rainLevel <= 0.05f) return;
-    const int x = static_cast<int>(std::floor(player_.x)), y = static_cast<int>(std::floor(player_.y)), z = static_cast<int>(std::floor(player_.z));
-    if (precipitationAt(x, y, z) == weather::Precipitation::None) return;  // (a desert is quiet, however hard it rains elsewhere)
-    // weather.rain where the drops reach the player, weather.rain.above under a roof over their head (the muffled one).
-    playWorldSound(rainsAt(x, y + 1, z) ? "weather.rain" : "weather.rain.above", SoundSource::Weather, 0.6f * weather_.rainLevel, 1.0f);
+    if (!heard || randomInt(3) >= rainSoundTime_++) return;
+    rainSoundTime_ = 0;
+    const std::array<double, 3> at = {(*heard)[0] + 0.5, (*heard)[1] + 0.5, (*heard)[2] + 0.5};
+    // Under a roof with the rain falling on it from above: the muffled one.
+    if ((*heard)[1] > py + 1 && weatherTopAt(px, pz) > py) playWorldSound("weather.rain.above", SoundSource::Weather, 0.1f, 0.5f, &at);
+    else playWorldSound("weather.rain", SoundSource::Weather, 0.2f, 1.0f, &at);
 }
 
 void GameSession::applyWeatherCommand(const std::string& kind, int durationTicks) {

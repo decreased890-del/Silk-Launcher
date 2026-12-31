@@ -308,7 +308,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         if (ready_ && !remote_) tickTime();
         if (ready_ && remote_) tickRemoteTime();
         if (ready_ && !remote_) tickWeather();
-        if (ready_ && remote_) tickWeatherSound();  // (the rain of a server is the server's to start; the sound the client keeps looping is its own)
+        if (ready_ && remote_) tickRainSplashes();  // (the rain of a server is the server's to start and stop; its splashes and its sound are the client's)
         if (ready_ && !remote_) tickMobs();
         if (ridingMobId_ >= 0) seatOnMob();
         if (horseMenuMobId_ >= 0) tickHorseMenu();
