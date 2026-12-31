@@ -1434,22 +1434,27 @@ void emit(Context& context, const Modifier& modifier, Pos pos, std::vector<Pos>&
             bool placedSomething = true;
             for (int layer = 0; placedSomething; ++layer) {
                 placedSomething = false;
-                const int count = modifier.count.sample(context.random);
-                for (int i = 0; i < count; ++i) {
+                // CountOnEveryLayerPlacement.isEmpty: air, water or lava, so a floor is looked for under a fluid too.
+                const auto empty = [&](Block b) {
+                    if (context.registry.isAir(b)) return true;
+                    const std::string& name = context.registry.type(b).name;
+                    return name == "water" || name == "lava";
+                };
+                for (int i = 0; i < modifier.count.sample(context.random); ++i) {  // (sampled at every turn, as the game's loop does)
                     const int x = context.random.nextInt(16) + pos.x;
                     const int z = context.random.nextInt(16) + pos.z;
                     const int start = context.world.height(FeatureWorld::MotionBlocking, x, z);
                     // CountOnEveryLayerPlacement.findOnGroundYPosition
-                    int state = context.world.get(x, start, z) == Block::Air ? 0 : 1;  // (0 = empty)
+                    bool stateEmpty = empty(context.world.get(x, start, z));
                     int belowY = start;
                     int ground = -1;
                     int found = 0;
                     bool hit = false;
-                    for (int y = start; y >= kMinY + 1; --y) {
+                    for (int y = start; y >= context.bounds.minY + 1; --y) {
                         belowY = y - 1;
                         const Block below = context.world.get(x, belowY, z);
-                        const bool belowEmpty = context.registry.isAir(below);
-                        if (!belowEmpty && state == 0 && context.registry.type(below).name != "bedrock") {
+                        const bool belowEmpty = empty(below);
+                        if (!belowEmpty && stateEmpty && context.registry.type(below).name != "bedrock") {
                             if (found == layer) {
                                 ground = belowY + 1;
                                 hit = true;
@@ -1457,7 +1462,7 @@ void emit(Context& context, const Modifier& modifier, Pos pos, std::vector<Pos>&
                             }
                             ++found;
                         }
-                        state = belowEmpty ? 0 : 1;
+                        stateEmpty = belowEmpty;
                     }
                     if (hit) {
                         out.push_back({x, ground, z});
