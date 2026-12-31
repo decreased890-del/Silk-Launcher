@@ -340,7 +340,10 @@ void MinecartBody::tick(const Level& level, const RailSignal& powered, bool ridd
         dirZ = -dirZ;
     }
     double speed = std::min(2.0, std::hypot(vx, vz));
-    if (onPoweredRail && !poweredRailLit) speed = speed < 0.03 ? 0.0 : speed * 0.5;  // a powered rail with no power brakes
+    if (onPoweredRail && !poweredRailLit) {
+        // A powered rail with no power holds a cart on its slope (it does not roll back down) and brakes one on flat ground.
+        speed = railShapeAscends(railShape) ? 0.0 : speed < 0.03 ? 0.0 : speed * 0.5;
+    }
     // And the cart is put on the line between the rail's two ends.
     const double x0 = rx + 0.5 + exits.ax * 0.5, z0 = rz + 0.5 + exits.az * 0.5;
     const double lineX = (exits.bx - exits.ax) * 0.5, lineZ = (exits.bz - exits.az) * 0.5;
@@ -369,11 +372,42 @@ void MinecartBody::tick(const Level& level, const RailSignal& powered, bool ridd
     vz = speed * dirZ;
     move(level);
     onGround = true;  // (the rail holds it up, whether or not the move was stopped by a wall)
-    // Past an end of this rail, it goes on the way that end faces.
+    // Past an end of this rail, it goes on the way that end faces and is put on the line of the rail it has entered.
     if (const int nx = mthFloor(x), nz = mthFloor(z); (nx != rx || nz != rz) && speed > 0.0 && !horizontalCollision) {
         const double step = std::hypot(vx, vz);
-        vx = step * (nx - rx);
-        vz = step * (nz - rz);
+        const double moveX = static_cast<double>(nx - rx), moveZ = static_cast<double>(nz - rz);
+        std::optional<RailShape> nextShape;
+        for (const int dy : {0, 1, -1}) {
+            nextShape = railShapeOf(registry, level.block(nx, ry + dy, nz));
+            if (nextShape) break;
+        }
+        if (nextShape) {
+            const RailExits& next = kExits[static_cast<int>(*nextShape)];
+            const double x0 = nx + 0.5 + next.ax * 0.5, z0 = nz + 0.5 + next.az * 0.5;
+            const double lineX = (next.bx - next.ax) * 0.5, lineZ = (next.bz - next.az) * 0.5;
+            if (lineX == 0.0) {
+                x = nx + 0.5;
+            } else if (lineZ == 0.0) {
+                z = nz + 0.5;
+            } else {
+                const double t = ((x - x0) * lineX + (z - z0) * lineZ) / (lineX * lineX + lineZ * lineZ);
+                x = x0 + lineX * t;
+                z = z0 + lineZ * t;
+            }
+            double dirX = next.bx - next.ax, dirZ = next.bz - next.az;
+            const double length = std::hypot(dirX, dirZ);
+            dirX /= length;
+            dirZ /= length;
+            if (moveX * dirX + moveZ * dirZ < 0.0) {
+                dirX = -dirX;
+                dirZ = -dirZ;
+            }
+            vx = step * dirX;
+            vz = step * dirZ;
+        } else {
+            vx = step * moveX;
+            vz = step * moveZ;
+        }
     }
 
     // How high the rail stands under the cart: a flat rail a sixteenth up, a slope by how far along the ramp it has come.

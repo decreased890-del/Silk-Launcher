@@ -1,11 +1,14 @@
 // The Overworld's small one-off features that had no file yet: the hanging vines of the caves and the swamps (VinesFeature),
-// the blue ice under a frozen ocean (BlueIceFeature) and the ice spikes of the ice spikes biome (SpikeFeature). Each is
-// ported from 26.3's own class, draws included: the draws are part of the pass's stream even when nothing is placed.
+// the blue ice under a frozen ocean (BlueIceFeature), the ice spikes of the ice spikes biome (SpikeFeature), the magma
+// under a seafloor, the fallen trees, and the Void biome's start platform. Each is ported from 26.3's own class, draws
+// included: the draws are part of the pass's stream even when nothing is placed.
 
 #include "feature_kinds_internal.hpp"
 
 #include "falcon/world/block_tags.hpp"
 
+#include <algorithm>
+#include <cstdlib>
 #include <string>
 
 namespace falcon {
@@ -250,6 +253,28 @@ bool placeFallenTree(Context& context, const nlohmann::json& config, int x, int 
         fallen.logs.push_back({px, sy, pz});
     }
     decorate("log_decorators", fallen);
+    return true;
+}
+
+// VoidStartPlatformFeature (void_start_platform): the Void biome's 33 x 33 start platform at y = originY + 3,
+// centred on (8, 8): cobblestone at the centre and stone everywhere else. Only chunk origins within one chunk of
+// (0, 0) place anything; each writes just the slice inside its own chunk, so the nine chunks together make the square.
+bool placeVoidStartPlatform(Context& context, int x, int y, int z) {
+    const auto chunkCoord = [](int value) { return value >= 0 ? value / 16 : -((-value + 15) / 16); };
+    const auto chebyshev = [](int ax, int az, int bx, int bz) { return std::max(std::abs(ax - bx), std::abs(az - bz)); };
+    const int chunkX = chunkCoord(x), chunkZ = chunkCoord(z);
+    if (chebyshev(chunkX, chunkZ, 0, 0) > 1) return true;  // (the feature counts as placed: it simply writes nothing)
+    const Block stone = named(context, "stone");
+    const Block cobblestone = named(context, "cobblestone");
+    if (stone == Block::Air || cobblestone == Block::Air) return false;
+    const int startX = chunkX * 16, startZ = chunkZ * 16;
+    const int platformY = y + 3;
+    for (int pz = startZ; pz <= startZ + 15; ++pz) {
+        for (int px = startX; px <= startX + 15; ++px) {
+            if (chebyshev(8, 8, px, pz) > 16) continue;
+            context.world.set(px, platformY, pz, px == 8 && pz == 8 ? cobblestone : stone);
+        }
+    }
     return true;
 }
 

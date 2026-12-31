@@ -1643,6 +1643,7 @@ bool configuredTypeSupported(const std::string& type) {
         // The small one-off Overworld features (feature_extra.cpp): the vines of the caves and the swamps, the blue ice of
         // a frozen ocean's floor, the ice spike of the ice spikes biome, the magma under a seafloor and the fallen trees.
         "minecraft:vines", "minecraft:blue_ice", "minecraft:spike", "minecraft:underwater_magma", "minecraft:fallen_tree",
+        "minecraft:void_start_platform",
         // The features made of the game's own structure templates (feature_structure.cpp): the fossils of the Overworld's
         // stone and the desert well.
         "minecraft:fossil", "minecraft:template"};

@@ -116,6 +116,8 @@ bool placeBlueIce(Context& context, int x, int y, int z);
 bool placeIceSpike(Context& context, const nlohmann::json& config, int x, int y, int z);
 bool placeUnderwaterMagma(Context& context, const nlohmann::json& config, int x, int y, int z);
 bool placeFallenTree(Context& context, const nlohmann::json& config, int x, int y, int z);
+// feature_extra.cpp: the Void biome's start platform (the one feature the_void places).
+bool placeVoidStartPlatform(Context& context, int x, int y, int z);
 // feature_structure.cpp: the features that are the game's own structure templates (the fossils, the desert well through
 // the `template` feature type).
 bool placeFossil(Context& context, const nlohmann::json& config, int x, int y, int z);
