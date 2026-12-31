@@ -2194,7 +2194,23 @@ bool GameSession::grantAdvancement(const std::string& id) {
     if (gameRuleOn("show_advancement_messages")) {
         const std::string slash = id.find('/') == std::string::npos ? id : id.substr(0, id.find('/')) + "." + id.substr(id.find('/') + 1);
         const std::string title = services_.language.get("advancements." + slash + ".title");
-        addChatMessage(fill(services_.language.get("chat.type.advancement.task"), {services_.playerName, "[" + title + "]"}));
+        const int index = advancementTree_ ? advancementTree_->indexOf(id) : -1;
+        const std::string frame = index >= 0 ? advancementTree_->all()[static_cast<std::size_t>(index)].frame : std::string("task");
+        // PlayerAdvancements' announcement: "[Title]" in the frame's colour (AdvancementType.getChatColor), and pointing at it shows the title
+        // and what was done for it (Advancement.decorateName).
+        const char* colour = frame == "challenge" ? "dark_purple" : "green";
+        const nlohmann::json name = {{"text", "[" + title + "]"},
+                                     {"color", colour},
+                                     {"hoverEvent", {{"action", "show_text"}, {"value", {{"text", title + "\n" + services_.language.get("advancements." + slash + ".description")}, {"color", colour}}}}}};
+        std::string pattern = services_.language.get("chat.type.advancement." + frame);  // "%s has made the advancement %s"
+        nlohmann::json parts = nlohmann::json::array();
+        const std::size_t first = pattern.find("%s"), second = first == std::string::npos ? first : pattern.find("%s", first + 2);
+        if (second != std::string::npos && chatFont_ != nullptr) {
+            parts = {pattern.substr(0, first), services_.playerName, pattern.substr(first + 2, second - first - 2), name, pattern.substr(second + 2)};
+            chat_.addMessageJson(nlohmann::json{{"text", ""}, {"extra", parts}}.dump(), *chatFont_, services_.options);
+        } else {
+            addChatMessage(fill(pattern, {services_.playerName, "[" + title + "]"}));
+        }
     }
     return true;
 }
