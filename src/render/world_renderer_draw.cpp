@@ -1,4 +1,5 @@
 #include "falcon/gfx/gfx_backend.hpp"
+#include "falcon/render/hand_renderer.hpp"
 #include "falcon/render/world_renderer.hpp"
 #include "falcon/gfx/iris_pipeline.hpp"
 #include "falcon/jvm/vm.hpp"
@@ -1847,25 +1848,93 @@ void meshToStream(const Matrix4f& model, const MeshVertex* vertices, std::size_t
         out.push_back(point);
     }
 }
+
+// The same stream for a model drawn with a block-entity sheet: its UVs are the native picture's 0..1
+// coordinates and its picture is a plain 2D texture, not a layer of the block atlas. MeshVertex keeps no
+// normal, so each quad's normal is taken from its transformed corners.
+void sheetToStream(const Matrix4f& model, const MeshVertex* vertices, std::size_t count, float alpha, std::vector<IrisCloudVertex>& out) {
+    out.reserve(out.size() + count);
+    const float* m = model.m.data();
+    const auto place = [&](const MeshVertex& v) {
+        const float x = static_cast<float>(v.x) * (1.0f / kMeshScale), y = static_cast<float>(v.y) * (1.0f / kMeshScale), z = static_cast<float>(v.z) * (1.0f / kMeshScale);
+        return std::array<float, 3>{m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]};
+    };
+    for (std::size_t base = 0; base < count; base += 4) {
+        const std::size_t n = std::min<std::size_t>(4, count - base);
+        std::array<std::array<float, 3>, 4> pos{};
+        for (std::size_t i = 0; i < n; ++i) pos[i] = place(vertices[base + i]);
+        std::array<float, 3> normal{0.0f, 1.0f, 0.0f};
+        if (n >= 3) {
+            const auto crossOf = [&](const std::array<float, 3>& b, const std::array<float, 3>& c) {
+                const float ax = b[0] - pos[0][0], ay = b[1] - pos[0][1], az = b[2] - pos[0][2];
+                const float bx = c[0] - pos[0][0], by = c[1] - pos[0][1], bz = c[2] - pos[0][2];
+                return std::array<float, 3>{ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx};
+            };
+            std::array<float, 3> c = crossOf(pos[1], pos[2]);
+            float len = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
+            if (len < 1e-12f) {
+                c = crossOf(pos[1], pos[3]);
+                len = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
+            }
+            if (len > 1e-12f) normal = {c[0] / len, c[1] / len, c[2] / len};
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+            const MeshVertex& v = vertices[base + i];
+            IrisCloudVertex point{};
+            point.position[0] = pos[i][0];
+            point.position[1] = pos[i][1];
+            point.position[2] = pos[i][2];
+            point.uv[0] = static_cast<float>(v.u) * (1.0f / kMeshScale);
+            point.uv[1] = static_cast<float>(v.v) * (1.0f / kMeshScale);
+            for (int k = 0; k < 3; ++k) point.normal[k] = normal[static_cast<std::size_t>(k)];
+            const float shade = static_cast<float>(v.shade) * (1.0f / 255.0f);
+            point.color[0] = static_cast<float>(v.r) * (1.0f / 255.0f) * shade;
+            point.color[1] = static_cast<float>(v.g) * (1.0f / 255.0f) * shade;
+            point.color[2] = static_cast<float>(v.b) * (1.0f / 255.0f) * shade;
+            point.color[3] = alpha;
+            point.light[0] = static_cast<float>(v.block & 15) * (1.0f / 15.0f);
+            point.light[1] = static_cast<float>(v.sky & 15) * (1.0f / 15.0f);
+            out.push_back(point);
+        }
+    }
+}
 }  // namespace
 
 void WorldRenderer::drawHeld(const Matrix4f& mvp, const Matrix4f& model, IrisObject packKind, const std::vector<MeshVertex>& vertices,
-                             const std::array<float, 3>& fogColor, const std::array<float, 2>& fogRange, const std::array<float, 2>& envFog, const TextureArray2D* texture) {
+                             const std::array<float, 3>& fogColor, const std::array<float, 2>& fogRange, const std::array<float, 2>& envFog, const TextureArray2D* texture,
+                             const EntitySheet* sheet) {
     const std::size_t quads = std::min(vertices.size() / 4, kMaxQuadsPerSection);
     if (quads == 0) return;
     // A pack that draws this kind of geometry itself is handed the model in its own vertex stream:
     // camera-relative, with the atlas coordinates, the tint and the light of the vertices.
     if (packKind != IrisObject::Basic && iris_ != nullptr && iris_->objectActive(packKind)) {
         std::vector<IrisCloudVertex> stream;
-        meshToStream(model, vertices.data(), quads * 4, 1.0f, stream, iris_);
+        if (sheet != nullptr) sheetToStream(model, vertices.data(), quads * 4, 1.0f, stream);
+        else meshToStream(model, vertices.data(), quads * 4, 1.0f, stream, iris_);
         std::vector<IrisCloudVertex> triangles;
         triangles.reserve(quads * 6);
         for (std::size_t q = 0; q < quads; ++q) {
             for (const std::size_t corner : {0u, 1u, 2u, 0u, 2u, 3u}) triangles.push_back(stream[q * 4 + corner]);
         }
         // (the block atlas is what the pack's `texture` is for these: the model's own layer and uv are
-        // already turned into atlas coordinates in meshToStream)
-        if (iris_->drawObjects(packKind, 0, triangles.data(), triangles.size())) return;
+        // already turned into atlas coordinates in meshToStream; an entity sheet brings its own 2D picture)
+        const gl::GLuint picture = sheet != nullptr ? sheet->image.id() : 0;
+        if (iris_->drawObjects(packKind, picture, triangles.data(), triangles.size())) return;
+    }
+    // The world's array sampler has one square layer per picture; an entity sheet's native picture is padded at the
+    // top-left of its layer, so its UVs are shrunk to the part that holds the picture.
+    std::vector<MeshVertex> scaled;
+    const std::vector<MeshVertex>* source = &vertices;
+    if (sheet != nullptr) {
+        scaled.assign(vertices.begin(), vertices.begin() + static_cast<std::ptrdiff_t>(quads * 4));
+        const float us = static_cast<float>(sheet->width) / static_cast<float>(sheet->array.size());
+        const float vs = static_cast<float>(sheet->height) / static_cast<float>(sheet->array.size());
+        for (MeshVertex& v : scaled) {
+            v.u = static_cast<std::int16_t>(std::lround(static_cast<float>(v.u) * us));
+            v.v = static_cast<std::int16_t>(std::lround(static_cast<float>(v.v) * vs));
+            v.layer = 0;
+        }
+        source = &scaled;
     }
     if (heldVao_ == 0) {
         gl::GenVertexArrays(1, &heldVao_);
@@ -1888,7 +1957,8 @@ gl::UniformMatrix4fv(uni_.viewProj, 1, 0, mvp.m.data());
     gl::Uniform1f(uni_.gamma, brightness_);
     gl::Uniform1f(uni_.alphaCut, 0.1f);
     gl::Uniform1f(uni_.fade, 1.0f);
-    if (texture) texture->bind(0);
+    if (sheet != nullptr) sheet->array.bind(0);
+    else if (texture) texture->bind(0);
     else models_.bindTextures(0);
     gl::Uniform1i(uni_.tex, 0);
     gl::Uniform1i(uni_.heldLight, 1);      // (the sampler must not share unit 0 with the block textures, used or not)
@@ -1902,7 +1972,7 @@ gl::Uniform1i(uni_.lightmap, 2);
     gl::Uniform1f(uni_.instanced, 0.0f);
     // The array sampler clamps the pack's atlas index to layer zero for a single-layer entity sheet.
 
-    gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(quads * 4 * sizeof(MeshVertex)), vertices.data(), gl::STREAM_DRAW);
+    gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(quads * 4 * sizeof(MeshVertex)), source->data(), gl::STREAM_DRAW);
     gl::DrawElements(gl::TRIANGLES, static_cast<gl::GLsizei>(quads * 6), gl::UNSIGNED_INT, nullptr);
     gl::BindVertexArray(0);
 }

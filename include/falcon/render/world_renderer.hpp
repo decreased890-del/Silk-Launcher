@@ -42,6 +42,7 @@ struct WorldSubmit;
 
 class ProtoWindow;  // world/proto_window.hpp: the chunk pipeline that finishes a chunk with its neighbours' decoration
 class Features;     // world/features.hpp: the placed features the window runs
+struct EntitySheet; // render/hand_renderer.hpp: a block-entity picture (native 2D and padded array)
 
 // Where the player's eyes are and what they look at.
 struct Camera {
@@ -146,6 +147,10 @@ public:
     void enterDimension(DimensionWorld world);
     [[nodiscard]] Level& level() { return level_; }
     [[nodiscard]] const Level& level() const { return level_; }
+    // A number that is new every time a chunk is loaded at this place (0 while no chunk is loaded there), and the stamp of the
+    // edits made to it. Block-entity renderers cache what they found in a chunk and rescan it when either changes.
+    [[nodiscard]] std::uint64_t chunkIdentity(ChunkPos pos) const;
+    [[nodiscard]] std::uint32_t chunkEditStamp(ChunkPos pos) const;
     [[nodiscard]] const TerrainGenerator& generator() const { return generator_; }
     // Where a new player stands, and the height of the ground in a column, from whichever generator makes the chunks.
     [[nodiscard]] TerrainGenerator::Spawn findSpawn() const;
@@ -183,6 +188,10 @@ public:
     void setSky(const daycycle::Sky& sky) { skyState_ = sky; }
     // The level's game time in ticks (GlobalSettingsUniform: GameTime = (ticks % 24000) / 24000): scrolls the End portal's starfield.
     void setGameTime(double ticks);
+    // The level's total game time in ticks (Level.getGameTime), not wrapped to a day: block-entity animations
+    // (banners waving, conduits, wind) run on it. Set every frame.
+    void setLevelGameTime(double ticks) { levelGameTime_ = ticks; }
+    [[nodiscard]] double levelGameTime() const { return levelGameTime_; }
     // Which parts of the sky are drawn (the Sky page of Video Settings). With the sky off nothing above the horizon is drawn at all, and the world is drawn over the clear
     // colour. The sun and the moon are two pictures in one texture that the sky samples: turning one off rebuilds that texture without it, so the sky's shader (and its Vulkan
     // twin) is the same either way. Call whenever an option changes; a call with the same values does nothing.
@@ -284,7 +293,8 @@ public:
     // (the hand of a first-person view is at the camera, where the fog never reaches it anyway).
     void drawHeld(const Matrix4f& mvp, const Matrix4f& model, IrisObject packKind, const std::vector<MeshVertex>& vertices,
                   const std::array<float, 3>& fogColor = {0.0f, 0.0f, 0.0f}, const std::array<float, 2>& fogRange = {1.0e9f, 2.0e9f},
-                  const std::array<float, 2>& envFog = {1.0e9f, 2.0e9f}, const TextureArray2D* texture = nullptr);
+                  const std::array<float, 2>& envFog = {1.0e9f, 2.0e9f}, const TextureArray2D* texture = nullptr,
+                  const EntitySheet* sheet = nullptr);
     // The quads with a picture on them (the clouds, the rain, a mob's shadow), for something else that draws into the world with its own matrix: a
     // text display pushes the font's glyph quads through it, one billboard at a time (begin, the quads, end).
     [[nodiscard]] SpriteRenderer& sprites() { return sprites_; }
@@ -528,6 +538,7 @@ private:
     Texture2D endSky_;        // environment/end_sky.png and entity/end_portal/end_portal.png: the End portals' starfield
     Texture2D endPortal_;
     float endPortalTime_ = 0.0f;  // GameTime, 0..1
+    double levelGameTime_ = 0.0;  // total game time in ticks, for block-entity animations
     int endPortalLayer_ = -1, endGatewayLayer_ = -1;  // the atlas layers the starfield is painted on (-1: the atlas stand-in)
     bool skyVisible_ = true, skyStarsOn_ = true;
     gl::GLint crackViewProj_ = -1, crackTex_ = -1;
@@ -666,6 +677,8 @@ private:
     std::unordered_set<ChunkPos, ChunkPosHash> lightRequested_;                // light job asked for, not applied yet
     std::unordered_map<ChunkPos, std::uint32_t, ChunkPosHash> lightStamps_;     // latest light request of each chunk
     std::unordered_map<ChunkPos, std::uint32_t, ChunkPosHash> editStamps_;
+    std::unordered_map<ChunkPos, std::uint64_t, ChunkPosHash> chunkIds_;
+    std::uint64_t nextChunkId_ = 1;
     int batchDepth_ = 0;
     std::unordered_map<SectionKey, int, SectionKeyHash> editRemesh_;  // sections whose remesh after a batch is with a worker, and how many times it came back stale
     struct RemoteEvent {
