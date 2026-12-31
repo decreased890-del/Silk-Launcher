@@ -426,7 +426,10 @@ Result<bool> installWebView2Runtime(HttpClient& http) {
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
     std::wstring command = L"\"" + installer.wstring() + L"\" /silent /install";
-    if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+    const UINT previousErrorMode = SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    const BOOL installerStarted = CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    SetErrorMode(previousErrorMode);
+    if (!installerStarted) {
         fs::remove(installer, ec);
         return R::fail("install", "Could not start the WebView2 installer.");
     }
