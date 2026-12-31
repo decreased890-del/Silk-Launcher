@@ -755,7 +755,7 @@ void RemoteContainerScreen::drawBook(GuiGraphics& g, int mouseX, int mouseY) {
         // BookSignScreen: the title box and the warning the game gives ("Note: When you finish writing, you may not be able to edit...")
         g.text(text("book.editTitle"), static_cast<float>(left + 36), static_cast<float>(top + 34), 0xFF000000u, false);
         int warnLine = 0;
-        for (const StyledText& line : wrapStyledText(g.font(), text("book.finalizeWarning"), 116, 8)) {
+        for (const StyledText& line : wrapStyledText(g.font(), parseLegacyFormatting(text("book.finalizeWarning")), 116, 8)) {
             float wx = static_cast<float>(left + 36);
             const float wy = static_cast<float>(top + 60 + warnLine * 9);
             for (const TextSpan& span : line) {
