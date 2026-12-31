@@ -924,7 +924,7 @@ void IrisPipeline::setSrgb(bool on) const {
 }
 
 bool IrisPipeline::drawObjects(IrisObject which, gl::GLuint texture, const IrisCloudVertex* vertices, std::size_t count, int entityId,
-                               gl::GLenum mode) {
+                               gl::GLenum mode, bool hurt) {
     Pass& pass = objects_[objectIndex(which)];
     if (pass.program == 0 || count == 0 || sceneFbo_ == 0) return false;
     ensureCloudVao();
@@ -932,6 +932,11 @@ bool IrisPipeline::drawObjects(IrisObject which, gl::GLuint texture, const IrisC
     pass.stage = objectStage(which);
     pass.entityId = entityId;
     if (!use(pass, false)) return false;
+    // Iris's entityColor is the game's overlay picture as a colour and a strength: red at 30% over what was hit, nothing otherwise. A pack mixes it
+    // in itself, so it is set for every draw (a program keeps the last value).
+    if (const auto it = pass.uniforms.find("entityColor"); it != pass.uniforms.end() && it->second.location >= 0) {
+        gl::Uniform4f(it->second.location, hurt ? 1.0f : 0.0f, 0.0f, 0.0f, hurt ? 0.3f : 0.0f);
+    }
     // Which of the pack's outputs blend: what shaders.properties says, else the stage's own default
     // (the weather and a bolt are see-through, a mob is not).
     bool anyBlend = false;

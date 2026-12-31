@@ -415,7 +415,7 @@ void PlayerBodyRenderer::render(const Matrix4f& viewProj, const std::array<doubl
         }
         int id = -1;
         if (const auto ids = currentIrisBlockIds(); ids != nullptr) id = ids->entityOf("player");
-        return pack_->drawObjects(IrisObject::Entities, texture.id(), stream.data(), stream.size(), id);
+        return pack_->drawObjects(IrisObject::Entities, texture.id(), stream.data(), stream.size(), id, gl::TRIANGLES, pose.hurt > 0.0f);
     };
     const auto bindShader = [&] {
         shader_.use();

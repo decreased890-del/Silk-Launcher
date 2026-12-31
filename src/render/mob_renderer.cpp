@@ -239,7 +239,7 @@ void setEuler(EntityPart& part, const Mat3& m) {
 // (camera-relative position, uv, colour, light map) instead of this renderer's own shader. True when
 // the pack drew it, false when it has no such program (the caller then draws with shader_).
 bool drawThroughPack(IrisPipeline* pack, const std::vector<Vertex>& list, const Texture2D& texture, float r, float g, float b, float alpha,
-                     int sky, int block, const char* entityType) {
+                     int sky, int block, const char* entityType, bool hurt) {
     if (pack == nullptr || !pack->objectActive(IrisObject::Entities) || list.empty()) return false;
     std::vector<IrisCloudVertex> stream;
     stream.reserve(list.size());
@@ -267,7 +267,7 @@ bool drawThroughPack(IrisPipeline* pack, const std::vector<Vertex>& list, const 
     // or -1 for one it does not name.
     int id = -1;
     if (const auto ids = currentIrisBlockIds(); ids != nullptr) id = ids->entityOf(entityType);
-    return pack->drawObjects(IrisObject::Entities, texture.id(), stream.data(), stream.size(), id);
+    return pack->drawObjects(IrisObject::Entities, texture.id(), stream.data(), stream.size(), id, gl::TRIANGLES, hurt);
 }
 
 }  // namespace
@@ -754,7 +754,7 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
     const auto draw = [&](const std::vector<Vertex>& list, const Texture2D& texture, float r, float g, float b) {
         if (list.empty()) return;
         // A pack with gbuffers_entities draws the mob itself (and its armour and fleece).
-        if (drawThroughPack(pack_, list, texture, r, g, b, 1.0f, pose.skyLight, pose.blockLight, type.c_str())) return;
+        if (drawThroughPack(pack_, list, texture, r, g, b, 1.0f, pose.skyLight, pose.blockLight, type.c_str(), pose.hurt > 0.0f)) return;
         bindShader();
         texture.bind(0);
         gl::Uniform3f(uTint_, r, g, b);
@@ -906,7 +906,7 @@ void MobRenderer::renderModPart(const Matrix4f& viewProj, const std::array<doubl
     gl::Disable(gl::CULL_FACE);
     gl::Disable(gl::BLEND);
     // A mod's own model box goes into the pack's gbuffer like a mob's (it is an entity all the same).
-    if (drawThroughPack(pack_, vertices, texture, tint[0], tint[1], tint[2], 1.0f, 15, 0, "")) return;
+    if (drawThroughPack(pack_, vertices, texture, tint[0], tint[1], tint[2], 1.0f, 15, 0, "", hurt > 0.0f)) return;
     shader_.use();
     gl::UniformMatrix4fv(uProj_, 1, 0, viewProj.m.data());
     gl::Uniform3f(uLight_, light[0], light[1], light[2]);

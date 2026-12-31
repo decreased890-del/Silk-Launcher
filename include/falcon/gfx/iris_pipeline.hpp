@@ -219,9 +219,9 @@ public:
     // pack's `texture` (0: the block atlas). The depth test and the culling are the caller's; which
     // of the outputs blend comes from the pack (blend.<program>, else the stage's own default).
     // `mode` is GL_TRIANGLES, or GL_LINES for gbuffers_line. False when the pack has no program for
-    // it (the caller then draws through the game's shader).
+    // it (the caller then draws through the game's shader). `hurt` sets the pack's entityColor to the red of a blow just taken.
     bool drawObjects(IrisObject which, gl::GLuint texture, const IrisCloudVertex* vertices, std::size_t count, int entityId = -1,
-                     gl::GLenum mode = gl::TRIANGLES);
+                     gl::GLenum mode = gl::TRIANGLES, bool hurt = false);
     // The matrices a gbuffers_hand program reads: Iris gives the hand pass the hand's own projection
     // (the game draws the first-person hand with a 70-degree lens of its own), not the world's.
     // Cleared by setFrame and by beginScene.
