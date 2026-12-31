@@ -56,6 +56,16 @@ std::optional<std::vector<unsigned char>> ResourceManager::readBytes(const Resou
     return readFile(resolve(loc));
 }
 
+std::optional<std::filesystem::path> ResourceManager::looseFile(const ResourceLocation& loc) const {
+    for (const auto& pack : *snapshot()) {
+        if (pack->contains(loc)) return std::nullopt;
+    }
+    std::error_code ec;
+    const fs::path file = resolve(loc);
+    if (!fs::is_regular_file(file, ec)) return std::nullopt;
+    return file;
+}
+
 std::optional<std::string> ResourceManager::readText(const ResourceLocation& loc) const {
     const auto bytes = readBytes(loc);
     if (!bytes) return std::nullopt;

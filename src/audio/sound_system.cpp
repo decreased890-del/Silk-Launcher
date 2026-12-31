@@ -202,9 +202,13 @@ SoundSystem::MusicStatus SoundSystem::startMusic(const std::string& event) {
     const auto picked = registry_.pick(event, rng_);
     if (!picked) return MusicStatus::NotStarted;
 
-    auto bytes = resources_.readBytes(soundFileFor(picked->name));
-    if (!bytes) return MusicStatus::NotStarted;
-    auto stream = OggStream::open(std::move(*bytes));
+    // A track is several megabytes: play a loose file from disk, and only hold what a pack has to unpack.
+    std::unique_ptr<OggStream> stream;
+    if (const auto file = resources_.looseFile(soundFileFor(picked->name))) {
+        stream = OggStream::openFile(*file);
+    } else if (auto bytes = resources_.readBytes(soundFileFor(picked->name))) {
+        stream = OggStream::open(std::move(*bytes));
+    }
     if (!stream) return MusicStatus::NotStarted;
 
     musicTrack_ = picked->name;

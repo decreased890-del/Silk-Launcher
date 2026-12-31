@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -31,6 +32,8 @@ class OggStream {
 public:
     // Takes ownership of the file bytes; nullptr if they are not valid Ogg Vorbis.
     [[nodiscard]] static std::unique_ptr<OggStream> open(std::vector<unsigned char> bytes);
+    // The same from a file on disk, read as it plays instead of held in memory; nullptr as above.
+    [[nodiscard]] static std::unique_ptr<OggStream> openFile(const std::filesystem::path& file);
     ~OggStream();
     OggStream(const OggStream&) = delete;
     OggStream& operator=(const OggStream&) = delete;
@@ -47,6 +50,7 @@ private:
     OggStream() = default;
 
     struct Impl;
+    static std::unique_ptr<OggStream> finish(std::unique_ptr<Impl> impl);
     std::unique_ptr<Impl> impl_;
     int sampleRate_ = 0;
     int channels_ = 0;

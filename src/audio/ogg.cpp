@@ -22,6 +22,27 @@ std::unique_ptr<OggStream> OggStream::open(std::vector<unsigned char> bytes) {
     int error = 0;
     impl->vorbis = stb_vorbis_open_memory(impl->data.data(), static_cast<int>(impl->data.size()),
                                           &error, nullptr);
+    return finish(std::move(impl));
+}
+
+std::unique_ptr<OggStream> OggStream::openFile(const std::filesystem::path& file) {
+#ifdef _WIN32
+    std::FILE* handle = _wfopen(file.c_str(), L"rb");
+#else
+    std::FILE* handle = std::fopen(file.c_str(), "rb");
+#endif
+    if (handle == nullptr) return nullptr;
+    auto impl = std::make_unique<Impl>();
+    int error = 0;
+    impl->vorbis = stb_vorbis_open_file(handle, 1, &error, nullptr);  // (1: closing the decoder closes the file)
+    if (impl->vorbis == nullptr) {
+        std::fclose(handle);
+        return nullptr;
+    }
+    return finish(std::move(impl));
+}
+
+std::unique_ptr<OggStream> OggStream::finish(std::unique_ptr<Impl> impl) {
     if (impl->vorbis == nullptr) return nullptr;
 
     const stb_vorbis_info info = stb_vorbis_get_info(impl->vorbis);

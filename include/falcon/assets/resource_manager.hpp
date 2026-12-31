@@ -35,6 +35,8 @@ public:
     void setDataRoot(std::filesystem::path dir) { dataRoot_ = std::move(dir); }
     // Where the file would be in the base assets (ignores packs).
     [[nodiscard]] std::filesystem::path resolve(const ResourceLocation& loc) const;
+    // The file on disk that readBytes would read, or nothing when a pack supplies it (or nobody does).
+    [[nodiscard]] std::optional<std::filesystem::path> looseFile(const ResourceLocation& loc) const;
 
     [[nodiscard]] bool exists(const ResourceLocation& loc) const;
     // The highest-priority copy of the file: from the last pack that has it, else the base assets.
