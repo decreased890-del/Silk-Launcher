@@ -76,13 +76,13 @@ TemplateProcessors readProcessorListNamed(const std::string& dataRoot, const std
 struct PlacementTarget {
     std::function<Block(int, int, int)> existing;
     std::function<void(int, int, int, Block)> set;
-    // Optional block-entity NBT (LootTable, SpawnData, Vault/TrialSpawner config, etc.) and template entity spawn callbacks.
-    std::function<void(int, int, int, const NbtTag&)> blockEntity;
-    std::function<void(const std::string&, double, double, double, float, const NbtTag&)> entity;
     // The placement's own random (StructurePlaceSettings.getRandom): a feature hands its stream over, and a block_rot then
     // draws from it as the game's fossil does; a structure has none and the draw is the block's own position seed. Empty
     // when there is no stream.
     std::function<float()> nextFloat;
+    // Optional block-entity NBT (LootTable, SpawnData, Vault/TrialSpawner config, etc.) and template entity spawn callbacks.
+    std::function<void(int, int, int, const NbtTag&)> blockEntity;
+    std::function<void(const std::string&, double, double, double, float, const NbtTag&)> entity;
 };
 struct PlacementStats {
     int placed = 0;
