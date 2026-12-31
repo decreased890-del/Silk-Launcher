@@ -1106,6 +1106,7 @@ int Client::run() {
     bool trimAfterShow = false;     // hand back start-up memory once the window is up
     bool audioReported = false;     // the output device opens in the background: say when it is ready
     bool memSteady = false;
+    double nextMenuTrim = 3000.0;   // ms on the loop's clock: see the trim on the menus below
     FrameQueue frameQueue;          // keeps an uncapped window from queueing frames far ahead of the graphics card
 
     bool lastFocused = window.focused();
@@ -1959,6 +1960,14 @@ int Client::run() {
         } else if (!memSteady && millis > 3000.0) {
             memSteady = true;
             memStage("after 3 s");
+        }
+        // On the menus, hand memory back again and again: what starting up (or a world just left) touched once stays in the working
+        // set otherwise. What a menu frame needs comes straight back, and there is nothing there for a page fault to stutter.
+        if (session != nullptr) {
+            nextMenuTrim = millis + 3000.0;
+        } else if (millis >= nextMenuTrim) {
+            nextMenuTrim = millis + 10000.0;
+            trimWorkingSet();
         }
 
         const bool worldReadyForCapture = (!options_.play && !options_.connect) || leftWorld || options_.captureLoading ||
