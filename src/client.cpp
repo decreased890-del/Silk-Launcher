@@ -446,7 +446,20 @@ int Client::run() {
     // ResourceReloader), so none of them is const; everything else only ever reads them through
     // const references.
     ResourceManager resources(search.location->root);
-    if (options_.dataDir) resources.setDataRoot(*options_.dataDir);
+    if (options_.dataDir) {
+        resources.setDataRoot(*options_.dataDir);
+    } else if (!std::filesystem::exists(resources.dataRoot() / "registries.json")) {
+        // A direct start (no launcher passing --data): the launcher unpacks the 26.4 assets next to 26.4's data, but the tables may live in the older version's folder beside it (game/26.3). Look there before giving up.
+        std::error_code ec;
+        const std::filesystem::path game = resources.dataRoot().parent_path();
+        std::filesystem::path found;
+        for (std::filesystem::directory_iterator it(game, ec), end; !ec && it != end; it.increment(ec)) {
+            std::error_code dirEc;
+            if (!it->is_directory(dirEc) || !std::filesystem::exists(it->path() / "registries.json", dirEc)) continue;
+            if (found.empty() || it->path().filename() > found.filename()) found = it->path();
+        }
+        if (!found.empty()) resources.setDataRoot(found);
+    }
 
     // ---- start-up loading that needs no OpenGL, on other threads ---------------------------
     // Creating the window and the GL context is the slowest single step (mostly the graphics

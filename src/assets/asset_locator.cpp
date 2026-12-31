@@ -65,14 +65,11 @@ AssetSearchResult locateAssets(const std::optional<fs::path>& explicitDir) {
         return result;
     }
 
-#ifndef _WIN32
-    result.notes.push_back("no assets folder was given (--assets <folder>, or FALCON_ASSETS_DIR; the Falcon launcher passes it)");
-    return result;
-#else
-    // 1. The Falcon launcher's own install: %LOCALAPPDATA%\Falcon\game\26.4\assets. The launcher downloads and
-    //    unpacks the game here, and the data tables (registries.json, data/, ...) sit next to the assets folder, which
-    //    is also where the client's default --data looks. This is the normal fallback when Falcon.exe is started
-    //    directly rather than through the launcher (which passes --assets itself).
+    // 1. The Falcon launcher's own install: <data dir>/game/26.4/assets (on Windows %LOCALAPPDATA%\Falcon, on a Mac
+    //    ~/Library/Application Support/Falcon, on Linux ~/.local/share/Falcon). The launcher downloads and unpacks the
+    //    game here, and the data tables (registries.json, data/, ...) sit next to the assets folder, which is also where
+    //    the client's default --data looks. This is the normal fallback when the client is started directly rather than
+    //    through the launcher (which passes --assets itself).
     // %APPDATA%\Falcon is looked in too (it is Falcon's folder where Windows has no %LOCALAPPDATA%).
     std::vector<fs::path> falconDirs;
     if (const auto falcon = falconDataDir()) falconDirs.push_back(*falcon);
@@ -105,6 +102,10 @@ AssetSearchResult locateAssets(const std::optional<fs::path>& explicitDir) {
         }
     }
 
+#ifndef _WIN32
+    result.notes.push_back("no assets folder was given (--assets <folder>, or FALCON_ASSETS_DIR; the Falcon launcher passes it)");
+    return result;
+#else
     // 2. A launcher that unpacks a version keeps its files inside its own build folders, in a layout that is the same for all of them:
     // %APPDATA%\<launcher>\versions\<build>\.local\<client>\<version>\assets. A plain .minecraft\assets (packed indexes + objects) is
     // not enough: the menu needs the unpacked textures, so only an unpacked tree passes isValidAssetRoot. The newest such tree on this
