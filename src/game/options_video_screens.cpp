@@ -1121,6 +1121,14 @@ void VideoSettingsScreen::openShaderSettings(const std::string& id) {
     }
     settingsPack_ = id;
     settingsChosen_ = services_.shaders->chosen(*pack);
+    if (!settingsChosen_.empty()) {
+        // (a file that only names a profile, or whose values changed since: show the profile they match)
+        for (const ShaderOption& option : settings_) {
+            if (!option.profile) continue;
+            settingsChosen_[option.name] = matchingShaderProfile(settings_, settingsChosen_);
+            break;
+        }
+    }
     settingsChanged_ = false;
     shaderScroll_ = 0.0f;
 }
@@ -1495,9 +1503,20 @@ bool VideoSettingsScreen::mouseClicked(double x, double y, int button) {
                             const auto at = std::find(option.choices.begin(), option.choices.end(), value);
                             const std::size_t count = option.choices.size();
                             const std::size_t now = at == option.choices.end() ? 0 : static_cast<std::size_t>(at - option.choices.begin());
-                            const std::string& next = option.choices[(now + (shaderButton.action == 8 ? 1 : count - 1)) % count];
-                            if (next == option.value) settingsChosen_.erase(option.name);
-                            else settingsChosen_[option.name] = next;
+                            const std::string next = option.choices[(now + (shaderButton.action == 8 ? 1 : count - 1)) % count];
+                            if (option.profile) {
+                                if (next == "Custom") settingsChosen_[option.name] = next;  // (keeps the settings as they are)
+                                else chooseShaderProfile(settings_, settingsChosen_, next);
+                            } else {
+                                if (next == option.value) settingsChosen_.erase(option.name);
+                                else settingsChosen_[option.name] = next;
+                                // (individual settings decide which profile is shown: a profile when they all match one)
+                                for (const ShaderOption& selector : settings_) {
+                                    if (!selector.profile) continue;
+                                    settingsChosen_[selector.name] = matchingShaderProfile(settings_, settingsChosen_);
+                                    break;
+                                }
+                            }
                             settingsChanged_ = true;
                         }
                         break;

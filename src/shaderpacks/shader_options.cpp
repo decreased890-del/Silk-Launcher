@@ -144,7 +144,36 @@ std::vector<ShaderOption> parseShaderOptions(const std::vector<std::pair<std::st
     for (const auto& [key, value] : keyValues(screens)) {
         if (key.rfind("screen", 0) != 0 || key.find(".columns") != std::string::npos) continue;
         std::istringstream in(value);
-        for (std::string item; in >> item;) listed.insert(item);
+        for (std::string item; in >> item;) {
+            // (the profile selector is written as <profile> in screen lines)
+            listed.insert(item == "<profile>" ? "profile" : item);
+        }
+    }
+    // shaders.properties' profile.NAME = OPT=value ... lines (in the order the file writes them).
+    std::vector<std::pair<std::string, std::vector<std::pair<std::string, std::string>>>> profiles;
+    {
+        std::istringstream in(screens);
+        for (std::string line; std::getline(in, line);) {
+            const std::size_t first = line.find_first_not_of(" \t\r");
+            if (first == std::string::npos || line.compare(first, 8, "profile.") != 0) continue;
+            const std::size_t eq = line.find('=', first + 8);
+            if (eq == std::string::npos) continue;
+            std::string name = line.substr(first + 8, eq - (first + 8));
+            while (!name.empty() && (name.back() == ' ' || name.back() == '\t' || name.back() == '\r')) name.pop_back();
+            if (name.empty() || name == "comment") continue;
+            std::vector<std::pair<std::string, std::string>> values;
+            std::istringstream tokens(line.substr(eq + 1));
+            bool valid = true;
+            for (std::string item; tokens >> item;) {
+                const std::size_t assign = item.find('=');
+                if (assign == std::string::npos || assign == 0 || assign + 1 >= item.size()) {
+                    valid = false;
+                    break;
+                }
+                values.emplace_back(item.substr(0, assign), item.substr(assign + 1));
+            }
+            if (valid && !values.empty()) profiles.emplace_back(std::move(name), std::move(values));
+        }
     }
     const std::map<std::string, std::string> words = keyValues(lang);
     std::vector<ShaderOption> options;
@@ -178,7 +207,98 @@ std::vector<ShaderOption> parseShaderOptions(const std::vector<std::pair<std::st
             options.push_back(std::move(option));
         }
     }
+    if (!profiles.empty() && (listed.empty() || listed.count("profile") != 0) && seen.count("profile") == 0) {
+        ShaderOption option;
+        option.name = "profile";
+        option.profile = true;
+        const auto label = words.find("option.profile");
+        option.label = label != words.end() ? plain(label->second) : "Profile";
+        std::map<std::string, std::string> defaults;
+        for (const ShaderOption& other : options) defaults[other.name] = other.value;
+        std::string matched;
+        for (auto& [name, values] : profiles) {
+            option.choices.push_back(name);
+            option.profileValues.emplace(name, values);
+            const auto named = words.find("profile." + name);
+            option.labels.push_back(named != words.end() ? plain(named->second) : name);
+            bool matches = matched.empty();
+            for (const auto& [target, value] : values) {
+                const auto at = defaults.find(target);
+                if (at != defaults.end() && at->second != value) matches = false;
+            }
+            if (matches) matched = name;
+        }
+        option.value = matched;
+        option.choices.push_back("Custom");
+        const auto custom = words.find("profile.Custom");
+        option.labels.push_back(custom != words.end() ? plain(custom->second) : "Custom");
+        options.insert(options.begin(), std::move(option));
+    }
     return options;
+}
+
+std::string matchingShaderProfile(const std::vector<ShaderOption>& options, const std::map<std::string, std::string>& chosen) {
+    const ShaderOption* profile = nullptr;
+    for (const ShaderOption& option : options) {
+        if (option.profile) {
+            profile = &option;
+            break;
+        }
+    }
+    if (profile == nullptr) return {};
+    const auto valueOf = [&chosen](const std::string& name, const std::string& fallback) {
+        const auto it = chosen.find(name);
+        return it != chosen.end() ? it->second : fallback;
+    };
+    for (const std::string& choice : profile->choices) {
+        if (choice == "Custom") continue;
+        const auto values = profile->profileValues.find(choice);
+        if (values == profile->profileValues.end()) continue;
+        bool matches = true;
+        for (const auto& [target, value] : values->second) {
+            std::string fallback;
+            bool known = false;
+            for (const ShaderOption& option : options) {
+                if (option.name == target) {
+                    fallback = option.value;
+                    known = true;
+                    break;
+                }
+            }
+            if (known && valueOf(target, fallback) != value) {
+                matches = false;
+                break;
+            }
+        }
+        if (matches) return choice;
+    }
+    return "Custom";
+}
+
+void chooseShaderProfile(const std::vector<ShaderOption>& options, std::map<std::string, std::string>& chosen, const std::string& profile) {
+    const ShaderOption* selector = nullptr;
+    for (const ShaderOption& option : options) {
+        if (option.profile) {
+            selector = &option;
+            break;
+        }
+    }
+    if (selector == nullptr) return;
+    std::set<std::string> managed;
+    for (const auto& [name, values] : selector->profileValues) {
+        for (const auto& [target, value] : values) managed.insert(target);
+    }
+    for (const std::string& target : managed) chosen.erase(target);
+    if (const auto values = selector->profileValues.find(profile); values != selector->profileValues.end()) {
+        std::map<std::string, std::string> defaults;
+        for (const ShaderOption& option : options) defaults[option.name] = option.value;
+        for (const auto& [target, value] : values->second) {
+            const auto at = defaults.find(target);
+            if (at != defaults.end() && at->second == value) continue;  // (the default declares nothing)
+            chosen[target] = value;
+        }
+    }
+    chosen[selector->name] = profile;
 }
 
 std::string applyShaderOptions(const std::string& text, const std::map<std::string, std::string>& chosen) {

@@ -6,6 +6,7 @@
 #include "falcon/shaderpacks/iris_blocks.hpp"
 #include "falcon/shaderpacks/iris_programs.hpp"
 #include "falcon/shaderpacks/iris_uniforms.hpp"
+#include "falcon/shaderpacks/shader_options.hpp"
 #include "falcon/shaderpacks/shader_packs.hpp"
 
 #include <cmath>
@@ -99,6 +100,60 @@ void test_shader_pack_layouts() {
     }
 
     std::filesystem::remove_all(folder, ec);
+}
+
+// shaders.properties' profiles: one selector that sets several options (Reimagined's POTATO..COMPLEMENTARY),
+// with the profile the shipped defaults add up to selected, and "Custom" once a setting is moved off them.
+void test_shader_pack_profiles() {
+    const std::string common =
+        "#define QUALITY 2 //[0 1 2]\n"
+        "const float distance = 64.0; //[32.0 64.0 128.0]\n"
+        "#define FXAA 1 //[-1 1]\n";
+    const std::string screens =
+        "    profile.LOW   = QUALITY=0 distance=32.0 FXAA=-1\n"
+        "    profile.HIGH  = QUALITY=2 distance=64.0 FXAA=1\n"
+        "    profile.ULTRA = QUALITY=2 distance=128.0 FXAA=1\n"
+        "    profile.comment = what the profiles do\n"
+        "    screen=<empty> <profile> QUALITY distance FXAA\n";
+    const std::string lang =
+        "profile.LOW=Low\n"
+        "profile.HIGH=High (Default)\n"
+        "profile.ULTRA=Ultra\n";
+    const std::vector<falcon::ShaderOption> options = falcon::parseShaderOptions({{"shaders/lib/common.glsl", common}}, screens, lang);
+    CHECK(options.size() == 4);
+    if (options.size() != 4) return;
+    const falcon::ShaderOption& profile = options.front();
+    CHECK(profile.name == "profile");
+    CHECK(profile.profile);
+    CHECK(profile.value == "HIGH");  // (the shipped values are HIGH)
+    CHECK(profile.choices == std::vector<std::string>({"LOW", "HIGH", "ULTRA", "Custom"}));
+    CHECK(profile.labels == std::vector<std::string>({"Low", "High (Default)", "Ultra", "Custom"}));
+    CHECK(profile.profileValues.size() == 3);
+
+    std::map<std::string, std::string> chosen;
+    CHECK(falcon::matchingShaderProfile(options, chosen) == "HIGH");
+    falcon::chooseShaderProfile(options, chosen, "LOW");
+    CHECK(chosen.count("QUALITY") == 1 && chosen.at("QUALITY") == "0");
+    CHECK(chosen.count("distance") == 1 && chosen.at("distance") == "32.0");
+    CHECK(chosen.count("FXAA") == 1 && chosen.at("FXAA") == "-1");
+    CHECK(chosen.count("profile") == 1 && chosen.at("profile") == "LOW");
+    CHECK(falcon::matchingShaderProfile(options, chosen) == "LOW");
+    const std::string low = falcon::applyShaderOptions(common, chosen);
+    CHECK(low.find("#define QUALITY 0") != std::string::npos);
+    CHECK(low.find("const float distance = 32.0;") != std::string::npos);
+    CHECK(low.find("#define FXAA -1") != std::string::npos);
+
+    // (picking the profile the pack's own values match leaves no overrides behind)
+    falcon::chooseShaderProfile(options, chosen, "HIGH");
+    CHECK(chosen.size() == 1 && chosen.count("profile") == 1);
+    CHECK(falcon::applyShaderOptions(common, chosen) == common);
+
+    // (a setting changed by hand is no longer any of the profiles)
+    chosen["QUALITY"] = "1";
+    CHECK(falcon::matchingShaderProfile(options, chosen) == "Custom");
+    chosen["profile"] = "Custom";
+    CHECK(falcon::matchingShaderProfile(options, chosen) == "Custom");
+    CHECK((chosen.count("QUALITY") == 1 && chosen.at("QUALITY") == "1"));
 }
 
 // The pack's own little language in shaders.properties: the values BSL's time of day and lighting
