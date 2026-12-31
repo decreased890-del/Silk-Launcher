@@ -44,6 +44,7 @@ void collect(const std::filesystem::path& dir, const BlockRegistry& registry, co
 }  // namespace
 
 const std::vector<std::uint8_t>& BlockTags::members(const std::string& tag) const {
+    const std::lock_guard lock(mutex_);
     auto it = cache_.find(tag);
     if (it != cache_.end()) return it->second;
     std::vector<std::uint8_t> out(registry_.blocks().size(), 0);
@@ -67,6 +68,7 @@ bool BlockTags::contains(std::string_view tag, std::size_t blockIndex) const {
 
 // The tag's own values only: a "#other" entry is not followed. (Read once per tag and kept, like the resolved set.)
 const std::vector<std::uint8_t>& BlockTags::directMembers(const std::string& tag) const {
+    const std::lock_guard lock(mutex_);
     auto it = directCache_.find(tag);
     if (it != directCache_.end()) return it->second;
     std::vector<std::uint8_t> out(registry_.blocks().size(), 0);
@@ -133,6 +135,7 @@ void BlockTags::define(std::string_view tag, const std::vector<std::string>& blo
     std::string name(tag);
     if (!name.empty() && name[0] == '#') name.erase(0, 1);
     name = withoutNamespace(std::move(name));
+    const std::lock_guard lock(mutex_);
     // The game's own members first: the cache holds them after this, and the mod's are added to the same list.
     std::vector<std::uint8_t> set = members(name);
     // A mod naming its block in a tag is the tag naming it directly (not through a "#other"), so "which tags is it in" lists it.

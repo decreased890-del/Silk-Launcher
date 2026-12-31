@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -43,6 +44,8 @@ private:
     std::filesystem::path dir_;
     const BlockRegistry& registry_;
     std::shared_ptr<const BlockBehaviours> behaviours_;  // may be null: only the game's blocks and define() answer
+    // The chunk workers ask while they decorate: the caches fill under this (a vector, once handed out, stays put).
+    mutable std::recursive_mutex mutex_;
     mutable std::unordered_map<std::string, std::vector<std::uint8_t>> cache_;
     mutable std::unordered_map<std::string, std::vector<std::uint8_t>> directCache_;  // only what a tag's own file names (and what define() added)
 };
