@@ -225,7 +225,9 @@ bool prepareDraw(VkPrimitiveTopology topology, bool indexed, GLenum indexType, s
         s.boundPipeline = pipeline;
     }
 
-    VkViewport viewport{static_cast<float>(s.viewport[0]), static_cast<float>(s.viewport[1]), static_cast<float>(s.viewport[2]), static_cast<float>(s.viewport[3]), 0.0f, 1.0f};
+    // glDepthRange becomes the viewport's depth range: NDC z is scaled into it, so both the depth test and gl_FragCoord.z see the window depth OpenGL gives.
+    VkViewport viewport{static_cast<float>(s.viewport[0]), static_cast<float>(s.viewport[1]), static_cast<float>(s.viewport[2]), static_cast<float>(s.viewport[3]),
+                        static_cast<float>(s.depthRangeNear), static_cast<float>(s.depthRangeFar)};
     if (s.viewport[2] <= 0 || s.viewport[3] <= 0) {
         viewport.width = static_cast<float>(t.width);
         viewport.height = static_cast<float>(t.height);
@@ -344,7 +346,11 @@ void BlendFuncSeparate(GLenum srcRgb, GLenum dstRgb, GLenum srcAlpha, GLenum dst
 
 void DepthFunc(GLenum func) { gls().depthFunc = func; }
 void DepthMask(GLboolean flag) { gls().depthMask = flag != 0; }
-void DepthRange(double, double) {}
+void DepthRange(double nearValue, double farValue) {
+    GlState& s = gls();
+    s.depthRangeNear = nearValue;
+    s.depthRangeFar = farValue;
+}
 void CullFace(GLenum mode) { gls().cullMode = mode; }
 void FrontFace(GLenum mode) { gls().frontFace = mode; }
 

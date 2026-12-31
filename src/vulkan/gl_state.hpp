@@ -219,6 +219,8 @@ struct GlState {
     GLenum blendSrcRgb = gl::ONE, blendDstRgb = gl::ZERO, blendSrcAlpha = gl::ONE, blendDstAlpha = gl::ZERO;
     GLint viewport[4] = {0, 0, 0, 0};
     GLint scissor[4] = {0, 0, 0, 0};
+    double depthRangeNear = 0.0;  // glDepthRange: the viewport's min/max depth turn NDC z into the window depth (the hand's band needs it)
+    double depthRangeFar = 1.0;
     float clearColor[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     GLint unpackAlignment = 4;
     GLint packAlignment = 4;
