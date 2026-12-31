@@ -1257,6 +1257,23 @@ int Client::run() {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
             continue;
         }
+        // Display options act on the window as soon as they change. A fullscreen switch changes
+        // the framebuffer size straight away, so read it back here: this frame's targets, viewport
+        // and HUD scale must match the window they are drawn into (reading the size once before
+        // the switch left one frame laid out for the old size, and the next frame resizing every
+        // target mid-scene).
+        if (gameOptions.enableVsync != lastVsync) {
+            lastVsync = gameOptions.enableVsync;
+            window.setVsync(lastVsync);
+        }
+        if (gameOptions.fullscreen != window.isFullscreen()) {
+            window.setFullscreen(gameOptions.fullscreen);
+            window.framebufferSize(fbW, fbH);
+            if (fbW <= 0 || fbH <= 0) {  // minimised while switching
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                continue;
+            }
+        }
         const int windowFbW = fbW;  // (the window's own picture: --record draws into one of its own, which may be larger)
         const int windowFbH = fbH;
         if (recordFbo != 0) {  // (the size the game is laid out for, the HUD's scale included: the window's is clamped by the screen)
@@ -1265,12 +1282,6 @@ int Client::run() {
         }
         framebufferNowW = fbW;
         framebufferNowH = fbH;
-        // Display options act on the window as soon as they change.
-        if (gameOptions.enableVsync != lastVsync) {
-            lastVsync = gameOptions.enableVsync;
-            window.setVsync(lastVsync);
-        }
-        if (gameOptions.fullscreen != window.isFullscreen()) window.setFullscreen(gameOptions.fullscreen);
         const bool guiScaleChanged = gameOptions.guiScale != lastGuiScaleOption;
         lastGuiScaleOption = gameOptions.guiScale;
         const bool windowResized = fbW != lastFbW || fbH != lastFbH || guiScaleChanged;

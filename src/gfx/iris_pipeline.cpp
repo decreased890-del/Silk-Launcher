@@ -979,6 +979,11 @@ void IrisPipeline::ensureTargets(int width, int height) {
         Target& target = colortex_[static_cast<std::size_t>(i)];
         if (target.texture != 0) gl::DeleteTextures(1, &target.texture);
         if (target.altTexture != 0) gl::DeleteTextures(1, &target.altTexture);
+        // Both handles are gone: clear them before the live one is remade, or ensureAlt() would
+        // see the old (deleted) ping-pong name and skip making the new one, leaving every
+        // fullscreen pass after a resize to draw into a dead texture.
+        target.texture = 0;
+        target.altTexture = 0;
         // size.buffer.colortexN: a fraction of the window, an absolute size, or (0) the window's own.
         const float scaleX = colortexScale_[static_cast<std::size_t>(i)][0];
         const float scaleY = colortexScale_[static_cast<std::size_t>(i)][1];
