@@ -459,56 +459,25 @@ SelfAction maintainSelf(HttpClient& http, bool autoUpdate, const std::function<v
     clearUpdateFolder();
     processPendingRemovals();
 
-    // One installation: when started from somewhere else (dist-launcher, Downloads), compare this copy with the installed
-    // one. If the installed launcher is newer, start it without touching anything. Otherwise put this copy at the
-    // installed place (so the next Start menu launch uses it) and carry on from this copy -- never move or delete the file
-    // being run, and never hand over just to open the same version again.
+    // One installation: when started from somewhere else (dist-launcher, Downloads), this copy is put at the installed
+    // place only when nothing is there or what is there is an older version. A newer installed launcher is started
+    // instead; the same version is left as it is and this copy carries on -- file dates and sizes are not compared, since
+    // every download of one version has its own date and would install itself again. The file being run is never moved.
     if (!sameLauncherPath(self, canonical)) {
         std::error_code ec;
-        bool installedExists = fs::is_regular_file(canonical, ec);
-        bool installedNewer = false;
-        bool currentNewer = !installedExists;
-        std::string installedVersion;
-        if (installedExists) {
-            installedVersion = fileVersion(canonical);
-            const int byVersion = compareVersions(installedVersion, FALCON_LAUNCHER_VERSION);
-            if (byVersion > 0) {
-                installedNewer = true;
-            } else if (byVersion < 0) {
-                currentNewer = true;
-            } else {
-                // Same version: the newer build wins (a rebuilt dist/ launcher keeps the version number until a release).
-                std::error_code timeError;
-                const auto selfTime = fs::last_write_time(self, timeError);
-                const bool selfTimeOk = !timeError;
-                ec.clear();
-                const auto installedTime = fs::last_write_time(canonical, ec);
-                const bool installedTimeOk = !ec;
-                std::error_code sizeError;
-                const auto selfSize = fs::file_size(self, sizeError);
-                const bool selfSizeOk = !sizeError;
-                ec.clear();
-                const auto installedSize = fs::file_size(canonical, ec);
-                const bool installedSizeOk = !ec;
-                if (selfTimeOk && installedTimeOk && selfTime > installedTime) {
-                    currentNewer = true;
-                } else if (selfTimeOk && installedTimeOk && selfTime < installedTime) {
-                    installedNewer = true;
-                } else if (selfSizeOk && installedSizeOk && selfSize != installedSize) {
-                    currentNewer = true;
-                }
-            }
-        }
-        if (installedNewer) {
+        const bool installedExists = fs::is_regular_file(canonical, ec);
+        const std::string installedVersion = installedExists ? fileVersion(canonical) : std::string();
+        const int byVersion = installedExists ? compareVersions(installedVersion, FALCON_LAUNCHER_VERSION) : -1;
+        if (byVersion > 0) {
             logLine("the installed launcher is " + installedVersion + ", newer than this copy (" + FALCON_LAUNCHER_VERSION + "): starting it");
             beforeHandOver();
             if (startLauncher(canonical, canonical.parent_path())) return SelfAction::HandedOver;
             logLine("the installed launcher could not be started: carrying on from this copy");
             return SelfAction::Continue;
         }
-        const auto install = [self, canonical, currentNewer] {
+        const auto install = [self, canonical, outdated = byVersion < 0] {
             std::error_code failed;
-            if (currentNewer) {
+            if (outdated) {
                 fs::create_directories(canonical.parent_path(), failed);
                 fs::path staged = canonical;
                 staged += ".new";
@@ -528,7 +497,7 @@ SelfAction maintainSelf(HttpClient& http, bool autoUpdate, const std::function<v
                     logLine("installed this launcher at " + narrow(canonical.wstring()));
                 }
             } else {
-                logLine("the installed launcher is already up to date: carrying on from this copy");
+                logLine("this version is already installed: carrying on from this copy");
             }
             ensureStartMenuShortcut(canonical);
         };
