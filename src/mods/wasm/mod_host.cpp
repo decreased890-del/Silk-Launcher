@@ -74,6 +74,7 @@ bool Mod::load(std::vector<std::uint8_t> bytes, const std::vector<HostFunction>&
 }
 
 void Mod::unload() {
+    flushConfig();  // (anything an event set is kept even when the mod is unloaded right after it)
     // What it added to the world goes with it: its displays are taken out of the world's list, its boss bars off the screen, and its title and action bar
     // line if they were the ones showing (the client checks which mod put them there). The bridge may already be empty - the world was closed, or this is
     // the end of the run - and then there is nothing of it left to take away.
@@ -169,6 +170,7 @@ std::int32_t Mod::fire(int event, std::int32_t a0, std::int32_t a1) {
     const bool called = runtime_.call(kEventExport, event, a0, a1, result, error);
     const double millis = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     if (event == kEventTick || event == kEventFrame) entry_.tickMillis = entry_.tickMillis * 0.9 + millis * 0.1;
+    flushConfig();  // (one write for all of the event's config_set_* calls; it is still saved if the handler trapped)
     clearEvent();
     if (!called) {
         // A trap: a division by zero, an access outside its memory, an `unreachable`, an unresolved import or a stack overflow. The module is unloaded and logged; the
@@ -1013,6 +1015,7 @@ const std::string& Mod::eventText(int field) const {
 
 void Mod::loadConfig() {
     config_.clear();
+    configDirty_ = false;
     const nlohmann::json json = readConfigFile(configPath_);
     const auto it = json.find("settings");
     if (it == json.end() || !it->is_object()) return;
@@ -1055,7 +1058,13 @@ void Mod::configSet(const std::string& key, ModConfigValue value) {
     if (key.empty() || key.size() > 64) return;
     if (value.kind == ModConfigValue::Kind::Text && value.text.size() > limits_.maxConfigValueBytes) value.text.resize(limits_.maxConfigValueBytes);
     config_[key] = std::move(value);
-    saveConfig();  // (a small file; a mod that sets a value every tick is bounded by the event budget, not by this)
+    configDirty_ = true;
+}
+
+void Mod::flushConfig() {
+    if (!configDirty_) return;
+    configDirty_ = false;
+    saveConfig();
 }
 
 const ModConfigValue* Mod::configGet(const std::string& key) const {

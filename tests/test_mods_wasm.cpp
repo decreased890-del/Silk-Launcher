@@ -1303,9 +1303,8 @@ void icon(Bytes& body, std::int32_t slot, std::int32_t align, std::int32_t x, st
 
 Bytes body() {
     Bytes out;
-    // kEventWorldLoad: the questions and their answers. It runs with the 50 ms budget (SandboxLimits::initBudgetMillis) rather than the 2 ms one of a frame,
-    // which matters here: every answer is written with config_set_number, and that writes the mod's file to disk each time - eight of those do not fit in a
-    // frame's budget, and the calls after the deadline would answer kErrBudget without writing anything at all.
+    // kEventWorldLoad: the questions and their answers. They are written with config_set_number (the settings file is saved once when the event returns),
+    // which is why the questions belong here rather than in a frame with its much smaller budget.
     localGet(out, 0);
     pushI32(out, 3);       // kEventWorldLoad
     out.push_back(0x46);   // i32.eq

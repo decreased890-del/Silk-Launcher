@@ -182,6 +182,7 @@ public:
 
 private:
     void setDeadline(int millis);
+    void flushConfig();  // writes the settings file if config_set_* changed anything during the event
     [[nodiscard]] std::string bossBarId(const std::string& name) const;  // "<modid>:<name>"
 
     ModEntry entry_;
@@ -198,6 +199,7 @@ private:
     std::vector<ModCommandDef> commands_;
     std::vector<HudCommand> hud_;
     std::map<std::string, ModConfigValue> config_;
+    bool configDirty_ = false;  // (the file is written once when the event returns, not on every config_set call)
     std::chrono::steady_clock::time_point deadline_;
     std::chrono::steady_clock::time_point entityTickDeadline_;  // all of one tick's entity ticks share it (SandboxLimits::entityTickBudgetMillis)
 
