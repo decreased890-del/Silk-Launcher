@@ -100,14 +100,14 @@ void GameSession::travelTo(int dimension, double x, double y, double z, bool por
         return;
     }
     if (dimension == dimension_) return;
+    closeOpenMenuForWorldChange();  // (a window that was left open cannot follow to the other dimension)
     stashDimension();
     dimension_ = dimension;
     if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->dimensionChanged(dimension_ == 1 ? "minecraft:the_nether" : dimension_ == 2 ? "minecraft:the_end" : "minecraft:overworld");
     DimensionState& dim = dims_[static_cast<std::size_t>(dimension)];
     itemEntities_.clear();
     pickups_.clear();
-    storages_.fromNbt(dim.containers);
-    if (dim.containers.type != NbtTag::Type::Compound) storages_.clear();
+    storages_.fromNbt(dim.containers);  // (a list, as toNbt writes it; an empty or missing one clears the map in fromNbt)
     maps_.clear();
     maps_.fromNbt(dim.maps);  // (a map belongs to the level it pictures, as MapItemSavedData does)
     mapTextures_.clear();     // (the pictures drawn for the dimension that was left: their ids mean other maps here)

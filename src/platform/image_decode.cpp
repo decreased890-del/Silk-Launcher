@@ -1,6 +1,12 @@
 #include "falcon/assets/image_decode.hpp"
 
 #ifdef _WIN32
+// WIC and WRL are declared for Vista and later; this file's declarations need that target, while the call itself
+// still checks at run time (XP has no WIC factory and falls back to the bundled decoders).
+#ifdef _WIN32_WINNT
+#undef _WIN32_WINNT
+#endif
+#define _WIN32_WINNT 0x0600
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif

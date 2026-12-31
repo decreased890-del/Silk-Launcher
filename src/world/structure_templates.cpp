@@ -208,6 +208,7 @@ std::vector<std::pair<std::array<int, 3>, Block>> Structures::stampPiece(Placer&
     };
     (void)worldgen::placeTemplate(*templ, piece.processors, registry_, nullptr, zero[0], zero[1], zero[2], piece.rotation, target,
                                   piece.mirror ? 2 : 0, palette);
+    // (Data markers are handled directly via target.blockEntity above with full NBT preservation.)
     if (piece.cap <= 0 || placed.empty()) return placed;
     // CappedProcessor.finalizeProcessing: one positional random over the piece's own position picks `cap` of the piece's
     // blocks, in a shuffled order, and the rule runs on those; every other block keeps what the template gave it.

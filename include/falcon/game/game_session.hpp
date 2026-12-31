@@ -705,6 +705,11 @@ private:
     [[nodiscard]] Mob* tradeVillager();
     void openTestVillager();  // FALCON_TEST_VILLAGER (a test aid: a villager in front of the player, for a scripted capture)
     void storageBlockReplaced(Block old, Block now, int x, int y, int z);
+    // A block storage is about to be destroyed: a menu still showing it lets go before its containers go (game_session_containers.cpp).
+    void onBlockStorageRemoved(const BlockStorage& storage);
+    // Lets go of whatever storage the menu points at without closing it (the whole world is changing under it).
+    void detachMenuStorage();
+    void closeOpenMenuForWorldChange();
     void connectChest(int x, int y, int z);
     void addExperience(int points);
     void awardFurnaceExperience(BlockStorage& storage);

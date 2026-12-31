@@ -1837,9 +1837,9 @@ void test_structure_template() {
     CHECK(templ->paletteAt(2, 2, 2) == -1);  // (air is not in the file, so a position that is not listed is air)
     bool sawNbt = false;
     for (const worldgen::StructureTemplate::Block& block : templ->blocks) {
-        if (block.x == 2 && block.y == 1 && block.z == 0 && block.hasNbt) {
+        if (block.x == 2 && block.y == 1 && block.z == 0 && block.tag >= 0) {
             sawNbt = true;
-            CHECK(block.nbt.getString("LootTable") == "minecraft:chests/shipwreck_treasure");
+            CHECK(templ->tags[static_cast<std::size_t>(block.tag)].getString("LootTable") == "minecraft:chests/shipwreck_treasure");
         }
     }
     CHECK(sawNbt);  // (a chest's contents are the block entity's tag, which the placer must be able to see)

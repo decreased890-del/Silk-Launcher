@@ -137,7 +137,7 @@ IDirect3DVertexDeclaration9* declarationFor(const ShaderPair& pair, const GlVao&
                     }
                     return nullptr;
                 }
-                elements[count++] = {static_cast<WORD>(location), static_cast<WORD>(elementOffsetOf(a)), type, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD,
+                elements[count++] = {static_cast<WORD>(location), static_cast<WORD>(elementOffsetOf(a)), static_cast<BYTE>(type), D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD,
                                      static_cast<BYTE>(location)};
             } else {
                 // An attribute with no array behind it is the constant (0, 0, 0, 1) in OpenGL; the stream reads the one vertex of zeroVB with stride 0.

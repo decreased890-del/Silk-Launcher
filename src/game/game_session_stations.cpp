@@ -689,7 +689,7 @@ void GameSession::tickMaps() {
         if (id >= 0 && std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
     };
     for (int slot = 0; slot < Inventory::kSize; ++slot) add(inventory_.item(slot).mapId);
-    if (RemoteMenu* menu = remoteMenu_.get()) {
+    if (RemoteMenu* menu = remoteMenuOpen_ ? remoteMenu_.get() : nullptr) {  // (a closed menu keeps its slots, not necessarily its containers)
         for (int slot = 0; slot < menu->slotCount(); ++slot) add(menu->slot(slot).getItem().mapId);
     }
     if (ids.empty()) return;

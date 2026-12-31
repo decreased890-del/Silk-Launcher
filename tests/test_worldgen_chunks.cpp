@@ -145,7 +145,7 @@ void testStructureTemplates(const GameData& gd) {
             CHECK(!piece->palette.empty());
             for (const auto& block : piece->blocks) {
                 if (block.x < 0 || block.x >= piece->size[0] || block.y < 0 || block.y >= piece->size[1] || block.z < 0 || block.z >= piece->size[2]) ++bad;
-                if (block.hasNbt) ++withNbt;
+                if (block.tag >= 0) ++withNbt;
             }
             blocks += static_cast<long>(piece->blocks.size());
             // The palette entries are the game's block state strings ("minecraft:oak_planks", and with properties "minecraft:oak_stairs[facing=east,...]").

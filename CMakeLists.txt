@@ -588,6 +588,7 @@ add_library(falcon_core
     src/world/analog_output.cpp
     src/world/dispenser.cpp
     src/world/loot.cpp
+    src/world/melee.cpp
     src/world/trading.cpp
     src/world/potions.cpp
     src/world/enchantments.cpp

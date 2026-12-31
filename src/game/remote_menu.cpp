@@ -475,6 +475,17 @@ void RemoteMenu::bindContainer(Container* storage) {
     }
 }
 
+void RemoteMenu::detachStorage() {
+    if (store_ == nullptr || store_ == &owned_) return;
+    Container* const old = store_;
+    owned_ = SimpleContainer(old->size());
+    for (int slot = 0; slot < old->size(); ++slot) owned_.item(slot) = old->item(slot);
+    for (const std::unique_ptr<Slot>& slot : slots_) {
+        if (slot->container == old) slot->container = &owned_;
+    }
+    store_ = &owned_;
+}
+
 // CraftingMenu.slotChangedCraftingGrid: the result is what the recipes make of the grid.
 void RemoteMenu::updateCraftingResult() {
     if (updating_) return;
@@ -547,6 +558,8 @@ void RemoteMenu::setAnvilResult(const ItemStack& result, int cost, int materials
 // ItemCombinerMenu.removed does it for the anvil and the grindstone; a table has no block entity to keep them), and for an anvil's two
 // inputs — but not for its result, which the game's ResultContainer throws away with the window.
 void RemoteMenu::removed() {
+    if (removed_) return;
+    removed_ = true;
     ContainerMenu::removed();
     if (!localCrafting_ && !localEnchanting_ && !localAnvil_ && !localStonecutter_ && !localLoom_ && !localGrindstone_ && !localSmithing_ && !localCartography_ &&
         !localCrafter_) {

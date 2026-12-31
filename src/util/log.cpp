@@ -527,8 +527,15 @@ std::vector<std::string> stackFromContext(CONTEXT* original) {
 }
 
 std::vector<std::string> stackHere() {
+    // Loaded by hand: the Windows XP headers (the _WIN32_WINNT this build uses for TLS 1.2) leave the declaration
+    // out even though kernel32 has exported it since XP, and the Microsoft headers reject the direct call.
+    using CaptureStackBackTraceFn = WORD(NTAPI*)(DWORD, DWORD, PVOID*, PDWORD);
+    static const CaptureStackBackTraceFn capture = [] {
+        const HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
+        return kernel == nullptr ? nullptr : reinterpret_cast<CaptureStackBackTraceFn>(reinterpret_cast<void*>(GetProcAddress(kernel, "RtlCaptureStackBackTrace")));
+    }();
     void* frames[48];
-    const USHORT n = CaptureStackBackTrace(1, 48, frames, nullptr);
+    const USHORT n = capture != nullptr ? capture(1, 48, frames, nullptr) : 0;
     std::vector<std::string> out;
     for (USHORT i = 0; i < n; ++i) out.push_back(describeAddress(reinterpret_cast<std::uintptr_t>(frames[i])));
     return out;

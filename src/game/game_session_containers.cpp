@@ -276,6 +276,7 @@ void GameSession::renderChestLids(const std::array<double, 3>& camPos) {
 
 void GameSession::openLocalMenu(RemoteMenuKind kind, int rows, Container* storage, bool local, const std::string& title, StorageKind storageKind, const std::array<int, 3>* at) {
     remoteMenu_.reset();
+    openStoragePos_.reset();
     remoteMenu_ = std::make_unique<RemoteMenu>(inventoryMenu_->player(), kind, rows, 1, storage, local);
     const std::string soundBase = storageKind == StorageKind::Chest      ? "block.chest"
                                   : storageKind == StorageKind::EnderChest ? "block.ender_chest"
@@ -398,6 +399,50 @@ void GameSession::tickAnimatedChests() {
             ++i;
         }
     }
+}
+
+void GameSession::onBlockStorageRemoved(const BlockStorage& storage) {
+    RemoteMenu* menu = remoteMenu_.get();
+    if (menu == nullptr) return;
+    const Container* bound = menu->boundStorage();
+    if (bound == nullptr) return;
+    const bool direct = bound == &storage.items;
+    const bool compoundRefs = openCompound_ != nullptr && openCompound_->references(storage.items);
+    const bool usesCompound = bound != nullptr && bound == openCompound_.get();
+    if (!direct && !(usesCompound && compoundRefs)) {
+        if (compoundRefs) openCompound_.reset();  // (a compound left over from an earlier double chest, not shown now)
+        return;
+    }
+    // The slots still point into the storage that is about to go: copy them into the menu's own container first, so a screen
+    // that draws one more frame (or a menu that is only remembered after its close) never touches freed memory.
+    menu->detachStorage();
+    if (compoundRefs) openCompound_.reset();
+    if (remoteMenuOpen_) {
+        menu->removed();  // (returns the carried stack, clears the menu's own state and runs the close callbacks)
+        remoteMenuOpen_ = false;
+        openStoragePos_.reset();
+        containerCloseRequested_ = true;
+    }
+}
+
+void GameSession::detachMenuStorage() {
+    RemoteMenu* menu = remoteMenu_.get();
+    if (menu == nullptr) return;
+    const bool compound = openCompound_ != nullptr && menu->boundStorage() == openCompound_.get();
+    menu->detachStorage();
+    if (compound) openCompound_.reset();
+}
+
+void GameSession::closeOpenMenuForWorldChange() {
+    RemoteMenu* menu = remoteMenu_.get();
+    if (menu == nullptr) return;
+    const bool wasOpen = remoteMenuOpen_;
+    detachMenuStorage();
+    if (!wasOpen) return;
+    menu->removed();
+    remoteMenuOpen_ = false;
+    openStoragePos_.reset();
+    containerCloseRequested_ = true;
 }
 
 // The right click on a block that opens a window: true if it was one (the click is used up, nothing is put down).

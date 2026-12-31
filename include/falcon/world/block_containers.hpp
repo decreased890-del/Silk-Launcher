@@ -41,6 +41,8 @@ public:
         first_.setChanged();
         second_.setChanged();
     }
+    // Whether one of the two halves is this container (used to let a menu go before a block storage is destroyed).
+    [[nodiscard]] bool references(const Container& container) const { return &first_ == &container || &second_ == &container; }
 
 private:
     Container& first_;
@@ -165,11 +167,14 @@ public:
     std::unique_ptr<BlockStorage> take(const Pos& pos);
     [[nodiscard]] std::map<Pos, std::unique_ptr<BlockStorage>>& all() { return storages_; }
     [[nodiscard]] std::size_t size() const { return storages_.size(); }
-    void clear() { storages_.clear(); }
+    void clear();
 
     // A list of compounds ({x, y, z, kind, items, furnace}); fromNbt replaces everything with what such a list holds (a stack of an item this game does not know is skipped).
     [[nodiscard]] NbtTag toNbt() const;
     void fromNbt(const NbtTag& list);
+
+    // Called with a storage just before it is taken out, replaced or cleared (so that a menu showing its containers can let go first).
+    std::function<void(const Pos&, const BlockStorage&)> beforeRemove;
 
 private:
     std::map<Pos, std::unique_ptr<BlockStorage>> storages_;

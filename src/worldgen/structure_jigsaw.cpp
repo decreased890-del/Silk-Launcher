@@ -272,11 +272,11 @@ std::vector<Connector> connectorsOf(const StructureTemplate& templ, const BlockR
         connector.x = block.x;
         connector.y = block.y;
         connector.z = block.z;
-        if (!block.hasNbt) continue;
-        connector.name = block.nbt.getString("name");
-        connector.target = block.nbt.getString("target");
-        connector.pool = block.nbt.getString("pool");
-        if (const std::string finalState = block.nbt.getString("final_state"); !finalState.empty() && finalState != "minecraft:air") {
+        if (block.tag < 0) continue;
+        connector.name = templ.tags[static_cast<std::size_t>(block.tag)].getString("name");
+        connector.target = templ.tags[static_cast<std::size_t>(block.tag)].getString("target");
+        connector.pool = templ.tags[static_cast<std::size_t>(block.tag)].getString("pool");
+        if (const std::string finalState = templ.tags[static_cast<std::size_t>(block.tag)].getString("final_state"); !finalState.empty() && finalState != "minecraft:air") {
             connector.finalState = registry.parse(finalState).value_or(Block::Air);
         }
         const Block state = registry.parse(stateText).value_or(Block::Air);
@@ -592,8 +592,8 @@ JigsawResult buildJigsaw(const JigsawSpec& spec, const std::string& dataRoot, co
                 // A jigsaw block is never placed: the game's jigsaw_replacement processor puts the block entity's final
                 // state there, and air when it has none.
                 state = Block::Air;
-                if (block.hasNbt) {
-                    const std::string finalState = block.nbt.getString("final_state");
+                if (block.tag >= 0) {
+                    const std::string finalState = piece.templ->tags[static_cast<std::size_t>(block.tag)].getString("final_state");
                     if (!finalState.empty() && finalState != "minecraft:air") state = registry.parse(finalState).value_or(Block::Air);
                 }
             } else {
@@ -607,7 +607,6 @@ JigsawResult buildJigsaw(const JigsawSpec& spec, const std::string& dataRoot, co
                     break;
                 }
             }
-
             if (hasTerrain && piece.terrainMatching) {
                 if (state == Block::Air) continue;
                 const int colGround = spec.firstFreeHeight(wx, wz);
@@ -627,18 +626,22 @@ JigsawResult buildJigsaw(const JigsawSpec& spec, const std::string& dataRoot, co
                     result.blocks.push_back(PlacedStructureBlock{wx, wy + 1, wz, Block::Air});
                     result.blocks.push_back(PlacedStructureBlock{wx, wy + 2, wz, Block::Air});
                 }
-                if (block.hasNbt && stateText.rfind("minecraft:jigsaw", 0) != 0) {
-                    result.blockEntities.push_back(PlacedBlockEntity{wx, wy, wz, block.nbt.getString("id"), block.nbt});
+                if (block.tag >= 0 && stateText.rfind("minecraft:jigsaw", 0) != 0) {
+                    const NbtTag& tag = piece.templ->tags[static_cast<std::size_t>(block.tag)];
+                    result.blockEntities.push_back(PlacedBlockEntity{wx, wy, wz, tag.getString("id"), tag});
                 }
             } else {
                 const int wy = pieceBaseY + ly;
                 if (state == Block::Air) {
-                    if (hasTerrain) result.blocks.push_back(PlacedStructureBlock{wx, wy, wz, Block::Air});
+                    if (hasTerrain && (ly > 0 || wy > spec.firstFreeHeight(wx, wz))) {
+                        result.blocks.push_back(PlacedStructureBlock{wx, wy, wz, Block::Air});
+                    }
                     continue;
                 }
                 result.blocks.push_back(PlacedStructureBlock{wx, wy, wz, state});
-                if (block.hasNbt && stateText.rfind("minecraft:jigsaw", 0) != 0) {
-                    result.blockEntities.push_back(PlacedBlockEntity{wx, wy, wz, block.nbt.getString("id"), block.nbt});
+                if (block.tag >= 0 && stateText.rfind("minecraft:jigsaw", 0) != 0) {
+                    const NbtTag& tag = piece.templ->tags[static_cast<std::size_t>(block.tag)];
+                    result.blockEntities.push_back(PlacedBlockEntity{wx, wy, wz, tag.getString("id"), tag});
                 }
                 if (hasTerrain && ly == 0 && foundationBlock != Block::Air) {
                     const int colGround = spec.firstFreeHeight(wx, wz);

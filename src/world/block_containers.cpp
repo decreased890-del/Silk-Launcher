@@ -88,13 +88,19 @@ CookingKind cookingKindOf(StorageKind kind) {
 
 BlockStorage& BlockStorages::ensure(const Pos& pos, StorageKind kind) {
     auto it = storages_.find(pos);
-    if (it == storages_.end() || it->second->kind != kind) it = storages_.insert_or_assign(pos, std::make_unique<BlockStorage>(kind)).first;
+    if (it == storages_.end()) return *storages_.emplace(pos, std::make_unique<BlockStorage>(kind)).first->second;
+    if (it->second->kind != kind) {
+        if (beforeRemove) beforeRemove(pos, *it->second);
+        it = storages_.insert_or_assign(pos, std::make_unique<BlockStorage>(kind)).first;
+    }
     return *it->second;
 }
 
 BlockStorage& BlockStorages::ensure(const Pos& pos, StorageKind kind, int slots) {
     auto it = storages_.find(pos);
-    if (it == storages_.end() || it->second->kind != kind || it->second->items.size() != slots) {
+    if (it == storages_.end()) return *storages_.emplace(pos, std::make_unique<BlockStorage>(kind, slots)).first->second;
+    if (it->second->kind != kind || it->second->items.size() != slots) {
+        if (beforeRemove) beforeRemove(pos, *it->second);
         it = storages_.insert_or_assign(pos, std::make_unique<BlockStorage>(kind, slots)).first;
     }
     return *it->second;
@@ -108,9 +114,17 @@ BlockStorage* BlockStorages::find(const Pos& pos) {
 std::unique_ptr<BlockStorage> BlockStorages::take(const Pos& pos) {
     const auto it = storages_.find(pos);
     if (it == storages_.end()) return nullptr;
+    if (beforeRemove) beforeRemove(pos, *it->second);
     auto out = std::move(it->second);
     storages_.erase(it);
     return out;
+}
+
+void BlockStorages::clear() {
+    if (beforeRemove) {
+        for (const auto& [pos, storage] : storages_) beforeRemove(pos, *storage);
+    }
+    storages_.clear();
 }
 
 NbtTag BlockStorages::toNbt() const {
@@ -195,7 +209,7 @@ NbtTag BlockStorages::toNbt() const {
 }
 
 void BlockStorages::fromNbt(const NbtTag& list) {
-    storages_.clear();
+    clear();
     if (list.type != NbtTag::Type::List) return;
     for (const NbtTag& t : list.items) {
         const int kindNumber = static_cast<int>(t.getInt("kind", 0));

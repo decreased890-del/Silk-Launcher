@@ -217,6 +217,12 @@ public:
     void slotsChanged() override;
     void removed() override;
 
+    // The container the container slots show (null for a menu with none); points inside the menu until detachStorage().
+    [[nodiscard]] const Container* boundStorage() const { return store_; }
+    // A container the menu shows is about to be destroyed: copy what it holds into the menu's own container and point every
+    // slot that showed it there. The menu stays safe to draw until its screen is gone.
+    void detachStorage();
+
 private:
     RemoteMenuKind kind_;
     int rows_;
@@ -247,6 +253,7 @@ private:
     int anvilMaterialsUsed_ = 0;    // what the result in the anvil's result slot spends of the second slot
     int grindstoneExperience_ = 0;  // what taking the grindstone's result pays
     bool updating_ = false;
+    bool removed_ = false;          // removed() runs once (a window forced shut may be closed again by its screen)
     int data_[kDataSize] = {};
 };
 

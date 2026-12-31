@@ -77,8 +77,9 @@ std::optional<StructureTemplate> StructureTemplate::read(const std::vector<unsig
         block.z = static_cast<std::int16_t>(intOf(*pos, 2));
         block.palette = static_cast<std::uint16_t>(std::max<std::int64_t>(0, item.getInt("state", 0)));
         if (const NbtTag* nbt = item.get("nbt")) {  // a chest's contents, a spawner's, a door's
-            block.hasNbt = true;
-            block.nbt = *nbt;
+            if (block.palette >= out.palette.size()) continue;
+            block.tag = static_cast<std::int32_t>(out.tags.size());
+            out.tags.push_back(*nbt);
         }
         if (block.palette >= out.palette.size()) continue;  // (a file that does not make sense: leave the block out)
         out.blocks.push_back(std::move(block));

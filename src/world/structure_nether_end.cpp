@@ -79,8 +79,9 @@ bool Structures::placeTemplate(Placer& at, const char* name, int dx, int dy, int
         const std::string& stateText = templ->palette[block.palette];
         // Data markers from End City templates (Chest, Sentry shulker, Elytra item frame).
         if (stateText.rfind("minecraft:structure_block", 0) == 0) {
-            if (block.hasNbt) {
-                const std::string meta = block.nbt.getString("metadata");
+            if (block.tag >= 0) {
+                const NbtTag& tag = templ->tags[static_cast<std::size_t>(block.tag)];
+                const std::string meta = tag.getString("metadata");
                 const int wx = at.ox + dx + lx, wy = dy + ly, wz = at.oz + dz + lz;
                 if (meta.rfind("Chest", 0) == 0) {
                     NbtTag be = NbtTag::compound();
@@ -108,8 +109,9 @@ bool Structures::placeTemplate(Placer& at, const char* name, int dx, int dy, int
         // The templates list their air as well (a city's rooms are cut out with it), so air is written as a hole.
         if (!registry_.isAir(state)) at.put(dx + lx, dy + ly, dz + lz, state);
         else if (air) at.clear(dx + lx, dy + ly, dz + lz);
-        if (block.hasNbt && !registry_.isAir(state)) {
-            at.blockEntity(dx + lx, dy + ly, dz + lz, block.nbt.getString("id"), block.nbt);
+        if (block.tag >= 0 && !registry_.isAir(state)) {
+            const NbtTag& tag = templ->tags[static_cast<std::size_t>(block.tag)];
+            at.blockEntity(dx + lx, dy + ly, dz + lz, tag.getString("id"), tag);
         }
     }
     if (!templ->entities.empty()) {

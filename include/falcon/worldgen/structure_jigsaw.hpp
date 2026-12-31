@@ -71,11 +71,6 @@ struct JigsawSpec {
     std::function<int(int, int)> firstFreeHeight;
 };
 
-struct PlacedStructureBlock {
-    int x = 0, y = 0, z = 0;  // world coordinates
-    Block state = Block::Air;
-};
-
 struct PlacedBlockEntity {
     int x = 0, y = 0, z = 0;
     std::string id;
@@ -87,6 +82,12 @@ struct PlacedEntity {
     double x = 0.0, y = 0.0, z = 0.0;
     float yaw = 0.0f;
     NbtTag nbt;
+};
+
+struct PlacedStructureBlock {
+    int x = 0, y = 0, z = 0;  // world coordinates
+    Block state = Block::Air;
+    std::uint32_t loot = 0;  // 1 + an index into the list's `loot`, 0 for none (kept apart: a layout is millions of blocks)
 };
 
 struct JigsawResult {

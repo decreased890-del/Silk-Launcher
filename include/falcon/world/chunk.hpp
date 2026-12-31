@@ -177,11 +177,13 @@ struct ChunkPosHash {
 // The chunks that are loaded. Only the main thread touches it; other threads work on SectionPtr snapshots.
 class Level {
 public:
-    void putChunk(ChunkPos pos, std::shared_ptr<Chunk> chunk) {
+    // Pass the key by reference: MSVC's optimized unordered_map insert path can miscompile the key when
+    // it arrives as a by-value struct next to the shared_ptr mapped value, silently collapsing loaded chunks.
+    void putChunk(const ChunkPos& pos, std::shared_ptr<Chunk> chunk) {
         chunks_[pos] = std::move(chunk);
         invalidateCache();
     }
-    void removeChunk(ChunkPos pos) {
+    void removeChunk(const ChunkPos& pos) {
         chunks_.erase(pos);
         invalidateCache();
     }

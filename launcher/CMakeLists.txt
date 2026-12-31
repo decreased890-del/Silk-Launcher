@@ -198,6 +198,9 @@ PRODUCTVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSI
 
     # Windows 7: the two functions of Windows 8 that the drawing library imports (src/compat/synch_shim.c).
     add_library(falcon_synch_shim SHARED EXCLUDE_FROM_ALL src/compat/synch_shim.c)
+    if(MSVC)
+        target_sources(falcon_synch_shim PRIVATE src/compat/synch_shim.def)
+    endif()
     set_target_properties(falcon_synch_shim PROPERTIES PREFIX "" OUTPUT_NAME "api-ms-win-core-synch-l1-2-0")
     if(MINGW)
         target_link_options(falcon_synch_shim PRIVATE -static)
@@ -253,6 +256,10 @@ PRODUCTVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSI
     set_target_properties(falcon_launcher PROPERTIES OUTPUT_NAME "FalconLauncher")
     if(MINGW)
         target_link_options(falcon_launcher PRIVATE -static)
+    endif()
+    if(MSVC)
+        # The manifest is already resource 24 of falcon_launcher.rc; MSVC's own embedded /MANIFEST:EMBED,ID=1 is a duplicate resource.
+        target_link_options(falcon_launcher PRIVATE /MANIFEST:NO)
     endif()
     if(COMMAND falcon_windows_link_options)
         falcon_windows_link_options(falcon_launcher)  # (Windows header versions, fixed timestamp: see the root CMakeLists.txt)

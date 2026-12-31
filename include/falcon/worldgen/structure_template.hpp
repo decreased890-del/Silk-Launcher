@@ -24,8 +24,9 @@ struct StructureTemplate {
     struct Block {
         std::int16_t x = 0, y = 0, z = 0;  // from the template's own corner
         std::uint16_t palette = 0;         // index into `palette`
-        bool hasNbt = false;               // a chest, a spawner, a door's half ... the game keeps its tag here
-        NbtTag nbt;
+        // A chest, a spawner, a door's half ...: the game keeps a tag on the block. An index into `tags`, -1 for none (nearly
+        // every block: a tag held in the block itself would be ten times the rest of it).
+        std::int32_t tag = -1;
     };
 
     struct Entity {
@@ -42,6 +43,7 @@ struct StructureTemplate {
     std::vector<std::vector<std::string>> allPalettes;
     std::vector<Block> blocks;
     std::vector<Entity> entities;  // template entities (shulkers, elytra item frames, etc.)
+    std::vector<NbtTag> tags;
 
     [[nodiscard]] bool empty() const { return blocks.empty() || size[0] <= 0 || size[1] <= 0 || size[2] <= 0; }
     // The palette entry of the block at a template position, or -1 when there is none (air is simply absent from the list).

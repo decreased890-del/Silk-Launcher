@@ -4,9 +4,17 @@
 #include <windows.h>
 #include <string.h>
 
-__declspec(dllexport) BOOL WINAPI WaitOnAddress(volatile VOID* address, PVOID compare, SIZE_T size, DWORD milliseconds) {
+/* MSVC raises C2375 when a definition adds dllexport to a function its headers already declared without it; the exports of that build come
+ * from synch_shim.def instead. */
+#ifdef _MSC_VER
+#define FALCON_SYNCH_EXPORT
+#else
+#define FALCON_SYNCH_EXPORT __declspec(dllexport)
+#endif
+
+FALCON_SYNCH_EXPORT BOOL WINAPI WaitOnAddress(volatile VOID* address, PVOID compare, SIZE_T size, DWORD milliseconds) {
     if (memcmp((const void*)address, compare, size) == 0) Sleep(milliseconds == 0 ? 0 : 1);
     return TRUE;
 }
 
-__declspec(dllexport) VOID WINAPI WakeByAddressSingle(PVOID address) { (void)address; }
+FALCON_SYNCH_EXPORT VOID WINAPI WakeByAddressSingle(PVOID address) { (void)address; }

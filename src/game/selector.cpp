@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 
 namespace falcon {
 
@@ -62,7 +63,7 @@ void bounds(const std::string& text, double& lo, double& hi) {
 }
 
 bool inBounds(const std::string& text, double value) {
-    double lo = -1.0 / 0.0, hi = 1.0 / 0.0;
+    double lo = -std::numeric_limits<double>::infinity(), hi = std::numeric_limits<double>::infinity();
     bounds(text, lo, hi);
     return value >= lo && value <= hi;
 }
