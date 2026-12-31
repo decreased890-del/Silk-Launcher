@@ -21,6 +21,7 @@ struct TextSpan {
     bool italic = false;
     bool underlined = false;
     bool strikethrough = false;
+    std::string font;          // "namespace:name" of the font the component names, "" for the default
     bool operator==(const TextSpan&) const = default;
 };
 using StyledText = std::vector<TextSpan>;

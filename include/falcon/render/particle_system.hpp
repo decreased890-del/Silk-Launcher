@@ -173,6 +173,8 @@ public:
     // The program and the buffers of the batch (needs the GL context: call it once the window exists). The atlas of pictures is made the first time a burst asks
     // for a sprite that has not been loaded yet, so a run that never spawns a particle costs nothing.
     void init();
+    // After the resource packs changed: every particle in the air and every picture read so far go; the next ones read the new files.
+    void reload();
     // Where particles/*.json and textures/particle/*.png are read from (the resource packs in use included). Not owned.
     void setResources(const ResourceManager* resources) { resources_ = resources; }
     // What lights a particle that is not full bright: the sky and block light (0..15) of a block. The session gives the world's own (lightAtWithCarried, so a torch

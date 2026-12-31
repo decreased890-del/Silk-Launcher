@@ -662,6 +662,7 @@ int Client::run() {
     }
     memStage("language");
     Font font = Font::fromData(fontLoad.get());
+    Font::setNamedSource(&resources);
     memStage("font");
     for (const std::string& w : font.warnings()) falcon::log::line("font: %s\n", w.c_str());
     falcon::log::line("loaded %zu language strings\n", language.size());
@@ -1309,7 +1310,11 @@ int Client::run() {
         // Resource packs that finished loading in the background go live here, between frames.
         // Screens are rebuilt so they pick up new text, and memory the old resources used is returned.
         const bool resourcesReloaded = reloader.update();
-        if (resourcesReloaded) trimWorkingSet();
+        if (resourcesReloaded) {
+            Font::setNamedSource(&resources);  // (read again from the new packs)
+            if (services.session != nullptr) services.session->reloadResources();  // (a pack chosen, or sent by a server, while in a world)
+            trimWorkingSet();
+        }
 
         // Leaving a world: close every screen above the title, then let the world go (its GL objects with it).
         if (quitWorldRequested) {
@@ -1698,6 +1703,7 @@ int Client::run() {
             }
             if (session->consumeContainerOpen() && session->remoteMenu() != nullptr) {  // a chest, a furnace ... that the server opened
                 auto containerScreen = std::make_unique<RemoteContainerScreen>(navigator, services, *session->remoteMenu(), session->remoteMenuTitle());
+                containerScreen->styledTitle = session->remoteMenuStyledTitle();
                 containerScreen->enchantmentName = [&session](int id, int level) { return session ? session->enchantmentName(id, level) : std::string(); };
                 screens.push_back(std::move(containerScreen));
                 screens.back()->resize(guiWidth, guiHeight);

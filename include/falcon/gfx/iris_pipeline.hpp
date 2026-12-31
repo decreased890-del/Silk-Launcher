@@ -210,6 +210,9 @@ public:
     [[nodiscard]] bool skyBasicActive() const { return skybasic_.program != 0; }
     [[nodiscard]] bool skyTexturedActive() const { return skytextured_.program != 0; }
 
+    // The block pictures changed (another resource pack): the atlas made from them is made again at the next frame.
+    void forgetBlockAtlas() { atlasLayers_ = 0; }
+
     // ---- the geometry of the entities, the hand, the weather and the rest ----
     // Whether the pack has a program for it (and has not switched it off): the renderer draws that
     // geometry through drawObjects instead of its own shader.

@@ -700,8 +700,6 @@ WorldRenderer::WorldRenderer(BlockModels& models, std::int64_t seed, TerrainStyl
     skyGlow_ = sky_.uniform("uGlow");
     skyMoon_ = sky_.uniform("uMoon");
     skyCelestial_ = sky_.uniform("uCelestial");
-    celestialImage_ = makeCelestialAtlas(models.resources());
-    celestial_ = Texture2D(celestialImage_, FilterMode::Nearest);
     sprites_.init();
     // The Overworld decorates through the window (world/proto_window.hpp): its feature table, and the buildings as the last
     // step of a chunk.
@@ -711,55 +709,8 @@ WorldRenderer::WorldRenderer(BlockModels& models, std::int64_t seed, TerrainStyl
         const std::shared_ptr<const Decorator> decorator = decorator_;
         build_ = [decorator](Chunk& chunk, int chunkX, int chunkZ) { decorator->build(chunk, chunkX, chunkZ); };
     }
-    resetPipeline();  // (the Overworld's chunk pipeline: the decorator's feature table over this generator)    // The game's own cloud picture: 256 by 256 texels, 12 blocks to a texel, so the layer repeats every 3072 blocks. Its alpha says which cells are cloud
-    // (CloudRenderer.isCellEmpty: under 10 is not); the cells are kept for the mesh, and a white texel is the plain face colour.
-    if (const auto bytes = models.resources().readBytes(ResourceLocation("minecraft", "textures/environment/clouds.png"))) {
-        if (auto image = decodePng(*bytes); image && !image->empty()) {
-            cloudTexture_ = Texture2D(*image, FilterMode::Nearest);
-            cloudMapWidth_ = image->width;
-            cloudMapHeight_ = image->height;
-            cloudCells_.resize(static_cast<std::size_t>(image->width) * static_cast<std::size_t>(image->height));
-            for (int y = 0; y < image->height; ++y) {
-                for (int x = 0; x < image->width; ++x) {
-                    // The cloud picture is 1-bit greyscale (white cloud, black clear): its cloud mask is the pixel's
-                    // brightness (alpha is opaque everywhere), unlike the old RGBA picture whose alpha was the mask.
-                    const unsigned char* pixel = image->rgba.data() + (static_cast<std::size_t>(y) * static_cast<std::size_t>(image->width) + static_cast<std::size_t>(x)) * 4;
-                    const unsigned value = pixel[3] == 255 ? static_cast<unsigned>(std::max({pixel[0], pixel[1], pixel[2]})) : static_cast<unsigned>(pixel[3]);
-                    cloudCells_[static_cast<std::size_t>(y) * static_cast<std::size_t>(image->width) + static_cast<std::size_t>(x)] = value >= 10 ? 1 : 0;
-                }
-            }
-            Image white;
-            white.width = 1;
-            white.height = 1;
-            white.rgba = {255, 255, 255, 255};
-            cloudPlain_ = Texture2D(white, FilterMode::Nearest);
-        }
-    }
-    if (const auto bytes = models.resources().readBytes(ResourceLocation("minecraft", "textures/environment/rain.png"))) {
-        if (auto image = decodePng(*bytes); image && !image->empty()) rainTexture_ = Texture2D(*image, FilterMode::Nearest);
-    }
-    if (const auto bytes = models.resources().readBytes(ResourceLocation("minecraft", "textures/environment/snow.png"))) {
-        if (auto image = decodePng(*bytes); image && !image->empty()) snowTexture_ = Texture2D(*image, FilterMode::Nearest);
-    }
-    // The End portals' starfield: the game's two textures (TheEndPortalRenderer.END_SKY_LOCATION / END_PORTAL_LOCATION), repeating because
-    // each of the fifteen layers translates and scales the screen into them. The blocks are found by their atlas layer in the world shader.
-    const auto loadEndTexture = [&](const char* path) -> Texture2D {
-        const auto bytes = models.resources().readBytes(ResourceLocation("minecraft", path));
-        if (!bytes) return {};
-        auto image = decodePng(*bytes);
-        if (!image || image->empty()) return {};
-        Texture2D texture(*image, FilterMode::Linear);
-        gl::BindTexture(gl::TEXTURE_2D, texture.id());
-        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, static_cast<gl::GLint>(gl::REPEAT));
-        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, static_cast<gl::GLint>(gl::REPEAT));
-        return texture;
-    };
-    endSky_ = loadEndTexture("textures/environment/end_sky.png");
-    endPortal_ = loadEndTexture("textures/entity/end_portal/end_portal.png");
-    if (endSky_.id() != 0 && endPortal_.id() != 0) {
-        endPortalLayer_ = static_cast<int>(models_.layerFor("block/end_portal"));
-        endGatewayLayer_ = static_cast<int>(models_.layerFor("block/end_gateway"));
-    }
+    resetPipeline();  // (the Overworld's chunk pipeline: the decorator's feature table over this generator)
+    loadPictures();
     lineViewProj_ = lines_.uniform("uViewProj");
     crackViewProj_ = cracks_.uniform("uViewProj");
     crackTex_ = cracks_.uniform("uTex");
@@ -1351,13 +1302,80 @@ void WorldRenderer::requestLight(ChunkPos pos, bool force) {
     else pool_.submitAt(pos.x, pos.z, playerChunkX_.load(), playerChunkZ_.load(), -0.5f, std::move(job));
 }
 
+void WorldRenderer::loadPictures() {
+    const BlockModels& models = models_;
+    celestialImage_ = makeCelestialAtlas(models.resources());
+    celestial_ = Texture2D(celestialImage_, FilterMode::Nearest);
+    // The game's own cloud picture: 256 by 256 texels, 12 blocks to a texel, so the layer repeats every 3072 blocks. Its alpha says which cells are cloud
+    // (CloudRenderer.isCellEmpty: under 10 is not); the cells are kept for the mesh, and a white texel is the plain face colour.
+    if (const auto bytes = models.resources().readBytes(ResourceLocation("minecraft", "textures/environment/clouds.png"))) {
+        if (auto image = decodePng(*bytes); image && !image->empty()) {
+            cloudTexture_ = Texture2D(*image, FilterMode::Nearest);
+            cloudMapWidth_ = image->width;
+            cloudMapHeight_ = image->height;
+            cloudCells_.resize(static_cast<std::size_t>(image->width) * static_cast<std::size_t>(image->height));
+            for (int y = 0; y < image->height; ++y) {
+                for (int x = 0; x < image->width; ++x) {
+                    // The cloud picture is 1-bit greyscale (white cloud, black clear): its cloud mask is the pixel's
+                    // brightness (alpha is opaque everywhere), unlike the old RGBA picture whose alpha was the mask.
+                    const unsigned char* pixel = image->rgba.data() + (static_cast<std::size_t>(y) * static_cast<std::size_t>(image->width) + static_cast<std::size_t>(x)) * 4;
+                    const unsigned value = pixel[3] == 255 ? static_cast<unsigned>(std::max({pixel[0], pixel[1], pixel[2]})) : static_cast<unsigned>(pixel[3]);
+                    cloudCells_[static_cast<std::size_t>(y) * static_cast<std::size_t>(image->width) + static_cast<std::size_t>(x)] = value >= 10 ? 1 : 0;
+                }
+            }
+            Image white;
+            white.width = 1;
+            white.height = 1;
+            white.rgba = {255, 255, 255, 255};
+            cloudPlain_ = Texture2D(white, FilterMode::Nearest);
+        }
+    }
+    if (const auto bytes = models.resources().readBytes(ResourceLocation("minecraft", "textures/environment/rain.png"))) {
+        if (auto image = decodePng(*bytes); image && !image->empty()) rainTexture_ = Texture2D(*image, FilterMode::Nearest);
+    }
+    if (const auto bytes = models.resources().readBytes(ResourceLocation("minecraft", "textures/environment/snow.png"))) {
+        if (auto image = decodePng(*bytes); image && !image->empty()) snowTexture_ = Texture2D(*image, FilterMode::Nearest);
+    }
+    // The End portals' starfield: the game's two textures (TheEndPortalRenderer.END_SKY_LOCATION / END_PORTAL_LOCATION), repeating because
+    // each of the fifteen layers translates and scales the screen into them. The blocks are found by their atlas layer in the world shader.
+    const auto loadEndTexture = [&](const char* path) -> Texture2D {
+        const auto bytes = models.resources().readBytes(ResourceLocation("minecraft", path));
+        if (!bytes) return {};
+        auto image = decodePng(*bytes);
+        if (!image || image->empty()) return {};
+        Texture2D texture(*image, FilterMode::Linear);
+        gl::BindTexture(gl::TEXTURE_2D, texture.id());
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, static_cast<gl::GLint>(gl::REPEAT));
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, static_cast<gl::GLint>(gl::REPEAT));
+        return texture;
+    };
+    endSky_ = loadEndTexture("textures/environment/end_sky.png");
+    endPortal_ = loadEndTexture("textures/entity/end_portal/end_portal.png");
+    if (endSky_.id() != 0 && endPortal_.id() != 0) {
+        endPortalLayer_ = static_cast<int>(models_.layerFor("block/end_portal"));
+        endGatewayLayer_ = static_cast<int>(models_.layerFor("block/end_gateway"));
+    }
+}
+
+void WorldRenderer::reloadResources() {
+    models_.reload();
+    loadPictures();
+    if (iris_ != nullptr) iris_->forgetBlockAtlas();
+    remeshAll();
+}
+
 void WorldRenderer::remeshAll() {
     // The light and leaf shape are baked into the vertices, so every section already on the GPU has to be built again.
-    const std::vector<SectionKey> keys(meshRequested_.begin(), meshRequested_.end());
+    // Also the sections that have a mesh but are no longer "requested": one skipped as out of range keeps the mesh it had, and would go on showing
+    // the old look (vanilla water among a shader pack's) until the player came near.
+    std::unordered_set<SectionKey, SectionKeyHash> keys(meshRequested_.begin(), meshRequested_.end());
+    for (const auto& entry : sections_) keys.insert(entry.first);
     const int pcx = playerChunkX_.load(), pcz = playerChunkZ_.load();
     for (const SectionKey& key : keys) {
+        if (level_.chunk({key.x, key.z}) == nullptr) continue;
+        meshRequested_.insert(key);
         const int dx = key.x - pcx, dz = key.z - pcz;
-        requestSectionMesh(key, static_cast<float>(dx * dx + dz * dz));
+        requestSectionMesh(key, static_cast<float>(dx * dx + dz * dz), sections_.contains(key));  // (what is drawn is rebuilt however far it is)
     }
 }
 
@@ -1400,11 +1418,11 @@ void WorldRenderer::setCarriedLight(int x, int y, int z, int level) {
     gl::ActiveTexture(gl::TEXTURE0);
 }
 
-void WorldRenderer::requestSectionMesh(const SectionKey& key, float priority) {
+void WorldRenderer::requestSectionMesh(const SectionKey& key, float priority, bool keep) {
     const std::uint32_t gen = ++meshGen_[key];
     ++meshing_;
     meshPending_.insert(key);  // until its result is applied (uploadMesh): what sectionReady() looks at
-    const bool keepFar = remote_;  // server-pushed chunks may arrive before playerChunkX_/Z_ catches up to a teleport
+    const bool keepFar = keep || remote_;  // server-pushed chunks may arrive before playerChunkX_/Z_ catches up to a teleport
     auto job = [this, key, gen, keepFar, merge = iris_ == nullptr, stamp = stampOf({key.x, key.z}), around = meshSnapshot(key)] {
         MeshResult result{key, stamp, {}, 0, 0, 0, gen, {}, {}, kVisibilityOpen, {}, false};
         const int ddx = key.x - playerChunkX_.load();

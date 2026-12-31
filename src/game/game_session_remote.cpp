@@ -232,6 +232,7 @@ net::ComponentIds componentIds(const std::filesystem::path& dataRoot) {
     ids.enchantments = id("minecraft:enchantments");
     ids.glintOverride = id("minecraft:enchantment_glint_override");
     ids.tooltipDisplay = id("minecraft:tooltip_display");
+    ids.itemModel = id("minecraft:item_model");
     ids.customData = id("minecraft:custom_data");
     for (const auto& [name, entry] : entries->items()) {  // every type the game has, with how it is written when that is known
         const int number = entry.value("protocol_id", -1);
@@ -623,6 +624,7 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
             if (remote_ && remote_->inPlay()) remote_->sendContainerButton(id, button);
         };
         remoteMenuTitle_ = plainText(title);
+        remoteMenuStyledTitle_ = title;
         remoteMenuOpen_ = true;
         containerOpenRequested_ = true;
     };

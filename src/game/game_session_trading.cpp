@@ -123,6 +123,7 @@ bool GameSession::openVillagerTrades(int mobId) {
     remoteMenu_->traderXp = trader.xp;
     remoteMenu_->showProgress = trader.level >= 1 && trader.level <= 5;
     remoteMenuTitle_ = villagerName(services_.language, trader.profession);
+    remoteMenuStyledTitle_.clear();
     remoteMenuOpen_ = true;
     containerOpenRequested_ = true;
     return true;

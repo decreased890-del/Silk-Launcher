@@ -74,6 +74,9 @@ public:
     [[nodiscard]] bool hasPending() const { return pendingFlag_.load(std::memory_order_acquire); }
     // Main thread, with a GL context: makes the texture array hold every picture loaded so far.
     void uploadPending();
+    // Main thread, between frames, after the resource packs changed: every picture is read again (at the new pack's size, each in the layer it had,
+    // so meshes and whatever else holds a layer number stay right) and every state is baked again from the new models the next time it is asked for.
+    void reload();
     // "See-Through Leaves" off: leaf layers (textures whose mcmeta says dark_cutout) are given the opaque-leaf variant (their
     // holes filled with the nearest leaf colour, alpha 255, plain mip levels) so solid leaf blocks and the far trees stay
     // green; on again puts the game's dark_cutout leaves back. Main thread, with a GL context.
@@ -131,6 +134,8 @@ private:
     };
 
     const StateRender* bake(Block block) const;
+    std::uint16_t layerForLocked(const std::string& name) const;  // (textureMutex_ is held)
+    void startPictures();  // the layer size, layer 0 and the colour maps (textureMutex_ is held, or nothing else runs yet)
     const BlockStateSpec& blockState(const std::string& blockName) const;
     std::shared_ptr<const RawModel> loadModel(const std::string& name) const;
     QuadList bakeModel(const std::string& name, int x, int y, bool uvlock) const;

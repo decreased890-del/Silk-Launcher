@@ -304,6 +304,11 @@ BlockModels::BlockModels(const ResourceManager& resources, const BlockRegistry& 
     : resources_(resources), registry_(registry) {
     slots_ = std::make_unique<std::atomic<const StateRender*>[]>(registry.stateCount());
     for (std::size_t i = 0; i < registry.stateCount(); ++i) slots_[i].store(nullptr, std::memory_order_relaxed);
+    startPictures();
+}
+
+void BlockModels::startPictures() {
+    tile_ = 16;
     // The size of every layer: the size of the stone picture (16 in the game, bigger in a high-resolution pack).
     if (const auto bytes = resources_.readBytes(locationOf("block/stone", "textures/", ".png"))) {
         if (const auto stone = decodePng(*bytes); stone && stone->width > 0) tile_ = stone->width;
@@ -327,6 +332,29 @@ BlockModels::BlockModels(const ResourceManager& resources, const BlockRegistry& 
     dryFoliageMap_ = loadMap("dry_foliage");
 }
 
+void BlockModels::reload() {
+    std::lock_guard<std::mutex> bakeLock(bakeMutex_);  // (a worker in the middle of a bake finishes it first)
+    std::lock_guard<std::mutex> textureLock(textureMutex_);
+    // What is baked is dropped, not freed: a mesh being built still reads the states it was handed (owned_ keeps them for the life of the world).
+    for (std::size_t i = 0; i < registry_.stateCount(); ++i) slots_[i].store(nullptr, std::memory_order_release);
+    blockStates_.clear();
+    rawModels_.clear();
+    bakedModels_.clear();
+    std::vector<std::string> names(layers_.size());
+    for (const auto& [name, layer] : layerOf_) names[layer] = name;
+    layerOf_.clear();
+    layers_.clear();
+    layerMips_.clear();
+    layerTypes_.clear();
+    leafLayers_.clear();
+    animations_.clear();
+    startPictures();
+    for (std::size_t i = 1; i < names.size(); ++i) layerForLocked(names[i]);  // (in layer order: each lands where it was)
+    uploaded_ = 0;
+    arrayCapacity_ = 0;  // (the array is made again: the size of a layer may have changed)
+    pendingFlag_.store(true, std::memory_order_release);
+}
+
 BlockModels::~BlockModels() = default;
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -337,6 +365,10 @@ std::uint16_t BlockModels::layerFor(const std::string& texture) const {
     if (!name.empty() && name[0] == '~') name.erase(0, 1);  // (the see-through marker a model's own texture value carries, as in "~minecraft:block/glass")
     name = stripNamespace(name);
     std::lock_guard<std::mutex> lock(textureMutex_);
+    return layerForLocked(name);
+}
+
+std::uint16_t BlockModels::layerForLocked(const std::string& name) const {
     if (const auto it = layerOf_.find(name); it != layerOf_.end()) return it->second;
     const std::size_t maxLayers = static_cast<std::size_t>(std::clamp(gl::maxArrayTextureLayers(), 256, 4000));
     if (layers_.size() >= maxLayers) return 0;

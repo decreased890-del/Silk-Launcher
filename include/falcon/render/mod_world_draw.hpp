@@ -103,6 +103,12 @@ public:
     // What the world gives it, once: where a picture by resource location comes from (the game's assets and the resource packs in use) and the light of a
     // block (sky and block light 0..15, a torch in the player's hand included - the same one the particles are lit by). Until the light is attached every
     // primitive is drawn at its own brightness.
+    // After the resource packs changed: the pictures named so far are read again.
+    void reload() {
+        clear();
+        textures_.clear();
+        textureIndex_.clear();
+    }
     void attach(const ResourceManager& resources, std::function<void(int x, int y, int z, int& sky, int& block)> light);
 
     // A picture to draw with: "minecraft:block/stone" or "examplemod:textures/block/marker.png" (the "textures/" and the ".png" are added when they are not

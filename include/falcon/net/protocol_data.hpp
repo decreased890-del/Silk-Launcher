@@ -100,7 +100,7 @@ enum class ParticleData : std::uint8_t { None, BlockState, Int, IntFloat, Float,
 
 struct ComponentIds {
     int damage = -1, repairCost = -1, maxStackSize = -1, maxDamage = -1, unbreakable = -1, customName = -1, itemName = -1, enchantments = -1, glintOverride = -1,
-        tooltipDisplay = -1, customData = -1;
+        tooltipDisplay = -1, customData = -1, itemModel = -1;
     std::unordered_map<int, ComponentKind> kinds;  // by the component type's number: every type of the game's registry that can be read
 };
 

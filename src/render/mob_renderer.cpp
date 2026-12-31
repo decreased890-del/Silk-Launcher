@@ -855,11 +855,11 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         gl::Disable(gl::BLEND);
     }
     if (loaded.eyesTexture && !vertices.empty()) {
-        // EyesLayer: true fullbright additive pass (vShade forced to 1.0), depth writes off, restore DepthFunc afterwards.
+        // EyesLayer: fullbright alpha-blended pass (vShade forced to 1.0) so glowing eyes stay crisp and vivid in both daylight and darkness.
         std::vector<Vertex> eyeVerts = vertices;
         for (Vertex& v : eyeVerts) v.shade = 1.0f;
         gl::Enable(gl::BLEND);
-        gl::BlendFuncSeparate(gl::ONE, gl::ONE, gl::ZERO, gl::ONE);
+        gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
         gl::DepthFunc(gl::LEQUAL);
         gl::DepthMask(gl::FALSE_);
         if (!drawThroughPack(pack_, eyeVerts, *loaded.eyesTexture, 1.0f, 1.0f, 1.0f, 1.0f, 15, 15, type.c_str())) {

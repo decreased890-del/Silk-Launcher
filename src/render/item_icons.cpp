@@ -1042,7 +1042,7 @@ ItemIcons::Rendered ItemIcons::renderPart(const IconPart& part, int size, int st
 
 // What a picture is kept under: the item model, and the colour of the stack when it has one of its own (so dyed leather of two colours are two pictures).
 std::string ItemIcons::iconKey(const ItemStack& stack) {
-    const std::string& model = stack.type().itemModel;
+    const std::string& model = stack.modelName();
     return stack.tintColor >= 0 ? model + "#" + std::to_string(stack.tintColor) : model;
 }
 
@@ -1101,7 +1101,7 @@ Image ItemIcons::renderInWorld(const ItemStack& stack, int size) {
 
 Image ItemIcons::renderWith(const ItemStack& stack, int size, const ItemModelProperties& properties) {
     if (stack.isEmpty()) return blankImage(size);
-    return renderModelWith(stack.type().itemModel, size, stack.tintColor, properties);
+    return renderModelWith(stack.modelName(), size, stack.tintColor, properties);
 }
 
 Image ItemIcons::renderModel(const std::string& itemModel, int size, int stackColor) { return renderModelWith(itemModel, size, stackColor, ItemModelProperties{}); }
@@ -1121,7 +1121,7 @@ Image ItemIcons::renderModelWith(const std::string& itemModel, int size, int sta
 
 std::string ItemIcons::kindOf(const ItemStack& stack) {
     if (stack.isEmpty()) return "empty";
-    return kindOfModel(stack.type().itemModel);
+    return kindOfModel(stack.modelName());
 }
 
 std::string ItemIcons::kindOfModel(const std::string& itemModel) {
@@ -1150,12 +1150,31 @@ void ItemIcons::setScale(int guiScale) {
     queue_.clear();
 }
 
+void ItemIcons::reload() {
+    cell_.clear();
+    next_ = 0;
+    {
+        std::unique_lock<std::mutex> lock(queueMutex_);
+        queue_.clear();
+        idle_.wait(lock, [this] { return !busy_; });  // (the picture the worker is in the middle of is from the old packs)
+        ready_.clear();
+        queued_.clear();
+    }
+    std::lock_guard<std::mutex> lock(renderMutex_);
+    resolved_.clear();
+    textures_.clear();
+    chestModel_.reset();
+    chestModelTried_ = false;
+    tridentModel_.reset();
+    tridentModelTried_ = false;
+}
+
 // The atlas cell of a stack: the model it resolves to this frame, not the numbers that picked it, so that a bow drawn and a bow
 // at rest that come to the same model share one picture and one cell.
 std::string ItemIcons::pictureKey(const ItemStack& stack, const ItemModelProperties& properties) {
     std::string key = iconKey(stack);
     if (stack.isEmpty()) return key;
-    const ResolvedItemModel& model = resolved(stack.type().itemModel, "gui", properties);
+    const ResolvedItemModel& model = resolved(stack.modelName(), "gui", properties);
     for (const IconPart& part : model.parts) key += "|" + part.model + "/" + part.special + "/" + part.specialDetail + "/" + part.specialTexture;
     return key;
 }

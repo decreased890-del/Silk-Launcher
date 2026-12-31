@@ -64,6 +64,14 @@ void ParticleSystem::clear() {
     attackEmitters_.clear();
 }
 
+void ParticleSystem::reload() {
+    clear();
+    sheets_.clear();
+    sheetIndex_.clear();
+    missing_.clear();
+    atlas_ = Texture2D::empty(kAtlasSize, kAtlasSize, FilterMode::Nearest);
+}
+
 float Particle::lifeFactor(Curve curve, double t) {
     const double u = std::clamp(t, 0.0, 1.0);
     switch (curve) {

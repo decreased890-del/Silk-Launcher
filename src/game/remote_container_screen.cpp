@@ -5,6 +5,7 @@
 #include "falcon/game/item_render.hpp"
 #include "falcon/world/block_containers.hpp"
 #include "falcon/world/stations.hpp"
+#include "game_session_internal.hpp"
 
 #include <GLFW/glfw3.h>
 
@@ -879,8 +880,9 @@ void RemoteContainerScreen::drawLabels(GuiGraphics& g, int mouseX, int mouseY) {
                           menu_.kind() == RemoteMenuKind::Smoker;
     // (a book's window is the book's own picture: its title is written on the page, and it has no inventory label)
     if (menu_.kind() == RemoteMenuKind::Lectern || menu_.kind() == RemoteMenuKind::Book) return;
-    const int titleX = menu_.kind() == RemoteMenuKind::Anvil ? 60 : menu_.kind() == RemoteMenuKind::Crafting ? 29 : centered ? (imageWidth_ - g.textWidth(title_)) / 2 : 8;  // (the anvil's title is beside its hammer)
-    g.text(title_, static_cast<float>(leftPos_ + titleX), static_cast<float>(topPos_ + 6), kLabelColor, /*shadow=*/false);
+    const int titleX = menu_.kind() == RemoteMenuKind::Anvil ? 60 : menu_.kind() == RemoteMenuKind::Crafting ? 29 : centered ? (imageWidth_ - (styledTitle.empty() ? g.textWidth(title_) : styledWidth(g, styledTitle))) / 2 : 8;  // (the anvil's title is beside its hammer)
+    if (styledTitle.empty()) g.text(title_, static_cast<float>(leftPos_ + titleX), static_cast<float>(topPos_ + 6), kLabelColor, /*shadow=*/false);
+    else drawStyled(g, styledTitle, static_cast<float>(leftPos_ + titleX), static_cast<float>(topPos_ + 6), kLabelColor & 0xFFFFFFu, false);
     const std::string inventory = text("container.inventory");
     // (the beacon's window is 230 wide and its inventory 36 in: BeaconScreen puts the label there)
     const int inventoryX = menu_.kind() == RemoteMenuKind::Beacon ? 36 : 8;

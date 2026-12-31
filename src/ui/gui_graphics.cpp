@@ -185,7 +185,7 @@ void GuiGraphics::drawTextPass(std::string_view text, float x, float y, std::uin
     float pen = x;
     const float shear = italic ? 1.5f : 0.0f;
     for (const char32_t cp : decodeUtf8(text)) {
-        const Glyph& g = font_.glyph(cp);
+        const Glyph& g = activeFont().glyph(cp);
         if (g.texture != nullptr) {
             renderer_.quadSheared(*g.texture, pen + g.x0, y + g.y0, pen + g.x1, y + g.y1, g.u0, g.v0,
                                   g.u1, g.v1, shear, argb);
@@ -350,7 +350,7 @@ void GuiGraphics::text(std::string_view text, float x, float y, std::uint32_t ar
     if (shadow) drawTextPass(text, x + 1.0f, y + 1.0f, shadowColor(argb), bold, italic);
     drawTextPass(text, x, y, argb, bold, italic);
     if (underline || strikethrough) {
-        const auto w = static_cast<float>(font_.width(text, bold));
+        const auto w = static_cast<float>(activeFont().width(text, bold));
         if (underline) {
             if (shadow) renderer_.fill(x + 1.0f, y + 9.0f, x + 1.0f + w, y + 10.0f, shadowColor(argb));
             renderer_.fill(x, y + 8.0f, x + w, y + 9.0f, argb);

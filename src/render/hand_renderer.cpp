@@ -401,7 +401,7 @@ const EntitySheet* HandRenderer::entitySheet(const std::string& path) {
 
 HandRenderer::DisplayModel HandRenderer::buildHeldModel(const ItemStack& stack, const ItemModelProperties& properties, const std::string& context) {
     DisplayModel model;
-    const ResolvedItemModel& resolved = icons_.resolved(stack.type().itemModel, context, properties);
+    const ResolvedItemModel& resolved = icons_.resolved(stack.modelName(), context, properties);
     if (resolved.empty || resolved.parts.empty()) return model;
     const auto transform = [&](const ItemModelInfo& info) {
         DisplayTransform t = info.transform(context);

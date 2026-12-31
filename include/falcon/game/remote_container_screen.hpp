@@ -23,6 +23,7 @@ public:
     void charTyped(unsigned int codePoint) override;
     // The names of enchantments by their number in the server's registry (for the clue of an enchanting table): set by the session.
     std::function<std::string(int enchantment, int level)> enchantmentName;
+    StyledText styledTitle;  // a server's title with its colours and fonts (a pack draws whole menus with them); empty: the plain one
 
 protected:
     void init() override;

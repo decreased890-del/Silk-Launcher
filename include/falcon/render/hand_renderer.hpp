@@ -160,6 +160,16 @@ private:
     bool slim_ = false;
     Texture2D skin_;
 public:
+    // After the resource packs changed: the models and pictures read so far are forgotten (the skin stays: it may be the player's own).
+    void reload() {
+        displayModels_.clear();
+        blockQuads_.clear();
+        entityModels_.clear();
+        entitySheets_.clear();
+        specialScans_.clear();
+        mapBackground_.reset();
+        mapBackgroundTried_ = false;
+    }
     // The arm in a skin of the player's own (supports both Classic 4px wide and Slim 3px Alex arms).
     void setSkin(const Image& skin, bool slim = false) {
         skin_ = Texture2D(skin, FilterMode::Nearest);

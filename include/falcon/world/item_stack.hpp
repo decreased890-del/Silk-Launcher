@@ -66,6 +66,9 @@ struct ItemStack {
 
     [[nodiscard]] bool isEmpty() const { return item == Item::Air || count <= 0; }
     [[nodiscard]] const ItemType& type() const { return itemRegistry().item(item); }
+    // The item definition it is drawn with: its own item_model component (a server pack's custom item), else its type's.
+    std::string itemModel;
+    [[nodiscard]] const std::string& modelName() const { return itemModel.empty() ? type().itemModel : itemModel; }
     [[nodiscard]] int maxStackSize() const { return type().maxStack; }
     [[nodiscard]] int maxDamage() const { return type().maxDamage; }
     // (an unbreakable component: the thing takes no wear)

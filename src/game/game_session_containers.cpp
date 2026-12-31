@@ -318,6 +318,7 @@ void GameSession::openLocalMenu(RemoteMenuKind kind, int rows, Container* storag
         };
     }
     remoteMenuTitle_ = title;
+    remoteMenuStyledTitle_.clear();
     remoteMenuOpen_ = true;
     containerOpenRequested_ = true;
     if (at != nullptr) openStoragePos_ = *at;

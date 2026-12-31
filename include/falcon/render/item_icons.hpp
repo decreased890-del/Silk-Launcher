@@ -142,6 +142,8 @@ public:
     // The GUI scale in use: icons are rendered at 16 * guiScale pixels so they draw at 1:1 (crisp, not resampled). When the
     // scale changes the icons are re-made at the new size. Call once a frame before drawing items.
     void setScale(int guiScale);
+    // Main thread, after the resource packs changed: every picture and model read so far is forgotten, and made again when next asked for.
+    void reload();
     // How many pixels of the atlas one icon fills now (the source size to blit from: see drawItem).
     [[nodiscard]] int iconPixels() const { return iconPixels_.load(std::memory_order_relaxed); }
 

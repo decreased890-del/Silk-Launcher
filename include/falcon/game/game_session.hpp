@@ -168,6 +168,7 @@ public:
     // closes it when the server does (consumeContainerClose()).
     [[nodiscard]] RemoteMenu* remoteMenu() { return remoteMenu_.get(); }
     [[nodiscard]] const std::string& remoteMenuTitle() const { return remoteMenuTitle_; }
+    [[nodiscard]] const StyledText& remoteMenuStyledTitle() const { return remoteMenuStyledTitle_; }
     // "Sharpness III" for the enchantment with this number in the server's registry and this level (what an enchanting table's clue says).
     [[nodiscard]] std::string enchantmentName(int id, int level) const;
     // This world's enchantments once they have been read (a table opened, an enchanted weapon swung); null before that. The tooltips
@@ -263,6 +264,8 @@ public:
     [[nodiscard]] Inventory& inventory() { return inventory_; }
     [[nodiscard]] InventoryMenu& inventoryMenu() { return *inventoryMenu_; }
     [[nodiscard]] ItemIcons& itemIcons() { return itemIcons_; }
+    // Main thread, between frames, after the resource packs in use changed: everything this world keeps of the old ones is read again.
+    void reloadResources();
     // The player in the inventory screens (the game's extractEntityInInventoryFollowsMouse): the player model in the box (x0, y0)-(x1, y1) of the
     // GUI, turned towards the mouse. `scale` is GUI units per block (30 in the survival inventory, 20 in the creative one).
     void drawPlayerPreview(GuiGraphics& graphics, int x0, int y0, int x1, int y1, float scale, float mouseX, float mouseY);
@@ -590,6 +593,7 @@ private:
     void breakItem(const ItemType& item);  // LivingEntity.breakItem: the bits and the crack of a worn-out thing
     void tickSpawnerFlames();
     void tickRainSplashes();
+    void loadBreakImages();
     // LevelEventHandler: the particles a numbered level event stands for.
     void levelEventParticles(int type, int x, int y, int z, int data);
     // The thrown things (game_session_thrown.cpp).
@@ -1764,6 +1768,7 @@ private:
     std::string localSkinHash_;                                                        // the skin of this player (empty: the plain Steve)
     std::unique_ptr<RemoteMenu> remoteMenu_;  // the container a server opened (kept after it is closed, so that nothing points at a menu that is gone)
     std::string remoteMenuTitle_;
+    StyledText remoteMenuStyledTitle_;
     BlockStorages storages_;                                // what the chests, furnaces ... of this world hold
     std::map<std::array<int, 3>, int> hopperCooldowns_;     // ticks until each hopper may move an item again
     SimpleContainer enderChest_{27};                        // the player's own ender chest (the same behind every ender chest block)

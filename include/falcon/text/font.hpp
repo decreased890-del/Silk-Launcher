@@ -64,6 +64,11 @@ public:
     static FontData prepare(const ResourceManager& resources, const std::string& name);
     static Font fromData(FontData data);
 
+    // The other fonts a chat component may name ("font": "shogun:menu"), read from the packs in use the first time each is wanted (GL thread).
+    // Setting the source again (the packs changed) forgets them. named() is null for the default font and for one that cannot be read.
+    static void setNamedSource(const ResourceManager* resources);
+    static const Font* named(const std::string& id);
+
     // Text width in pixels. Bold text is one pixel wider per glyph (the glyph is drawn twice).
     [[nodiscard]] int width(std::string_view utf8, bool bold = false) const;
     [[nodiscard]] const Glyph& glyph(char32_t codePoint) const;

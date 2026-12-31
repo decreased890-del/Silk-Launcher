@@ -48,6 +48,9 @@ public:
     [[nodiscard]] TextureManager& textures() { return textures_; }
     [[nodiscard]] int guiScale() const { return renderer_.guiScale(); }
     [[nodiscard]] const Font& font() const { return font_; }
+    // The font text() and textWidth() use until it is set back: one a component names (Font::named), or "" for the default.
+    void useFont(const std::string& id) const { named_ = id.empty() ? nullptr : Font::named(id); }
+    [[nodiscard]] const Font& activeFont() const { return named_ != nullptr ? *named_ : font_; }
 
     // Draws the (width x height) region starting at pixel (u, v) of the texture.
     void blit(const Texture2D& texture, int x, int y, float u, float v, int width, int height,
@@ -72,7 +75,7 @@ public:
     void text(std::string_view text, float x, float y, std::uint32_t argb, bool shadow = true,
               bool underline = false, bool bold = false, bool italic = false, bool strikethrough = false);
     [[nodiscard]] int textWidth(std::string_view text, bool bold = false) const {
-        return font_.width(text, bold);
+        return activeFont().width(text, bold);
     }
 
     // Asks for a tooltip for this frame (the last request wins); the screen draws it on top of
@@ -121,6 +124,7 @@ private:
     SpriteManager& sprites_;
     TextureManager& textures_;
     const Font& font_;
+    mutable const Font* named_ = nullptr;  // (measuring takes a const graphics)
     int guiWidth_ = 0;
     int guiHeight_ = 0;
     int framebufferWidth_ = 0;

@@ -747,19 +747,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
             mobHost.setBlock = [this](int x, int y, int z, Block b) { return setBlock(x, y, z, b); };  // (a shorn sheep eats the grass under it)
             mobSim_ = std::make_unique<Mobs>(std::move(mobHost), static_cast<std::uint64_t>(info_.seed));
         }
-        {  // the ten crack pictures drawn on a block being dug
-            std::vector<Image> stages;
-            for (int i = 0; i < 10; ++i) {
-                const auto bytes = resources.readBytes(ResourceLocation("minecraft", format("textures/block/destroy_stage_%d.png", i)));
-                const auto image = bytes ? decodePng(*bytes) : std::nullopt;
-                if (!image) {
-                    stages.clear();
-                    break;
-                }
-                stages.push_back(*image);
-            }
-            renderer_.setBreakImages(stages);
-        }
+        loadBreakImages();
     if (!support_) falcon::log::line("plant rules: %s (plants will not pop off)\n", supportError.c_str());
         std::string previewError;
         playerPreview_ = PlayerPreview::create(resources, dataRoot_, previewError);
@@ -1426,6 +1414,39 @@ void GameSession::pollDeferredLoads() {
         tradeData_ = std::move(deferred_->trades);
         if (!tradeData_) falcon::log::line("trades: %s (villagers have nothing to trade)\n", deferred_->tradeError.c_str());
     }
+}
+
+// The ten crack pictures drawn on a block being dug.
+void GameSession::loadBreakImages() {
+    std::vector<Image> stages;
+    for (int i = 0; i < 10; ++i) {
+        const auto bytes = resources_.readBytes(ResourceLocation("minecraft", format("textures/block/destroy_stage_%d.png", i)));
+        const auto image = bytes ? decodePng(*bytes) : std::nullopt;
+        if (!image) {
+            stages.clear();
+            break;
+        }
+        stages.push_back(*image);
+    }
+    renderer_.setBreakImages(stages);
+}
+
+void GameSession::reloadResources() {
+    renderer_.reloadResources();
+    itemIcons_.reload();
+    hand_.reload();
+    particles_.reload();
+    modWorldDraw_.reload();
+    loadBreakImages();
+    // What draws the living things keeps its pictures and models by name: made again, it reads the new ones.
+    std::string error;
+    if (playerPreview_) playerPreview_ = PlayerPreview::create(resources_, dataRoot_, error);
+    if (mobs_) mobs_ = MobRenderer::create(resources_, dataRoot_, error);
+    body_.reset();  // (ensurePlayerBody makes it when it is next wanted)
+    if (!error.empty()) falcon::log::line("resource packs: %s\n", error.c_str());
+    frameIcons_.clear();
+    modEntityTextures_.clear();
+    beaconBeamTried_ = crystalBeamTried_ = lecternBookTried_ = false;
 }
 
 void GameSession::ensurePlayerBody() {
