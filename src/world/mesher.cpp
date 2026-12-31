@@ -743,8 +743,8 @@ struct Mesher {
         const auto quad = [&](int face, const double (&heights)[4], int layer) {
             for (int i = 0; i < 4; ++i) {
                 const int* sel = kFaceCorners[face][i];
-                const double px = x + sel[0];
-                const double pz = z + sel[2];
+                double px = x + sel[0];
+                double pz = z + sel[2];
                 const double py = sel[1] ? y + heights[i] : y;
                 double u = 0, v = 0;
                 if (face == kUp || face == kDown) {
@@ -753,6 +753,11 @@ struct Mesher {
                     // Sides: across the width, and down from the surface.
                     u = (face == kEast) ? 16 - pz : (face == kWest) ? pz : (face == kNorth) ? 16 - px : px;
                     v = sel[1] ? 1.0 - heights[i] : 1.0;
+                    // The game's fluid renderer pulls a side a thousandth of a block in from its plane: a waterlogged block's water is in the same plane as the solid faces around it, and without the inset the two fight for the pixel.
+                    if (face == kEast) px -= 0.001;
+                    else if (face == kWest) px += 0.001;
+                    else if (face == kSouth) pz -= 0.001;
+                    else if (face == kNorth) pz += 0.001;
                 }
                 out.push_back(makeVertex(px, py, pz, layer, u, v, rgb, faceShade(face), sky255, block255));
             if (ids != nullptr) idList.push_back(id);
@@ -870,7 +875,8 @@ struct Mesher {
                         const auto emit = [&](bool reversed) {
                             const std::size_t at = out.size();
                             for (int i = 0; i < 4; ++i) {
-                                const double py = up ? y + value.h[i] : y;
+                                // A thousandth of a block inside the block's own space, as the game's fluid renderer does: a full surface then sits below the solid top it shares the plane with instead of fighting it.
+                                const double py = up ? y + value.h[i] - 0.001 : y + 0.001;
                                 double u = 0, v = 0;
                                 naturalUv(face, cx[i], py, cz[i], u, v);
                                 out.push_back(makeVertex(cx[i], py, cz[i], value.layer, u, v, value.rgb, faceShade(face), value.sky, value.block));

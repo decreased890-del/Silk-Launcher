@@ -227,8 +227,8 @@ void test_mesher() {
         fluidTops += pond.translucent[q].y > 3 * kMeshScale;
     }
     CHECK(fluidTops == 2);
-    // Every corner of it stands at a source block's height, 8/9 of a block above the fluid's floor.
-    for (const auto& v : pond.translucent) CHECK(std::abs(v.y - (3.0 + 8.0 / 9.0) * kMeshScale) < 3);
+    // Every corner of it stands at a source block's height, 8/9 of a block above the fluid's floor, a thousandth of a block lower (so it sits below a solid block's top in the same plane).
+    for (const auto& v : pond.translucent) CHECK(std::abs(v.y - ((3.0 + 8.0 / 9.0) - 0.001) * kMeshScale) < 3);
     // Two pools a block apart stay two quads: the merge never crosses a gap.
     {
         falcon::SectionBuilder two;
@@ -245,6 +245,19 @@ void test_mesher() {
     bath.set(5, 1, 5, cb.water);
     const auto drop = mesh(around(bath.build()));
     CHECK(falcon::quadCount(drop.translucent.size()) == 2 + 4);  // top (front and reversed) and four sides, stone below
+    // The sides are pulled a thousandth of a block in from the block's edges (so a side never fights a solid face in the same plane).
+    for (std::size_t q = 0; q < drop.translucent.size(); q += 4) {
+        const auto& a = drop.translucent[q];
+        const auto& b = drop.translucent[q + 1];
+        const auto& c = drop.translucent[q + 2];
+        const auto& d = drop.translucent[q + 3];
+        if (a.y == c.y) continue;  // top or bottom
+        const bool flatX = a.x == d.x && b.x == c.x;
+        const bool flatZ = a.z == d.z && b.z == c.z;
+        CHECK(flatX != flatZ);  // one coordinate is constant along the side
+        const auto constant = flatX ? a.x : a.z;
+        CHECK(constant > 5 * kMeshScale && constant < 6 * kMeshScale);  // strictly inside the block, not on its edge
+    }
 
     // Every cube quad is wound counter-clockwise seen from outside (so back-face culling keeps the right side).
     falcon::SectionBuilder cube;
