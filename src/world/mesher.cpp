@@ -30,6 +30,21 @@ struct Padded {
     [[nodiscard]] std::uint16_t flagsAt(int x, int y, int z) const { return flags[static_cast<std::size_t>(idx(x, y, z))]; }
 };
 
+// Height in sixteenths of a block of a full-footprint layer that fills only the bottom of its cell (snow layers, carpets);
+// 0 for every other block. The game's face occlusion (Block.shouldRenderFace) compares the two face shapes of a shared
+// side, so two of these side by side hide the shared side when the neighbour is at least as tall. Only full opaque cubes
+// hide it in this mesher otherwise, which left four invisible side quads on every snow layer of a snowfield.
+int bottomLayerHeight(const BlockRegistry& registry, Block block) {
+    const std::string& name = registry.type(block).name;
+    if (name == "snow") {
+        int layers = 0;
+        for (const char c : registry.get(block, "layers")) layers = layers * 10 + (c - '0');
+        return layers * 2;  // SnowLayerBlock.SHAPES: two pixels a layer
+    }
+    if (name == "moss_carpet" || name == "pale_moss_carpet") return 1;
+    return 0;
+}
+
 // For one axis, how neighbour -1, 0 and +1 map into the padded array: where it starts there, how many blocks it
 // covers, and where in the neighbour those blocks start.
 struct AxisSpan {
@@ -590,6 +605,12 @@ struct Mesher {
                     if (s.cullSame) {
                         const Block there = padded.at(x + step[0], y + step[1], z + step[2]);
                         if (sameBlock(block, there) || (s.leaves && leavesAt(x + step[0], y + step[1], z + step[2]))) continue;  // (as above)
+                    }
+                    // A snow layer or carpet beside one at least as tall: the shared side lies inside the two shapes and is
+                    // hidden (Block.shouldRenderFace: the neighbour's face occlusion shape covers this block's).
+                    if (quad.cullFace != kUp && quad.cullFace != kDown) {
+                        const int own = bottomLayerHeight(registry, block);
+                        if (own > 0 && bottomLayerHeight(registry, padded.at(x + step[0], y + step[1], z + step[2])) >= own) continue;
                     }
                 }
                 const std::uint32_t rgb = quad.tint >= 0 ? tint(s, x, z) : 0xFFFFFF;

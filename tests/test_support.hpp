@@ -136,6 +136,33 @@ public:
             if (registry.type(b).name == "grass_block") {
                 s.faceLayer = {kGrassSide, kGrassSide, kGrassTop, kGrassBottom, kGrassSide, kGrassSide};
             }
+        } else if (registry.type(b).name == "snow") {
+            // The snow layer's model (snow_height2..14): a full-footprint slab two pixels a layer tall, its sides and its
+            // underside cullable, its top always drawn.
+            int layers = 0;
+            for (const char c : registry.get(b, "layers")) layers = layers * 10 + (c - '0');
+            const float h = static_cast<float>(layers > 0 ? layers * 2 : 2) / 16.0f;
+            s.kind = falcon::RenderKind::Model;
+            auto quads = std::make_shared<std::vector<falcon::ModelQuad>>();
+            const auto quad = [&](int face, std::int8_t cull, std::array<std::array<float, 3>, 4> pos) {
+                falcon::ModelQuad q;
+                q.pos = pos;
+                q.face = static_cast<std::uint8_t>(face);
+                q.cullFace = cull;
+                q.axial = true;
+                q.layer = static_cast<std::uint16_t>(falcon::stateId(b));
+                quads->push_back(q);
+            };
+            quad(falcon::kUp, -1, {{{0, h, 0}, {0, h, 1}, {1, h, 1}, {1, h, 0}}});
+            quad(falcon::kDown, falcon::kDown, {{{0, 0, 1}, {0, 0, 0}, {1, 0, 0}, {1, 0, 1}}});
+            quad(falcon::kNorth, falcon::kNorth, {{{1, h, 0}, {1, 0, 0}, {0, 0, 0}, {0, h, 0}}});
+            quad(falcon::kSouth, falcon::kSouth, {{{0, h, 1}, {0, 0, 1}, {1, 0, 1}, {1, h, 1}}});
+            quad(falcon::kWest, falcon::kWest, {{{0, h, 0}, {0, 0, 0}, {0, 0, 1}, {0, h, 1}}});
+            quad(falcon::kEast, falcon::kEast, {{{1, h, 1}, {1, 0, 1}, {1, 0, 0}, {1, h, 0}}});
+            falcon::ModelPart part;
+            part.variants.push_back(falcon::ModelVariant{quads, 1});
+            part.totalWeight = 1;
+            s.parts.push_back(std::move(part));
         } else if (const std::string& name = registry.type(b).name; name.size() > 7 && name.compare(name.size() - 7, 7, "_leaves") == 0) {
             // (as BlockModels bakes them: a see-through cube whose faces between two of the same block are culled)
             s.kind = falcon::RenderKind::Cube;

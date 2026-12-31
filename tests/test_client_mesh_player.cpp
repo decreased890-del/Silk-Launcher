@@ -106,6 +106,40 @@ void test_mesher() {
     withWall.sections[static_cast<std::size_t>(falcon::SectionNeighborhood::slot(-1, 0, 0))] = wall.build();  // solid next door on -X
     CHECK(falcon::quadCount(mesh(withWall).opaque.size()) == 5);                                              // the -X face is hidden
 
+    // Snow layers: the shared side between two adjacent layers lies inside the two shapes and is not drawn
+    // (Block.shouldRenderFace's occlusion). Every snow block of a snowfield used to carry four hidden side quads: a grid of
+    // thin white strips when the camera clips under the snow, and wasted quads in every snowy chunk.
+    {
+        const falcon::BlockRegistry& registry = falcon::blockRegistry();
+        const Block snow1 = *registry.parse("snow[layers=1]");
+        const Block snow2 = *registry.parse("snow[layers=2]");
+        const auto snowQuads = [&](const falcon::SectionMesh& m, Block which) {
+            int n = 0;
+            for (std::size_t q = 0; q + 3 < m.opaque.size(); q += 4) {
+                if (m.opaque[q].layer == static_cast<int>(falcon::stateId(which))) ++n;
+            }
+            return n;
+        };
+        falcon::SectionBuilder patch;
+        patch.fillLayers(0, 1, cb.grassBlock);
+        for (int z = 4; z < 7; ++z) {
+            for (int x = 4; x < 7; ++x) patch.set(x, 1, z, snow1);
+        }
+        const auto snowy = mesh(around(patch.build()));
+        // 9 tops + 12 sides round the 3 by 3 patch; the 24 sides shared between its layers are gone (45 before).
+        CHECK(snowQuads(snowy, snow1) == 9 + 12);
+
+        // A one-layer snow beside a two-layer one: the short block's side toward the tall one is hidden, the tall block's
+        // side toward the short one shows (the short one does not cover it).
+        falcon::SectionBuilder step;
+        step.fillLayers(0, 1, cb.grassBlock);
+        step.set(2, 1, 2, snow1);
+        step.set(3, 1, 2, snow2);
+        const auto stepped = mesh(around(step.build()));
+        CHECK(snowQuads(stepped, snow1) == 1 + 3);
+        CHECK(snowQuads(stepped, snow2) == 1 + 4);
+    }
+
     // Leave opposite corners open on each side to exercise both ends of each mask and the gap between them.
     {
         const auto solid = wall.build();
