@@ -1,4 +1,5 @@
 #include "falcon/game/game_session.hpp"
+#include "falcon/game_version.hpp"
 #include "falcon/util/log.hpp"
 #include "game_session_internal.hpp"
 #include "falcon/game/block_placement.hpp"

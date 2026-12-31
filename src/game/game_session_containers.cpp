@@ -469,6 +469,8 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
         case StorageKind::DecoratedPot:       // (and a pot's one stack: GameSession::usePot)
         case StorageKind::Jukebox:            // (and a jukebox's disc: GameSession::useJukebox)
         case StorageKind::Campfire:           // (and a campfire's food: GameSession::useCampfire)
+        case StorageKind::TrialSpawner:       // (a trial spawner opens no window)
+        case StorageKind::Vault:              // (handled by GameSession::useVault)
             break;
         case StorageKind::None: break;
     }
