@@ -9,6 +9,8 @@
 
 #include <cstdlib>
 #include <fstream>
+#include <mutex>
+#include <thread>
 #include <unordered_map>
 
 namespace launcher {
@@ -108,11 +110,14 @@ public:
 private:
     using Pool = std::unordered_map<std::string, std::unique_ptr<falcon::TlsStream>>;
 
-    // One connection per host per thread, kept for the next request.
-    static Pool& pool() {
-        thread_local Pool connections;
-        return connections;
+    // One connection per host per thread, kept for the next request. Held by the client and not thread_local: this also runs on old Windows,
+    // where MinGW frees such storage before its destructor runs.
+    Pool& pool() {
+        const std::lock_guard<std::mutex> lock(poolsMutex_);
+        return pools_[std::this_thread::get_id()];  // (a reference into an unordered_map stays good as other threads add theirs)
     }
+    std::mutex poolsMutex_;
+    std::unordered_map<std::thread::id, Pool> pools_;
 
     // The request, following redirects. `wantBody` (when given) is asked about the final answer's head first: false skips the body. False with `error` when there is no answer at all.
     bool perform(const std::string& method, const std::string& startUrl, const HttpHeaders& callerHeaders, const std::string& callerBody, falcon::HttpHead& finalHead,

@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <mutex>
 #include <unordered_map>
 
 namespace launcher {
@@ -35,6 +36,7 @@ public:
         }
     }
     ~WinHttpClient() override {
+        for (auto& [key, connection] : connections_) WinHttpCloseHandle(connection);
         if (session_ != nullptr) WinHttpCloseHandle(session_);
     }
 
@@ -133,20 +135,16 @@ private:
         }
     };
 
-    // One connection per host per thread, kept for the next request (an install makes thousands to the same two hosts).
+    // One connection per host, kept for the next request (an install makes thousands to the same two hosts). WinHTTP's handles may be shared
+    // between threads. Not thread_local: MinGW frees such storage before running its destructor when a thread ends, which corrupted the heap
+    // and closed the launcher without a word as soon as the update check's thread finished.
     HINTERNET connectionFor(const std::wstring& host, INTERNET_PORT port) {
-        struct Cache {
-            std::unordered_map<std::wstring, HINTERNET> map;
-            ~Cache() {
-                for (auto& [k, h] : map) WinHttpCloseHandle(h);
-            }
-        };
-        thread_local Cache cache;
         const std::wstring key = host + L":" + std::to_wstring(port);
-        const auto it = cache.map.find(key);
-        if (it != cache.map.end()) return it->second;
+        const std::lock_guard<std::mutex> lock(connectionsMutex_);
+        const auto it = connections_.find(key);
+        if (it != connections_.end()) return it->second;
         HINTERNET c = WinHttpConnect(session_, host.c_str(), port, 0);
-        if (c != nullptr) cache.map[key] = c;
+        if (c != nullptr) connections_[key] = c;
         return c;
     }
 
@@ -208,6 +206,8 @@ private:
     }
 
     HINTERNET session_ = nullptr;
+    std::mutex connectionsMutex_;
+    std::unordered_map<std::wstring, HINTERNET> connections_;
 };
 
 }  // namespace
