@@ -99,6 +99,7 @@ public:
 
     // The old one-chunk path: decorates a freshly generated chunk with the features of the 3 x 3 around it, keeping the
     // writes that land inside it (see the comment above). Costs nine passes; the client uses decorateOnce.
+    [[nodiscard]] Block snowLayer() const;  // snow[layers=1], what freeze_top_layer lays
     void decorate(Chunk& chunk, int chunkX, int chunkZ, const worldgen::ChunkExtras& extras, std::vector<StepReport>* report = nullptr) const;
 
     // Decorates only the placed features whose configured feature is of `configuredType` ("minecraft:ore"), with the

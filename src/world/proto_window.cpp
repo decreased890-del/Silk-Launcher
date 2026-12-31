@@ -128,6 +128,7 @@ struct ProtoWindow::Impl {
         std::copy(biomeIds.begin(), biomeIds.end(), grid->ids.begin());
         chunk->biomes = std::move(grid);
         std::array<std::unique_ptr<SectionBuilder>, kSectionCount> builders;
+        const Block snow = features.snowLayer();
         for (int dz = -1; dz <= 1; ++dz) {
             for (int dx = -1; dx <= 1; ++dx) {
                 const Entry& pass = *window[cell(ix + dx, iz + dz)];
@@ -144,7 +145,12 @@ struct ProtoWindow::Impl {
                         builders[static_cast<std::size_t>(section)] = std::make_unique<SectionBuilder>();
                         builders[static_cast<std::size_t>(section)]->load(chunk->sections[static_cast<std::size_t>(section)]);
                     }
-                    builders[static_cast<std::size_t>(section)]->set(x & 15, write.y - (kMinY + section * 16), z & 15, write.block);
+                    SectionBuilder& builder = *builders[static_cast<std::size_t>(section)];
+                    const int y = write.y - (kMinY + section * 16);
+                    // freeze_top_layer comes after the plants and the trees, but a pass does not see its neighbours': the snow of this chunk must not
+                    // cut a plant of theirs in half (leaving a large fern's top standing on the snow) or eat a block of their tree.
+                    if (write.block == snow && builder.get(x & 15, y, z & 15) != Block::Air) continue;
+                    builder.set(x & 15, y, z & 15, write.block);
                 }
             }
         }

@@ -1917,6 +1917,8 @@ Features::~Features() = default;
 const std::vector<std::string>& Features::placedFeatureNames() const { return impl_->placedNames; }
 const std::vector<std::string>& Features::unsupportedFeatureNames() const { return impl_->unsupportedNames; }
 
+Block Features::snowLayer() const { return impl_->registry->parse("snow[layers=1]").value_or(Block::Air); }
+
 void Features::decorate(Chunk& chunk, int chunkX, int chunkZ, const worldgen::ChunkExtras& extras, std::vector<StepReport>* report) const {
     decorateFiltered(chunk, chunkX, chunkZ, extras, report, nullptr);
 }
