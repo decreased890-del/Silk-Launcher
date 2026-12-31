@@ -1581,6 +1581,11 @@ private:
     int droppedCount_ = 0;
     std::optional<BlockHit> target_;
     bool ready_ = false;
+    // Loading a world leaves most of the process's memory behind it, never touched again: once the workers have nothing left to do it is handed
+    // back to the system, once a world (doing it every time things went quiet stuttered).
+    void releaseLoadingMemory(double frameSeconds);
+    double settledSeconds_ = 0.0, sinceReady_ = 0.0;
+    bool loadingMemoryReleased_ = false;
     bool spawnFixupPending_ = false;  // the spawn position has not been checked against the decorated world yet (a new world)
     int spawnFixupTries_ = 0;
     bool loadingScreenShown_ = false;  // a loading screen the game asked for itself (a portal, a teleport, a server): shown at once, not after the wait has been noticed

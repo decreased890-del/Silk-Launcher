@@ -1409,6 +1409,18 @@ void GameSession::ensurePlayerBody() {
     if (!body_) falcon::log::line("player model: %s (F5 will not show the player)\n", bodyError.c_str());
 }
 
+void GameSession::releaseLoadingMemory(double frameSeconds) {
+    const RenderStats stats = renderer_.stats();
+    const bool busy = stats.jobsWaiting > 0 || renderer_.lodFillActive() || (services_.options.lodsEnabled && renderer_.lodStats().tilesBuilding > 0);
+    sinceReady_ += frameSeconds;
+    settledSeconds_ = busy ? 0.0 : settledSeconds_ + frameSeconds;
+    if (settledSeconds_ < 3.0 && sinceReady_ < 30.0) return;  // (a player who keeps flying, or LODs still filling the horizon, are never quiet: the loading is long over by then)
+    loadingMemoryReleased_ = true;
+    const std::size_t before = processWorkingSetBytes();
+    trimWorkingSet();
+    falcon::log::line("world settled after %.0f s: released loading memory (%.0f MB held before)\n", sinceReady_, static_cast<double>(before) / 1048576.0);
+}
+
 void GameSession::update(double dt, bool active, int framebufferWidth, int framebufferHeight, bool keepTicking) {
     pollDeferredLoads();
     framebufferWidth_ = framebufferWidth;
@@ -1523,6 +1535,7 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
     // next frame faults them all back in - a ~0.7 s stall that showed up as a stutter whenever the world went quiet. The memory it
     // saved is not worth the hitch; the working set is only trimmed once, after the initial load, from the client loop.)
     if (spawnFixupPending_ && ready_) settleSpawn();
+    if (ready_ && !loadingMemoryReleased_) releaseLoadingMemory(dt);
     if (!ready_) {
         // While a remote connection is still in handshake/login/configuration, let MultiplayerClient's own
         // joinStage_ timers govern progress instead of burning the Play-phase terrain load timeout.
