@@ -66,6 +66,9 @@ public:
     void addMessage(const std::string& text, const Font& font, const GameOptions& options);
     // The same with any measure of text width (a fixed-width one in the tests, which have no game font).
     void addMessage(const std::string& text, const TextMeasure& measure, const GameOptions& options);
+    // Adds an already-parsed StyledText (preserving 24-bit RGB colours and literal text without re-parsing formatting codes).
+    void addMessage(const StyledText& styled, const Font& font, const GameOptions& options);
+    void addMessage(const StyledText& styled, const TextMeasure& measure, const GameOptions& options);
     // A chat component as JSON ("{\"text\":\"hi\",\"clickEvent\":{...}}"), or a plain JSON string. The click and hover events and
     // the obfuscated flag of its runs are kept, which is what makes the log clickable.
     void addMessageJson(std::string_view json, const Font& font, const GameOptions& options);

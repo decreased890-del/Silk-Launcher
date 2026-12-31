@@ -1404,12 +1404,13 @@ void WorldRenderer::requestSectionMesh(const SectionKey& key, float priority) {
     const std::uint32_t gen = ++meshGen_[key];
     ++meshing_;
     meshPending_.insert(key);  // until its result is applied (uploadMesh): what sectionReady() looks at
-    auto job = [this, key, gen, merge = iris_ == nullptr, stamp = stampOf({key.x, key.z}), around = meshSnapshot(key)] {
+    const bool keepFar = remote_;  // server-pushed chunks may arrive before playerChunkX_/Z_ catches up to a teleport
+    auto job = [this, key, gen, keepFar, merge = iris_ == nullptr, stamp = stampOf({key.x, key.z}), around = meshSnapshot(key)] {
         MeshResult result{key, stamp, {}, 0, 0, 0, gen, {}, {}, kVisibilityOpen, {}, false};
         const int ddx = key.x - playerChunkX_.load();
         const int ddz = key.z - playerChunkZ_.load();
         const int far = wantedRadius_.load() + 3;
-        if (ddx * ddx + ddz * ddz <= far * far || inZoom({key.x, key.z}, true)) {
+        if (keepFar || ddx * ddx + ddz * ddz <= far * far || inZoom({key.x, key.z}, true)) {
             auto started = std::chrono::steady_clock::now();
             SectionMesh mesh = meshSection(around, models_, key.x * 16, kMinY + key.y * 16, key.z * 16, smoothLighting_, cutoutLeaves_, merge);
             addStageTime(kStageMesh, started);
@@ -1450,6 +1451,8 @@ void WorldRenderer::requestMeshes(ChunkPos pos) {
 void WorldRenderer::acceptChunk(ChunkPos pos, std::shared_ptr<Chunk> chunk, std::shared_ptr<worldgen::LodChunkSummary> summary) {
     // A chunk from a server comes with the light the server worked out, so there is nothing to light here (requestLight leaves it alone).
     const bool litByServer = chunk->light != nullptr;
+    const bool replaced = level_.chunk(pos) != nullptr;
+    if (replaced) dropSections(pos);  // clear stale section meshes and meshRequested_ so a resent chunk remeshes cleanly
     if (litByServer) {
         lightRequested_.erase(pos);
         ++lightStamps_[pos];  // invalidate any stale worker light job for an earlier chunk at this position
@@ -1463,7 +1466,19 @@ void WorldRenderer::acceptChunk(ChunkPos pos, std::shared_ptr<Chunk> chunk, std:
         for (int dx = -1; dx <= 1; ++dx) {
             const ChunkPos p{pos.x + dx, pos.z + dz};
             requestLight(p, false);
-            if (litByServer && level_.chunk(p) != nullptr && neighborsLit(p)) requestMeshes(p);
+            if (litByServer && level_.chunk(p) != nullptr && neighborsLit(p)) {
+                if (replaced && (dx != 0 || dz != 0) && (dx == 0 || dz == 0)) {
+                    const Chunk* neighbour = level_.chunk(p);
+                    const int ndx = p.x - playerChunkX_.load(), ndz = p.z - playerChunkZ_.load();
+                    const float priority = static_cast<float>(ndx * ndx + ndz * ndz);
+                    for (int sy = 0; sy < kSectionCount; ++sy) {
+                        if (!neighbour->sections[static_cast<std::size_t>(sy)]) continue;
+                        const SectionKey key{p.x, p.z, sy};
+                        if (meshRequested_.contains(key)) requestSectionMesh(key, priority);
+                    }
+                }
+                requestMeshes(p);
+            }
         }
     }
 }
@@ -1582,7 +1597,7 @@ void WorldRenderer::uploadMesh(MeshResult&& result) {
     if (const auto g = meshGen_.find(result.key); g != meshGen_.end() && g->second != result.gen) return;  // a newer request is on its way
     editRemesh_.erase(result.key);
     meshPending_.erase(result.key);  // the latest request for this section is back (even if it has nothing to draw)
-    if (result.skipped) {
+    if (result.skipped) {  // skipped while out of range: clear meshRequested_ so returning into range can mesh it later
         meshRequested_.erase(result.key);
         return;
     }
@@ -1840,41 +1855,40 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
         chunkResults_.insert(chunkResults_.begin(), std::make_move_iterator(done.begin() + static_cast<std::ptrdiff_t>(handled)), std::make_move_iterator(done.end()));
     }
 
-    // A server's chunks that came (and the ones it says to forget).
+    // A server's chunks, unloads, and light updates, applied in exact packet arrival order so a forget followed by
+    // a fresh chunk for the same coordinates in the same frame never deletes the new chunk.
     if (remote_) {
-        std::vector<std::pair<ChunkPos, std::shared_ptr<Chunk>>> arrived;
-        std::vector<ChunkPos> forgotten;
-        std::vector<std::pair<ChunkPos, ChunkLightPatch>> relit;
+        std::vector<RemoteEvent> events;
         {
             std::lock_guard<std::mutex> lock(remoteMutex_);
-            arrived.swap(remoteChunks_);
-            forgotten.swap(remoteForgets_);
-            relit.swap(remoteLights_);
+            events.swap(remoteEvents_);
         }
-        for (auto& [pos, chunk] : arrived) {
-            if (chunk == nullptr) {  // forgetAllChunks: the old world is gone
-                std::vector<ChunkPos> all;
-                for (const auto& [loaded, held] : level_.chunks()) all.push_back(loaded);
-                for (const ChunkPos& old : all) {
-                    dropSections(old);
-                    level_.removeChunk(old);
+        for (RemoteEvent& ev : events) {
+            switch (ev.kind) {
+                case RemoteEvent::Kind::ForgetAll: {
+                    std::vector<ChunkPos> all;
+                    for (const auto& [loaded, held] : level_.chunks()) all.push_back(loaded);
+                    for (const ChunkPos& old : all) {
+                        dropSections(old);
+                        level_.removeChunk(old);
+                    }
+                    realSummaries_.clear();
+                    realDirty_.clear();
+                    if (lod_) lod_->clearRealChunks();
+                    break;
                 }
-                lightRequested_.clear();
-                lightStamps_.clear();
-                meshRequested_.clear();
-                meshPending_.clear();
-                realSummaries_.clear();
-                realDirty_.clear();
-                if (lod_) lod_->clearRealChunks();
-                continue;
+                case RemoteEvent::Kind::Chunk:
+                    if (ev.chunk) acceptChunk(ev.pos, std::move(ev.chunk));
+                    break;
+                case RemoteEvent::Kind::Forget:
+                    dropSections(ev.pos);
+                    level_.removeChunk(ev.pos);
+                    break;
+                case RemoteEvent::Kind::Light:
+                    applyServerLight(ev.pos, ev.light);
+                    break;
             }
-            acceptChunk(pos, std::move(chunk));
         }
-        for (const ChunkPos& pos : forgotten) {
-            dropSections(pos);
-            level_.removeChunk(pos);
-        }
-        for (const auto& [pos, patch] : relit) applyServerLight(pos, patch);
     }
 
     // Light the workers finished.
@@ -2243,12 +2257,20 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
 
 void WorldRenderer::receiveChunk(ChunkPos pos, std::shared_ptr<Chunk> chunk) {
     std::lock_guard<std::mutex> lock(remoteMutex_);
-    remoteChunks_.emplace_back(pos, std::move(chunk));
+    RemoteEvent ev;
+    ev.kind = RemoteEvent::Kind::Chunk;
+    ev.pos = pos;
+    ev.chunk = std::move(chunk);
+    remoteEvents_.push_back(std::move(ev));
 }
 
 void WorldRenderer::receiveLight(ChunkPos pos, const ChunkLightPatch& patch) {
     std::lock_guard<std::mutex> lock(remoteMutex_);
-    remoteLights_.emplace_back(pos, patch);
+    RemoteEvent ev;
+    ev.kind = RemoteEvent::Kind::Light;
+    ev.pos = pos;
+    ev.light = patch;
+    remoteEvents_.push_back(std::move(ev));
 }
 
 // The server sent the light of a few sections of a chunk again: put them in its light and mesh the sections that changed, as a light job would.
@@ -2330,12 +2352,17 @@ void WorldRenderer::enterDimension(DimensionWorld world) {
 
 void WorldRenderer::forgetAllChunks() {
     std::lock_guard<std::mutex> lock(remoteMutex_);
-    remoteChunks_.emplace_back(ChunkPos{0, 0}, nullptr);  // (a chunk that is not there: everything before it goes)
+    RemoteEvent ev;
+    ev.kind = RemoteEvent::Kind::ForgetAll;
+    remoteEvents_.push_back(std::move(ev));
 }
 
 void WorldRenderer::forgetChunk(ChunkPos pos) {
     std::lock_guard<std::mutex> lock(remoteMutex_);
-    remoteForgets_.push_back(pos);
+    RemoteEvent ev;
+    ev.kind = RemoteEvent::Kind::Forget;
+    ev.pos = pos;
+    remoteEvents_.push_back(std::move(ev));
 }
 
 float WorldRenderer::loadProgress(int radius) const {

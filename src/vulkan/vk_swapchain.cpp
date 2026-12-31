@@ -8,8 +8,25 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
+#include <deque>
+#include <exception>
+#include <mutex>
 #include <stdexcept>
+#include <thread>
+#include <utility>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace falcon::vulkan {
 
@@ -24,7 +41,7 @@ struct Swapchain {
     std::vector<VkImage> images;
     std::vector<VkSemaphore> renderDone;  // one per image: signalled by the frame's submission, waited for by the present
     bool vsync = true;
-    bool dirty = true;
+    std::atomic<bool> dirty = true;  // (also set by the presenting thread)
 };
 Swapchain g_swap;
 
@@ -96,6 +113,7 @@ bool ensureSwapchain() {
     if (fw == 0 || fh == 0) return false;
     if (g_swap.handle != VK_NULL_HANDLE && !g_swap.dirty && g_swap.extent.width == fw && g_swap.extent.height == fh) return true;
 
+    waitPresented(nullptr);
     api::vkDeviceWaitIdle(c.device);
     VkSurfaceCapabilitiesKHR caps{};
     check(api::vkGetPhysicalDeviceSurfaceCapabilitiesKHR(c.physical, c.surface, &caps), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
@@ -301,52 +319,50 @@ void destroyBackbuffer() {
     bb = Backbuffer{};
 }
 
-void presentBackbuffer() {
+namespace {
+
+// One frame to put on the window: the copy onto a swapchain image, the submission of the frame and the present.
+struct PresentJob {
+    Frame* frame = nullptr;
+    VkImage picture = VK_NULL_HANDLE;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+};
+
+void showFrame(const PresentJob& job) {
     Core& c = core();
-    if (!c.frameBegun) return;  // (nothing was drawn this frame)
-    Backbuffer& bb = g_backbuffer;
-    Frame& f = frame();
-    const bool wantsPresent = c.presentable && c.surface != VK_NULL_HANDLE;
-    bool shown = false;
+    Frame& f = *job.frame;
     std::uint32_t index = 0;
-    if (wantsPresent && bb.color.image != VK_NULL_HANDLE) {
-        for (int attempt = 0; attempt < 2 && !shown; ++attempt) {
-            if (!ensureSwapchain()) break;
-            const VkResult r = api::vkAcquireNextImageKHR(c.device, g_swap.handle, UINT64_MAX, f.acquired, VK_NULL_HANDLE, &index);
-            if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) {
-                shown = true;
-                if (r == VK_SUBOPTIMAL_KHR) g_swap.dirty = true;
-            } else if (r == VK_ERROR_OUT_OF_DATE_KHR) {
-                g_swap.dirty = true;
-            } else {
-                check(r, "vkAcquireNextImageKHR");
-            }
-        }
-    }
-    if (!shown) {
-        submitFrame(VK_NULL_HANDLE, VK_NULL_HANDLE);
-        advanceFrame();
+    const VkResult got = api::vkAcquireNextImageKHR(c.device, g_swap.handle, UINT64_MAX, f.acquired, VK_NULL_HANDLE, &index);
+    if (got == VK_ERROR_OUT_OF_DATE_KHR) {  // (this frame is not shown; the next one makes a new swapchain)
+        g_swap.dirty = true;
+        queueFrame(f, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE);
         return;
     }
+    if (got == VK_SUBOPTIMAL_KHR) g_swap.dirty = true;
+    else check(got, "vkAcquireNextImageKHR");
 
-    VkCommandBuffer cb = f.cmd;
-    transitionImage(cb, bb.color.image, VK_IMAGE_ASPECT_COLOR_BIT, bb.colorLayout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-    bb.colorLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    check(api::vkResetCommandPool(c.device, f.presentPool, 0), "vkResetCommandPool");
+    VkCommandBufferBeginInfo bi{};
+    bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    check(api::vkBeginCommandBuffer(f.presentCmd, &bi), "vkBeginCommandBuffer");
     const VkImage target = g_swap.images[index];
-    transitionImage(cb, target, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    transitionImage(f.presentCmd, target, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkImageBlit blit{};
     blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     blit.srcOffsets[0] = {0, 0, 0};
-    blit.srcOffsets[1] = {static_cast<std::int32_t>(bb.width), static_cast<std::int32_t>(bb.height), 1};
+    blit.srcOffsets[1] = {static_cast<std::int32_t>(job.width), static_cast<std::int32_t>(job.height), 1};
     blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     // The picture's first row is its bottom: the copy turns it over.
     blit.dstOffsets[0] = {0, static_cast<std::int32_t>(g_swap.extent.height), 0};
     blit.dstOffsets[1] = {static_cast<std::int32_t>(g_swap.extent.width), 0, 1};
-    const bool sameSize = bb.width == g_swap.extent.width && bb.height == g_swap.extent.height;
-    api::vkCmdBlitImage(cb, bb.color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, sameSize ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
-    transitionImage(cb, target, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+    const bool sameSize = job.width == g_swap.extent.width && job.height == g_swap.extent.height;
+    api::vkCmdBlitImage(f.presentCmd, job.picture, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, sameSize ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
+    transitionImage(f.presentCmd, target, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+    check(api::vkEndCommandBuffer(f.presentCmd), "vkEndCommandBuffer");
 
-    submitFrame(f.acquired, g_swap.renderDone[index]);
+    queueFrame(f, f.presentCmd, f.acquired, g_swap.renderDone[index]);
     VkPresentInfoKHR pi{};
     pi.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
     pi.waitSemaphoreCount = 1;
@@ -357,6 +373,105 @@ void presentBackbuffer() {
     const VkResult r = api::vkQueuePresentKHR(c.queue, &pi);
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) g_swap.dirty = true;
     else if (r != VK_SUCCESS) check(r, "vkQueuePresentKHR");
+}
+
+// Presenting costs the driver a good part of a millisecond; OpenGL drivers do it on a thread of their own, and so does this. FALCON_VK_NO_PRESENT_THREAD=1 keeps it on
+// the frame's thread.
+struct Presenter {
+    std::thread thread;
+    std::mutex mutex;
+    std::condition_variable work, done;
+    std::deque<PresentJob> jobs;
+    const Frame* running = nullptr;
+    bool quit = false;
+    std::exception_ptr error;
+
+    ~Presenter() { stop(); }
+
+    void run() {
+        std::unique_lock lock(mutex);
+        for (;;) {
+            work.wait(lock, [this] { return quit || !jobs.empty(); });
+            if (jobs.empty()) return;
+            const PresentJob job = jobs.front();
+            jobs.pop_front();
+            running = job.frame;
+            lock.unlock();
+            std::exception_ptr failed;
+            try {
+                showFrame(job);
+            } catch (...) {
+                failed = std::current_exception();
+            }
+            lock.lock();
+            if (failed) {
+                error = failed;
+                jobs.clear();
+            }
+            running = nullptr;
+            done.notify_all();
+        }
+    }
+
+    void push(const PresentJob& job) {
+        static const bool direct = std::getenv("FALCON_VK_NO_PRESENT_THREAD") != nullptr;
+        if (direct) {
+            showFrame(job);
+            return;
+        }
+        std::lock_guard lock(mutex);
+        if (!thread.joinable()) thread = std::thread([this] { run(); });
+        jobs.push_back(job);
+        work.notify_one();
+    }
+
+    void wait(const Frame* f) {
+        std::unique_lock lock(mutex);
+        const auto pending = [this, f] {
+            if (f == nullptr) return running != nullptr || !jobs.empty();
+            return running == f || std::any_of(jobs.begin(), jobs.end(), [f](const PresentJob& j) { return j.frame == f; });
+        };
+        while (pending()) {
+            done.wait_for(lock, std::chrono::milliseconds(1));
+#ifdef _WIN32
+            // A present may send a message to the window and wait for its thread to answer (a change of full screen does): answer it while waiting here.
+            MSG message;
+            PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+#endif
+        }
+        if (error) std::rethrow_exception(std::exchange(error, nullptr));
+    }
+
+    void stop() {
+        {
+            std::lock_guard lock(mutex);
+            quit = true;
+            work.notify_all();
+        }
+        if (thread.joinable()) thread.join();
+        quit = false;
+    }
+};
+Presenter g_presenter;  // (after g_swap: its thread is joined before the swapchain's data goes)
+
+}  // namespace
+
+void waitPresented(const Frame* f) { g_presenter.wait(f); }
+
+void presentBackbuffer() {
+    Core& c = core();
+    if (!c.frameBegun) return;  // (nothing was drawn this frame)
+    Backbuffer& bb = g_backbuffer;
+    Frame& f = frame();
+    if (!c.presentable || c.surface == VK_NULL_HANDLE || bb.color.image == VK_NULL_HANDLE || !ensureSwapchain()) {
+        submitFrame();
+        advanceFrame();
+        return;
+    }
+    transitionImage(f.cmd, bb.color.image, VK_IMAGE_ASPECT_COLOR_BIT, bb.colorLayout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    bb.colorLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    closeFrame();
+    g_presenter.push({&f, bb.color.image, bb.width, bb.height});
     advanceFrame();
 }
 
@@ -371,6 +486,8 @@ void markSwapchainDirty() { g_swap.dirty = true; }
 void destroySwapchain() {
     Core& c = core();
     if (c.device == VK_NULL_HANDLE) return;
+    waitPresented(nullptr);
+    g_presenter.stop();
     api::vkDeviceWaitIdle(c.device);
     destroySwapchainObjects(true);
     g_swap.dirty = true;

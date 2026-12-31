@@ -323,28 +323,6 @@ std::string ChatScreen::coloredInput() const {
     return out;
 }
 
-std::string ChatScreen::coloredSuggestion(std::string_view chosen, const CommandNode* node) const {
-    if (services_.session == nullptr || input_.empty() || input_[0] != U'/' || chosen.empty() || node == nullptr || !node->isArgument()) return std::string(chosen);
-    const CommandTree* tree = services_.session->commandTree();
-    if (tree == nullptr) return std::string(chosen);
-    const CommandContext context = services_.session->commandContext();
-    const std::string text = encodeUtf8(input_).substr(1);
-    const CommandParse parse = parseCommand(*tree, context, text);
-    const std::size_t fromChars = suggestionStartChars();
-    const std::size_t encodedFrom = encodeUtf8(input_.substr(0, fromChars)).size();
-    const std::size_t fromBytes = encodedFrom > 0 ? encodedFrom - 1 : 0;  // parseCommand sees text without '/'
-    // How many argument nodes come before the one being completed: for an argument already being typed that is the arguments before
-    // it, and for the word that starts after a space it is every argument parsed so far.
-    int index = 0;
-    for (const CommandPart& part : parse.parts) {
-        if (!part.node->isArgument() || part.start >= fromBytes) continue;
-        if (fromBytes <= part.end) break;  // the caret is still in this argument
-        ++index;
-    }
-    static const char kColors[] = {'b', 'e', 'a', 'd', '6'};
-    return std::string(kSection) + kColors[index % 5] + std::string(chosen) + kSection + "r";
-}
-
 void ChatScreen::render(GuiGraphics& g, int mouseX, int mouseY, const FrameTime& time) {
     font_ = &g.font();
     // The server's answer to the last command_suggestion (it is on its way for a couple of frames): the game replaces the list it worked out with what the
@@ -453,14 +431,8 @@ void ChatScreen::render(GuiGraphics& g, int mouseX, int mouseY, const FrameTime&
             if (index == selected_) {
                 g.fill(suggestionBoxLeft_, top + i * kRowHeight, suggestionBoxRight_, top + (i + 1) * kRowHeight, 0x35FFFFFFu);
             }
-            const std::uint32_t fallback = index == selected_ ? kSelectedColor : kListColor;
-            float sx = static_cast<float>(x);
-            const std::size_t row = static_cast<std::size_t>(index);
-            const CommandNode* node = row < suggestions_.nodes.size() ? suggestions_.nodes[row] : nullptr;
-            for (const TextSpan& span : parseLegacyFormatting(coloredSuggestion(suggestions_.list[row], node))) {
-                g.text(span.text, sx, static_cast<float>(top + i * kRowHeight + 2), span.hasColor ? (0xFF000000u | span.rgb) : fallback, true, span.underlined, span.bold);
-                sx += static_cast<float>(g.textWidth(span.text, span.bold));
-            }
+            // (SuggestionsList.extractRenderState: yellow for the chosen word, gray for the rest; the argument colours are the typed text's alone)
+            g.text(suggestions_.list[static_cast<std::size_t>(index)], static_cast<float>(x), static_cast<float>(top + i * kRowHeight + 2), index == selected_ ? kSelectedColor : kListColor, true);
         }
     } else if (!commandError_.empty() || !usage_.empty()) {
         std::vector<std::pair<std::string, std::uint32_t>> lines;

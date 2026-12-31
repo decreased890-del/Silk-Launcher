@@ -355,17 +355,9 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         // loaded, as the movement is.
         if (remote_ && remote_->inPlay()) remote_->sendTickEnd();
     }
-    // Out of the world (below the void line) the void hurts a survival player (4 a tick, through any protection) until they die; anyone else
-    // starts again at the spawn.
-    if (!pinnedPose_ && player_.y < static_cast<double>(kMinY) - 64.0) {
-        if (survivalBars()) {
-            hurt(4.0f, true, false, DamageKind::OutOfWorld);  // (minecraft:out_of_world: no protection answers it)
-        } else {
-            player_.setPosition(spawn_[0], spawn_[1], spawn_[2]);
-            player_.vx = player_.vy = player_.vz = 0.0;
-            player_.fallDistance = 0.0;
-            player_.lastFallDamage = 0;
-        }
+    // Entity.onBelowWorld: under the void line it hurts, 4 at a time and half a second apart, a creative player too; only a spectator goes on down.
+    if (!pinnedPose_ && player_.y < static_cast<double>(kMinY) - 64.0 && info_.gameType != 3) {
+        hurt(4.0f, false, true, DamageKind::OutOfWorld);  // (minecraft:out_of_world: no protection answers it)
     }
 }
 
@@ -722,7 +714,9 @@ float GameSession::armorToughness() {
 }
 
 bool GameSession::hurt(float amount, bool bypassCooldown, bool bypassArmor, DamageKind kind, const char* cause) {
-    if (!survivalBars() || dead_ || amount <= 0.0f) return false;  // creative and spectator players cannot be hurt
+    // Creative and spectator players cannot be hurt, except that the void and /kill take a creative one (the damage types that bypass invulnerability).
+    const bool creativeVoid = kind == DamageKind::OutOfWorld && info_.gameType == 1 && !remote_;
+    if ((!survivalBars() && !creativeVoid) || dead_ || amount <= 0.0f) return false;
     const float rawAmount = amount;
     if (!bypassArmor) {  // CombatRules.getDamageAfterAbsorb: armor takes up to four fifths of a hit (more of a small one), toughness helps against big ones
         const float armor = armorPoints();

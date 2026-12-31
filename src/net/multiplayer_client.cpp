@@ -887,6 +887,7 @@ void MultiplayerClient::clearWorld(RemoteHandler& h) {
     controlledEntity_ = -1;
     chunkBatchOpen_ = false;  // (a batch of the world that is gone is not answered again)
     serverChunkRadius_ = 0;
+    serverChunkCenter_ = {0, 0};
     if (h.newWorld) h.newWorld();
 }
 
@@ -1186,6 +1187,15 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             const int count = r.varint();
             if (!r.ok) break;
             answerChunkBatch(count, true);
+            break;
+        }
+        case 96: {  // set_chunk_cache_center: where the server centres its streamed chunk window
+            const int cx = r.varint();
+            const int cz = r.varint();
+            if (r.ok) {
+                serverChunkCenter_ = {cx, cz};
+                if (netLogging()) falcon::log::line("net: the server's chunk centre is %d, %d\n", cx, cz);
+            }
             break;
         }
         case 97: {  // set_chunk_cache_radius: how far round the player the chunks this server sends reach (it sizes its own view distance,

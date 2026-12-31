@@ -2005,6 +2005,12 @@ void GameSession::addChatMessage(const std::string& text) {
     if (chatFont_ != nullptr) chat_.addMessage(text, *chatFont_, services_.options);
 }
 
+void GameSession::addChatMessage(const StyledText& text) {
+    static const bool logLines = std::getenv("FALCON_CHAT_LOG") != nullptr;
+    if (logLines) falcon::log::line("chat %s\n", plainText(text).c_str());
+    if (chatFont_ != nullptr) chat_.addMessage(text, *chatFont_, services_.options);
+}
+
 void GameSession::chatInput(const std::string& text) {
     if (text.empty()) return;
     chat_.remember(text);

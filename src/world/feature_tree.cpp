@@ -274,6 +274,64 @@ void placeCherryRowWithHangingLeaves(Tree& tree, int x, int y, int z, int radius
     }
 }
 
+// PoplarFoliagePlacer (26.4's dappled forest): a rhombus crown whose two diagonals are cut by different amounts (the
+// `flipRhombusShape` coin toss picks which), narrower rows above and below the wide body, and a cross of sideways logs
+// through the wide row near the bottom. Its own placeLeavesRow/shouldSkipLocation take the signed dx/dz and the whole
+// crown's height, and roll the side hole only for cells the row does not already cut.
+bool poplarPartialRow(int foliageHeight, int y) { return foliageHeight - 1 == y || foliageHeight - 2 == y; }
+
+int poplarCornerCut(int dx, int dz, int radius, bool partial, bool flip) {
+    const bool smallCorner = flip ? ((dx > 0 && dz > 0) || (dz < 0 && dx < 0)) : ((dx > 0 && dz < 0) || (dz > 0 && dx < 0));
+    return smallCorner ? radius - 1 : (partial ? radius + 1 : radius);
+}
+
+bool poplarInRhombus(int radius, int adx, int adz, int cut, int additional) {
+    return adx + adz <= radius * 2 - (cut + additional);
+}
+
+bool poplarSkip(DecorationRandom& random, int dx, int y, int dz, int radius, int foliageHeight, bool flip, float sideHoleChance) {
+    const bool partial = poplarPartialRow(foliageHeight, y);
+    const int cut = poplarCornerCut(dx, dz, radius, partial, flip);
+    const int adx = std::abs(dx), adz = std::abs(dz);
+    if (partial && (adx == radius || adz == radius)) return true;  // (no roll for a cut edge block)
+    const int additional = random.nextFloat() <= sideHoleChance ? 1 : 0;
+    return !poplarInRhombus(radius, adx, adz, cut, additional);
+}
+
+void placePoplarRow(Tree& tree, int x, int y, int z, int radius, int yOffset, bool doubleTrunk, int foliageHeight, bool flip,
+                    float sideHoleChance) {
+    const int extra = doubleTrunk ? 1 : 0;
+    for (int dx = -radius; dx <= radius + extra; ++dx) {
+        for (int dz = -radius; dz <= radius + extra; ++dz) {
+            if (poplarSkip(tree.random(), dx, yOffset, dz, radius, foliageHeight, flip, sideHoleChance)) continue;
+            tree.tryPlaceLeaf(x + dx, y + yOffset, z + dz);
+        }
+    }
+}
+
+// PoplarFoliagePlacer.replaceLeavesWithLog: the leaf blocks along both axes of the wide row (within radius - 4 of the
+// centre) become sideways poplar logs -- only where this tree's own leaf was written (the leaf state is asked again).
+void poplarReplaceLeavesWithLog(Tree& tree, int x, int y, int z, int radius, int yOffset, bool doubleTrunk, int foliageHeight, bool flip) {
+    const int extra = doubleTrunk ? 1 : 0;
+    const bool partial = poplarPartialRow(foliageHeight, yOffset);
+    for (int dx = -radius; dx <= radius + extra; ++dx) {
+        for (int dz = -radius; dz <= radius + extra; ++dz) {
+            const int adx = std::abs(dx), adz = std::abs(dz);
+            const int cut = poplarCornerCut(dx, dz, radius, partial, flip);
+            if (!poplarInRhombus(radius, adx, adz, cut, 2)) continue;
+            if (!((adz == 0 && radius - adx >= 4) || (adx == 0 && radius - adz >= 4))) continue;
+            const int px = x + dx, py = y + yOffset, pz = z + dz;
+            const Block leaf = stateOf(*tree.foliageProvider, tree.context.registry, tree.context.random);
+            if (tree.context.world.get(px, py, pz) != leaf) continue;
+            Block log = tree.logState();
+            if (log == Block::Air) continue;
+            log = tree.context.registry.with(log, "axis", adz == 0 ? "x" : "z");
+            tree.context.world.set(px, py, pz, log);
+            tree.leaves.push_back({px, py, pz});  // (the foliage setter: the game files it under foliage, not the trunk)
+        }
+    }
+}
+
 // Mth.floor(float)
 int mthFloorFloat(float value) { return worldgen::javaD2I(std::floor(static_cast<double>(value))); }
 
@@ -421,47 +479,28 @@ void createFoliage(Tree& tree, const Attachment& attachment, int foliageHeight, 
         return;
     }
     if (type == "minecraft:poplar_foliage_placer") {
-        // minecraft:poplar_foliage_placer (Dappled Forest poplars / autumn trees): tall, slender tapered rhombus canopy
-        // with cut corners so every leaf stays well within log-support distance (<= 5 blocks).
-        const int totalHeight = std::max(4, foliageHeight + attachHeight);
-        const int maxR = std::clamp(radius + attachRadius, 1, 3);
-        const int topY = offset;
-        const int bottomY = offset - totalHeight + 1;
-        for (int ly = topY; ly >= bottomY; --ly) {
-            const int fromTop = topY - ly;
-            const int fromBottom = ly - bottomY;
-            int r = maxR;
-            if (fromTop == 0) {
-                r = 0;
-            } else if (fromTop == 1) {
-                r = std::min(1, maxR);
-            } else if (fromTop == 2 && totalHeight >= 6) {
-                r = std::min(2, maxR);
-            } else if (fromBottom == 0 && totalHeight >= 5) {
-                r = std::max(1, maxR - 1);
-            }
-            const int extra = doubleTrunk ? 1 : 0;
-            for (int dx = -r; dx <= r + extra; ++dx) {
-                for (int dz = -r; dz <= r + extra; ++dz) {
-                    const int adx = doubleTrunk ? std::min(std::abs(dx), std::abs(dx - 1)) : std::abs(dx);
-                    const int adz = doubleTrunk ? std::min(std::abs(dz), std::abs(dz - 1)) : std::abs(dz);
-                    if (r >= 2 && adx + adz > r + 1) continue;
-                    if (r >= 1 && adx == r && adz == r && (fromTop <= 1 || fromBottom == 0 || tree.random().nextInt(3) != 0)) continue;
-                    tree.tryPlaceLeaf(px + dx, py + ly, pz + dz);
-                }
-            }
+        // PoplarFoliagePlacer.createFoliage: flip the rhombus, then the narrow top rows, the wide body, the log cross
+        // through the body's bottom row, and the two narrow bottom rows.
+        const float sideHoleChance = placer.value("side_hole_chance", 0.0f);
+        const int bx = px, by = py + offset, bz = pz;
+        const int currentRadius = radius + attachRadius - 1;
+        const bool flip = tree.random().nextBoolean();
+        const int crownHeight = foliageHeight + attachHeight;
+        placePoplarRow(tree, bx, by, bz, currentRadius - 2, crownHeight - 1, doubleTrunk, crownHeight, flip, sideHoleChance);
+        placePoplarRow(tree, bx, by, bz, currentRadius - 1, crownHeight - 2, doubleTrunk, crownHeight, flip, sideHoleChance);
+        placePoplarRow(tree, bx, by, bz, currentRadius - 1, crownHeight - 3, doubleTrunk, crownHeight, flip, sideHoleChance);
+        for (int y = crownHeight - 4; y >= 1; --y) {
+            placePoplarRow(tree, bx, by, bz, currentRadius, y, doubleTrunk, crownHeight, flip, sideHoleChance);
         }
+        poplarReplaceLeavesWithLog(tree, bx, by, bz, currentRadius, crownHeight - 4, doubleTrunk, crownHeight, flip);
+        placePoplarRow(tree, bx, by, bz, currentRadius - 1, 0, doubleTrunk, crownHeight, flip, sideHoleChance);
+        placePoplarRow(tree, bx, by, bz, std::clamp(currentRadius - 2, 1, 2), -1, doubleTrunk, crownHeight, flip, sideHoleChance);
         return;
     }
-    // Generic blob fallback for unrecognized foliage placers.
-    for (int ly = offset; ly >= offset - std::max(1, foliageHeight) + 1; --ly) {
-        const int r = std::max(0, radius + attachRadius + (ly == offset ? -1 : 0));
-        for (int dx = -r; dx <= r; ++dx) {
-            for (int dz = -r; dz <= r; ++dz) {
-                if (std::abs(dx) == r && std::abs(dz) == r && tree.random().nextInt(2) == 0) continue;
-                tree.tryPlaceLeaf(px + dx, py + ly, pz + dz);
-            }
-        }
+    // (a placer this port does not know: draw a round crown of the same size, as the old fallback did)
+    for (int y = offset; y >= offset - (foliageHeight + attachHeight); --y) {
+        const int r = radius + attachRadius - 1 - y;
+        placeLeavesRow(tree, Foliage::Blob, px, py, pz, r, y, doubleTrunk);
     }
 }
 
@@ -863,10 +902,80 @@ void runDecorators(Context& context, const nlohmann::json& decorators, TreeDecor
                     if (pod) context.world.set(tx, log[1], tz, *pod);
                 }
             }
+        } else if (type == "minecraft:shelf_mushroom") {
+            // ShelfMushroomDecorator: one roll for the tree, then either a standing tree (two perpendicular horizontal
+            // directions drawn once, the logs from 1 to 4 above the lowest -- the below-trunk soil is a trunk block, so
+            // it counts as the lowest -- each direction in turn rolled at a quarter; the first that places wins and
+            // skips the second roll), or a fallen log (both sides of its cross-section, every log, no break). A
+            // mushroom goes in a replaceable spot that is not water and has no water on any side, and standing has no
+            // shelf mushroom directly under it; its age is drawn only when it is actually placed.
+            const float probability = decorator.value("probability", 0.0f);
+            if (!(context.random.nextFloat() >= probability) && !lists.logs.empty()) {
+                static constexpr const char* kFacing[4] = {"north", "east", "south", "west"};
+                const auto isShelfMushroom = [&context](int x, int y, int z) {
+                    return context.registry.type(context.world.get(x, y, z)).name == "shelf_mushroom";
+                };
+                const auto isWater = [&context](int x, int y, int z) {
+                    return context.registry.type(context.world.get(x, y, z)).name == "water";
+                };
+                const auto waterNearby = [&](int x, int y, int z) {
+                    return isWater(x, y, z) || isWater(x + 1, y, z) || isWater(x - 1, y, z) || isWater(x, y, z - 1) ||
+                           isWater(x, y, z + 1);
+                };
+                // TreeDecorator.Context.isReplaceable: BlockState.canBeReplaced -- air, a replaceable block, or a fluid.
+                const auto isReplaceable = [&context](int x, int y, int z) {
+                    const StateInfo& info = context.registry.state(context.world.get(x, y, z));
+                    return info.has(kStateAir) || info.has(kStateReplaceable) || info.has(kStateLiquid);
+                };
+                const auto placeMushroom = [&](int x, int y, int z, int dir) {
+                    const int age = context.random.nextInt(2);
+                    const auto state = context.registry.parse(std::string("shelf_mushroom[age=") + std::to_string(age) +
+                                                              ",facing=" + kFacing[dir] + "]");
+                    if (!state) return false;
+                    context.world.set(x, y, z, *state);
+                    lists.decorated.push_back({x, y, z});
+                    return true;
+                };
+                const bool fallen = lists.logs.front()[1] == lists.logs.back()[1];  // (logs are sorted by y)
+                int dirs[2];
+                if (fallen) {
+                    // perpendicularToFallenLog: NORTH/SOUTH across a log that runs along X, EAST/WEST across one along Z.
+                    if (lists.logs.front()[0] != lists.logs.back()[0]) {
+                        dirs[0] = 0;
+                        dirs[1] = 2;
+                    } else {
+                        dirs[0] = 1;
+                        dirs[1] = 3;
+                    }
+                } else {
+                    dirs[0] = context.random.nextInt(4);  // Direction.Plane.HORIZONTAL.getRandomDirection
+                    dirs[1] = (dirs[0] + 1) & 3;          // getClockWise: N->E->S->W
+                }
+                const int baseY = lists.logs.front()[1];
+                for (const auto& log : lists.logs) {
+                    const int dy = log[1] - baseY;
+                    if (!fallen && (dy < 1 || dy > 4)) continue;
+                    for (int d = 0; d < 2; ++d) {
+                        if (context.random.nextFloat() > 0.25f) continue;
+                        const int mx = log[0] + kHorizontal[dirs[d]][0], mz = log[2] + kHorizontal[dirs[d]][1];
+                        if (!isReplaceable(mx, log[1], mz) || waterNearby(mx, log[1], mz)) continue;
+                        if (fallen) {
+                            bool touching = false;
+                            for (int h = 0; h < 4 && !touching; ++h) {
+                                touching = isShelfMushroom(mx + kHorizontal[h][0], log[1], mz + kHorizontal[h][1]) ||
+                                           isShelfMushroom(log[0] + kHorizontal[h][0], log[1], log[2] + kHorizontal[h][1]);
+                            }
+                            if (!touching) placeMushroom(mx, log[1], mz, dirs[d]);
+                        } else {
+                            if (isShelfMushroom(mx, log[1] - 1, mz)) continue;
+                            if (placeMushroom(mx, log[1], mz, dirs[d])) break;
+                        }
+                    }
+                }
+            }
         }
-        // The pale moss, the shelf mushroom and the creaking heart are not drawn yet: each needs a block entity (the
-        // creaking heart) or another placed feature (the pale moss's patch is a vegetation_patch), which this port does
-        // not have.
+        // The pale moss and the creaking heart are not drawn yet: one is a placed feature (the pale moss's patch is a
+        // vegetation_patch) and the other needs a block entity, which this port does not have.
     }
 }
 
@@ -910,6 +1019,8 @@ bool placeTree(Context& context, const nlohmann::json& config, int x, int y, int
         foliageHeight = providerAt(foliagePlacer, "crown_height", 5).sample(context.random);
     } else if (foliageType == "minecraft:cherry_foliage_placer") {
         foliageHeight = providerAt(foliagePlacer, "height", 4).sample(context.random);
+    } else if (foliageType == "minecraft:poplar_foliage_placer") {
+        foliageHeight = providerAt(foliagePlacer, "height", 5).sample(context.random);
     } else if (foliageType == "minecraft:random_spread_foliage_placer") {
         foliageHeight = providerAt(foliagePlacer, "foliage_height", 2).sample(context.random);
     } else if (foliageType == "minecraft:acacia_foliage_placer") {
@@ -1191,34 +1302,38 @@ bool placeTree(Context& context, const nlohmann::json& config, int x, int y, int
         }
         if (lastLog >= 0) attachments.push_back({fx, lastLog, fz, 0, 0, false});
     } else if (trunkType == "minecraft:poplar_trunk_placer") {
-        // PoplarTrunkPlacer: tall slender trunk with short lateral branches in the upper canopy so the tall autumn
-        // poplar crown stays fully supported by logs (never decaying into floating saplings).
+        // PoplarTrunkPlacer: a straight trunk with side branches jutting out one block at the layer below the crown's
+        // base, and the crown on the top of the branch zone. The direction shuffle runs at every trunk block, branch
+        // layer or not, and the branch amount is drawn only at the branch layer after that block's shuffle.
         placeBelowTrunk(context, config, x, y - 1, z, tree.logs);
-        for (int k = 0; k < free; ++k) tree.placeLog(x, y + k, z);
-        if (free >= 6) {
-            const int branchLow = std::max(3, free / 2);
-            const int branchHigh = free - 2;
-            const int branchCount = 2 + context.random.nextInt(3);
-            int dir = randomDirection(context.random);
-            for (int b = 0; b < branchCount && branchLow <= branchHigh; ++b) {
-                const int by = branchLow + context.random.nextInt(branchHigh - branchLow + 1);
-                dir = (dir + 1 + context.random.nextInt(2)) & 3;
-                const LogAxis axis = kHorizontal[dir][0] != 0 ? LogAxis::X : LogAxis::Z;
-                const int bx = x + kHorizontal[dir][0];
-                const int bz = z + kHorizontal[dir][1];
-                if (tree.valid(bx, y + by, bz)) {
-                    tree.placeLogAxis(bx, y + by, bz, axis);
-                    if (free >= 9 && context.random.nextInt(3) == 0) {
-                        const int bx2 = bx + kHorizontal[dir][0];
-                        const int bz2 = bz + kHorizontal[dir][1];
-                        if (tree.valid(bx2, y + by + 1, bz2)) tree.placeLogAxis(bx2, y + by + 1, bz2, axis);
-                    }
+        const int aboveBranches = providerAt(trunkPlacer, "trunk_height_above_branches", 0).sample(context.random);
+        const int branchBase = free - aboveBranches;
+        // Direction.values(): DOWN, UP, NORTH, SOUTH, WEST, EAST. The two vertical ones are filtered out after the
+        // shuffle of all six (their places in the shuffle do not change the horizontal order).
+        static constexpr int kAllDirectionXZ[6][2] = {{0, 0}, {0, 0}, {0, -1}, {0, 1}, {-1, 0}, {1, 0}};
+        for (int k = 0; k < free; ++k) {
+            tree.placeLog(x, y + k, z);
+            std::array<int, 6> shuffled = {0, 1, 2, 3, 4, 5};
+            for (int i = 6; i > 1; --i) {
+                std::swap(shuffled[static_cast<std::size_t>(i - 1)], shuffled[static_cast<std::size_t>(context.random.nextInt(i))]);
+            }
+            int branches[4] = {0, 0, 0, 0};
+            int branchCount = 0;
+            for (const int dir : shuffled) {
+                if (dir >= 2) branches[branchCount++] = dir;
+            }
+            if (branchBase - 1 == k) {
+                const int amount = providerAt(trunkPlacer, "branch_amount", 0).sample(context.random);
+                for (int b = 0; b < amount && b < 4; ++b) {
+                    const int dir = branches[b];
+                    tree.placeLogAxis(x + kAllDirectionXZ[dir][0], y + k, z + kAllDirectionXZ[dir][1],
+                                      kAllDirectionXZ[dir][1] != 0 ? LogAxis::Z : LogAxis::X);
                 }
             }
         }
-        attachments.push_back({x, y + free, z, 0, 0, false});
+        attachments.push_back({x, y + branchBase, z, 0, 0, false});
     } else {
-        // StraightTrunkPlacer.
+        // StraightTrunkPlacer: a straight trunk up to the free height.
         placeBelowTrunk(context, config, x, y - 1, z, tree.logs);
         for (int k = 0; k < free; ++k) tree.placeLog(x, y + k, z);
         attachments.push_back({x, y + free, z, 0, 0, false});

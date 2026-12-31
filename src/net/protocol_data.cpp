@@ -84,12 +84,103 @@ std::function<std::string(const std::string&)>& translator() {
 const NbtTag* field(const NbtTag& t, const char* name);
 void flatten(const NbtTag& c, TextSpan style, StyledText& out, int depth);
 
-std::string plainOf(const NbtTag& c) {
-    StyledText parts;
-    flatten(c, TextSpan{}, parts, 0);
-    std::string s;
-    for (const TextSpan& span : parts) s += span.text;
-    return s;
+int hexDigitValue(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+    if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+    return -1;
+}
+
+void pushSpan(StyledText& out, TextSpan span) {
+    if (span.text.empty()) return;
+    if (!out.empty()) {
+        TextSpan& last = out.back();
+        if (last.hasColor == span.hasColor && (!span.hasColor || last.rgb == span.rgb) && last.bold == span.bold &&
+            last.italic == span.italic && last.underlined == span.underlined && last.strikethrough == span.strikethrough) {
+            last.text += span.text;
+            return;
+        }
+    }
+    out.push_back(std::move(span));
+}
+
+// Parse legacy section-sign formatting codes (§0-§f, §k-§o, §r, and Bungee/Spigot §x§R§R§G§G§B§B hex) inside
+// network NBT text strings while leaving literal angle brackets (e.g. "<Player>") untouched.
+void appendLegacy(std::string_view text, const TextSpan& base, StyledText& out) {
+    static constexpr std::uint32_t kLegacyColors[16] = {
+        0x000000, 0x0000AA, 0x00AA00, 0x00AAAA, 0xAA0000, 0xAA00AA, 0xFFAA00, 0xAAAAAA,
+        0x555555, 0x5555FF, 0x55FF55, 0x55FFFF, 0xFF5555, 0xFF55FF, 0xFFFF55, 0xFFFFFF};
+    TextSpan style = base;
+    style.text.clear();
+    std::string run;
+    for (std::size_t i = 0; i < text.size();) {
+        if (i + 2 < text.size() && static_cast<unsigned char>(text[i]) == 0xC2 && static_cast<unsigned char>(text[i + 1]) == 0xA7) {
+            const char raw = text[i + 2];
+            const char code = static_cast<char>(std::tolower(static_cast<unsigned char>(raw)));
+            if (code == 'x' && i + 20 < text.size()) {
+                std::uint32_t rgb = 0;
+                bool validHex = true;
+                for (std::size_t k = 0; k < 6; ++k) {
+                    const std::size_t off = i + 3 + k * 3;
+                    if (static_cast<unsigned char>(text[off]) != 0xC2 || static_cast<unsigned char>(text[off + 1]) != 0xA7) {
+                        validHex = false;
+                        break;
+                    }
+                    const int d = hexDigitValue(text[off + 2]);
+                    if (d < 0) {
+                        validHex = false;
+                        break;
+                    }
+                    rgb = (rgb << 4) | static_cast<std::uint32_t>(d);
+                }
+                if (validHex) {
+                    if (!run.empty()) {
+                        style.text = std::move(run);
+                        pushSpan(out, style);
+                        run.clear();
+                        style.text.clear();
+                    }
+                    style.rgb = rgb;
+                    style.hasColor = true;
+                    style.bold = style.italic = style.underlined = style.strikethrough = false;
+                    i += 21;
+                    continue;
+                }
+            }
+            const int hex = hexDigitValue(code);
+            if (hex >= 0 || code == 'k' || code == 'l' || code == 'm' || code == 'n' || code == 'o' || code == 'r') {
+                if (!run.empty()) {
+                    style.text = std::move(run);
+                    pushSpan(out, style);
+                    run.clear();
+                    style.text.clear();
+                }
+                if (hex >= 0) {
+                    style.rgb = kLegacyColors[hex];
+                    style.hasColor = true;
+                    style.bold = style.italic = style.underlined = style.strikethrough = false;
+                } else if (code == 'l') {
+                    style.bold = true;
+                } else if (code == 'm') {
+                    style.strikethrough = true;
+                } else if (code == 'n') {
+                    style.underlined = true;
+                } else if (code == 'o') {
+                    style.italic = true;
+                } else if (code == 'r') {
+                    style = base;
+                    style.text.clear();
+                }
+                i += 3;
+                continue;
+            }
+        }
+        run.push_back(text[i++]);
+    }
+    if (!run.empty()) {
+        style.text = std::move(run);
+        pushSpan(out, std::move(style));
+    }
 }
 
 // A translated text with its arguments: %s in turn, %1$s by number.
@@ -109,16 +200,44 @@ std::string substituteArguments(const std::string& pattern, const std::vector<st
     return out;
 }
 
-std::string translated(const NbtTag& c, const std::string& key) {
+// Substitute %s and %N$s in a translated NBT component while preserving each argument's own styles.
+void appendTranslated(const NbtTag& c, const std::string& key, const TextSpan& style, StyledText& out, int depth) {
     std::string pattern = translator() ? translator()(key) : key;
     if (pattern == key) {
         if (const NbtTag* fallback = field(c, "fallback"); fallback != nullptr && fallback->type == NbtTag::Type::String) pattern = fallback->text;
     }
-    std::vector<std::string> args;
-    if (const NbtTag* with = field(c, "with"); with != nullptr) {
-        for (const NbtTag& a : with->items) args.push_back(plainOf(a));
+    const NbtTag* with = field(c, "with");
+    std::string literal;
+    std::size_t next = 0;
+    const auto flushLiteral = [&] {
+        if (!literal.empty()) {
+            appendLegacy(literal, style, out);
+            literal.clear();
+        }
+    };
+    for (std::size_t i = 0; i < pattern.size(); ++i) {
+        if (pattern[i] != '%' || i + 1 >= pattern.size()) {
+            literal += pattern[i];
+            continue;
+        }
+        if (pattern[i + 1] == '%') {
+            literal += '%';
+            ++i;
+        } else if (pattern[i + 1] == 's') {
+            flushLiteral();
+            if (with != nullptr && next < with->items.size()) flatten(with->items[next], style, out, depth + 1);
+            ++next;
+            ++i;
+        } else if (std::isdigit(static_cast<unsigned char>(pattern[i + 1])) && i + 3 < pattern.size() && pattern[i + 2] == '$' && pattern[i + 3] == 's') {
+            flushLiteral();
+            const std::size_t n = static_cast<std::size_t>(pattern[i + 1] - '1');
+            if (with != nullptr && n < with->items.size()) flatten(with->items[n], style, out, depth + 1);
+            i += 3;
+        } else {
+            literal += pattern[i];
+        }
     }
-    return substituteArguments(pattern, args);
+    flushLiteral();
 }
 
 // The same for a component written as JSON (the text of a login disconnect).
@@ -269,7 +388,12 @@ void flatten(const NbtTag& c, TextSpan style, StyledText& out, int depth) {
     std::string ownText;
     if (const NbtTag* text = field(c, "text"); text != nullptr && text->type == NbtTag::Type::String) ownText = text->text;
     else if (const NbtTag* tr = field(c, "translate"); tr != nullptr && tr->type == NbtTag::Type::String) ownText = translated(c, tr->text);
-    if (!ownText.empty()) appendLegacyRuns(ownText, style, out);
+    if (!ownText.empty()) {
+        appendLegacyRuns(ownText, style, out);
+    } else if (const NbtTag* wrapped = field(c, ""); wrapped != nullptr) {
+        // Heterogeneous NBT lists (1.21.5+) wrap bare string/primitive entries in a compound with an empty key "".
+        flatten(*wrapped, style, out, depth + 1);
+    }
     if (const NbtTag* extra = field(c, "extra"); extra != nullptr) {
         for (const NbtTag& item : extra->items) flatten(item, style, out, depth + 1);
     }

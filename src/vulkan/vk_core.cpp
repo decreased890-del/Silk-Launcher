@@ -404,6 +404,9 @@ void createFixedObjects() {
         ca.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
         ca.commandBufferCount = 1;
         check(api::vkAllocateCommandBuffers(c.device, &ca, &f.cmd), "vkAllocateCommandBuffers");
+        check(api::vkCreateCommandPool(c.device, &cp, nullptr, &f.presentPool), "vkCreateCommandPool");
+        ca.commandPool = f.presentPool;
+        check(api::vkAllocateCommandBuffers(c.device, &ca, &f.presentCmd), "vkAllocateCommandBuffers");
         VkFenceCreateInfo fi{};
         fi.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
         check(api::vkCreateFence(c.device, &fi, nullptr, &f.fence), "vkCreateFence");
@@ -632,6 +635,7 @@ void beginFrame() {
     Core& c = g_core;
     Frame& f = c.frames[c.current];
     if (f.inFlight) {
+        waitPresented(&f);
         check(api::vkWaitForFences(c.device, 1, &f.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
         check(api::vkResetFences(c.device, 1, &f.fence), "vkResetFences");
         f.inFlight = false;
@@ -654,47 +658,62 @@ void beginFrame() {
 
 VkCommandBuffer cmd() { return frame().cmd; }
 
-void submitFrame(VkSemaphore waitSemaphore, VkSemaphore signalSemaphore) {
+void closeFrame() {
     Core& c = g_core;
     Frame& f = frame();
     check(api::vkEndCommandBuffer(f.cmd), "vkEndCommandBuffer");
     f.recording = false;
-    if (c.hasSync2 && api::vkQueueSubmit2 != nullptr) {
-        VkCommandBufferSubmitInfo cb{};
-        cb.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
-        cb.commandBuffer = f.cmd;
+    f.inFlight = true;
+    f.serial = ++c.submitCount;
+}
+
+void queueFrame(Frame& f, VkCommandBuffer present, VkSemaphore acquired, VkSemaphore done) {
+    if (g_core.hasSync2 && api::vkQueueSubmit2 != nullptr) {
+        VkCommandBufferSubmitInfo cb[2]{};
+        cb[0].sType = cb[1].sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
+        cb[0].commandBuffer = f.cmd;
+        cb[1].commandBuffer = present;
+        // The drawing goes in a batch of its own: only the copy onto the window has to wait for the window's image.
         VkSemaphoreSubmitInfo wait{};
         wait.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
-        wait.semaphore = waitSemaphore;
-        wait.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        wait.semaphore = acquired;
+        wait.stageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
         VkSemaphoreSubmitInfo signal{};
         signal.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
-        signal.semaphore = signalSemaphore;
+        signal.semaphore = done;
         signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-        VkSubmitInfo2 si{};
-        si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
-        si.waitSemaphoreInfoCount = waitSemaphore != VK_NULL_HANDLE ? 1 : 0;
-        si.pWaitSemaphoreInfos = &wait;
-        si.commandBufferInfoCount = 1;
-        si.pCommandBufferInfos = &cb;
-        si.signalSemaphoreInfoCount = signalSemaphore != VK_NULL_HANDLE ? 1 : 0;
-        si.pSignalSemaphoreInfos = &signal;
-        check(api::vkQueueSubmit2(c.queue, 1, &si, f.fence), "vkQueueSubmit2");
+        VkSubmitInfo2 si[2]{};
+        si[0].sType = si[1].sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
+        si[0].commandBufferInfoCount = 1;
+        si[0].pCommandBufferInfos = &cb[0];
+        si[1].waitSemaphoreInfoCount = acquired != VK_NULL_HANDLE ? 1u : 0u;
+        si[1].pWaitSemaphoreInfos = &wait;
+        si[1].commandBufferInfoCount = 1;
+        si[1].pCommandBufferInfos = &cb[1];
+        si[1].signalSemaphoreInfoCount = done != VK_NULL_HANDLE ? 1u : 0u;
+        si[1].pSignalSemaphoreInfos = &signal;
+        check(api::vkQueueSubmit2(g_core.queue, present != VK_NULL_HANDLE ? 2u : 1u, si, f.fence), "vkQueueSubmit2");
     } else {
+        VkCommandBuffer cmds[2] = {f.cmd, present};
         const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
         VkSubmitInfo si{};
         si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-        si.waitSemaphoreCount = waitSemaphore != VK_NULL_HANDLE ? 1 : 0;
-        si.pWaitSemaphores = &waitSemaphore;
+        si.waitSemaphoreCount = acquired != VK_NULL_HANDLE ? 1u : 0u;
+        si.pWaitSemaphores = &acquired;
         si.pWaitDstStageMask = &waitStage;
-        si.commandBufferCount = 1;
-        si.pCommandBuffers = &f.cmd;
-        si.signalSemaphoreCount = signalSemaphore != VK_NULL_HANDLE ? 1 : 0;
-        si.pSignalSemaphores = &signalSemaphore;
-        check(api::vkQueueSubmit(c.queue, 1, &si, f.fence), "vkQueueSubmit");
+        si.commandBufferCount = present != VK_NULL_HANDLE ? 2u : 1u;
+        si.pCommandBuffers = cmds;
+        si.signalSemaphoreCount = done != VK_NULL_HANDLE ? 1u : 0u;
+        si.pSignalSemaphores = &done;
+        check(api::vkQueueSubmit(g_core.queue, 1, &si, f.fence), "vkQueueSubmit");
     }
-    f.inFlight = true;
-    f.serial = ++c.submitCount;
+}
+
+void submitFrame() {
+    waitPresented(nullptr);
+    closeFrame();
+    Frame& f = g_core.frames[g_core.current];
+    queueFrame(f, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE);
 }
 
 void advanceFrame() {
@@ -706,7 +725,7 @@ void advanceFrame() {
 void flushAndWait() {
     Core& c = g_core;
     Frame& f = frame();
-    submitFrame(VK_NULL_HANDLE, VK_NULL_HANDLE);
+    submitFrame();
     check(api::vkWaitForFences(c.device, 1, &f.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
     check(api::vkResetFences(c.device, 1, &f.fence), "vkResetFences");
     f.inFlight = false;
@@ -721,6 +740,7 @@ bool waitForSerial(std::uint64_t serial, std::uint64_t timeoutNs) {
     for (Frame& f : c.frames) {
         if (f.serial != serial) continue;
         if (!f.inFlight) return true;
+        waitPresented(&f);
         const VkResult r = api::vkWaitForFences(c.device, 1, &f.fence, VK_TRUE, timeoutNs);
         if (r == VK_SUCCESS) return true;
         if (r == VK_TIMEOUT) return false;
@@ -1084,6 +1104,7 @@ void destroyCore() {
             if (f.acquired != VK_NULL_HANDLE) api::vkDestroySemaphore(c.device, f.acquired, nullptr);
             if (f.fence != VK_NULL_HANDLE) api::vkDestroyFence(c.device, f.fence, nullptr);
             if (f.pool != VK_NULL_HANDLE) api::vkDestroyCommandPool(c.device, f.pool, nullptr);
+            if (f.presentPool != VK_NULL_HANDLE) api::vkDestroyCommandPool(c.device, f.presentPool, nullptr);
             f = Frame{};
         }
         for (auto& [key, sampler] : samplerCache()) api::vkDestroySampler(c.device, sampler, nullptr);

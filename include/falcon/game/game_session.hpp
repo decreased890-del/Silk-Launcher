@@ -190,6 +190,7 @@ public:
     bool takeCommandSuggestions(int& start, int& length, std::vector<std::string>& list);
     [[nodiscard]] bool gameRuleOn(const std::string& rule) const;
     void addChatMessage(const std::string& text);
+    void addChatMessage(const StyledText& text);
     void addChatComponent(const std::string& json);  // the same for a text component, whose click and hover events work
 
     // Input events the in-game screen passes on (a key was pressed, with the GLFW modifier bits; a mouse button; the wheel turned).

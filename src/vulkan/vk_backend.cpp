@@ -75,6 +75,7 @@ void stop() {
     Core& c = core();
     if (c.device != VK_NULL_HANDLE) {
         endRendering();
+        waitPresented(nullptr);
         api::vkDeviceWaitIdle(c.device);
         destroyProgramObjects();
         destroyTextureObjects();

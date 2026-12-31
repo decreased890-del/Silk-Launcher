@@ -42,36 +42,6 @@ void removeServerBossBars(Overlays& overlays) {
     for (const std::string& id : ids) overlays.removeBossBar(id);
 }
 
-// A line of coloured runs as text with colour codes (the chat takes it in that form): each colour becomes the nearest of the sixteen.
-std::string toLegacy(const StyledText& text) {
-    static constexpr std::uint32_t kColors[16] = {0x000000, 0x0000AA, 0x00AA00, 0x00AAAA, 0xAA0000, 0xAA00AA, 0xFFAA00, 0xAAAAAA,
-                                                  0x555555, 0x5555FF, 0x55FF55, 0x55FFFF, 0xFF5555, 0xFF55FF, 0xFFFF55, 0xFFFFFF};
-    std::string out;
-    for (const TextSpan& span : text) {
-        out += "\xC2\xA7r";
-        if (span.hasColor) {
-            int best = 15;
-            long long bestDistance = 1LL << 60;
-            for (int i = 0; i < 16; ++i) {
-                const long long dr = static_cast<long long>((span.rgb >> 16) & 255) - ((kColors[i] >> 16) & 255), dg = static_cast<long long>((span.rgb >> 8) & 255) - ((kColors[i] >> 8) & 255),
-                                db = static_cast<long long>(span.rgb & 255) - (kColors[i] & 255);
-                const long long d = dr * dr + dg * dg + db * db;
-                if (d < bestDistance) {
-                    bestDistance = d;
-                    best = i;
-                }
-            }
-            out += std::string("\xC2\xA7") + "0123456789abcdef"[best];
-        }
-        if (span.bold) out += "\xC2\xA7l";
-        if (span.italic) out += "\xC2\xA7o";
-        if (span.underlined) out += "\xC2\xA7n";
-        if (span.strikethrough) out += "\xC2\xA7m";
-        out += span.text;
-    }
-    return out;
-}
-
 // What is thrown and drawn as the item it is (the entity type, the item): an ender pearl, a snowball ...
 constexpr const char* kThrownTypes[] = {"ender_pearl", "snowball", "egg", "experience_bottle", "eye_of_ender", "small_fireball", "fireball", "wind_charge", "splash_potion", "lingering_potion"};
 constexpr const char* kThrownItems[] = {"ender_pearl", "snowball", "egg", "experience_bottle", "ender_eye", "fire_charge", "fire_charge", "wind_charge", "splash_potion", "lingering_potion"};
@@ -562,9 +532,8 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
             overlays_.showActionBar(text);
             return;  // (the game does not put an overlay message in the chat as well)
         }
-        const std::string line = toLegacy(text);
-        addChatMessage(line);
-        if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->chatReceived(line, std::string());  // (who said it is not in the packet this reads)
+        addChatMessage(text);
+        if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->chatReceived(plainText(text), std::string());  // (who said it is not in the packet this reads)
     };
     h.health = [this](float health, int food, float saturation) {
         if (health < vitals_.health && hurtTime_ == 0) {  // fallback tilt if the server only sent set_health

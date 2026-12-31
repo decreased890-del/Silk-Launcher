@@ -78,6 +78,8 @@ struct SamplerSetKeyHash {
 struct Frame {
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandBuffer cmd = VK_NULL_HANDLE;
+    VkCommandPool presentPool = VK_NULL_HANDLE;  // the copy onto the window, recorded by the thread that presents
+    VkCommandBuffer presentCmd = VK_NULL_HANDLE;
     VkFence fence = VK_NULL_HANDLE;
     VkSemaphore acquired = VK_NULL_HANDLE;  // the swapchain image is ready to be drawn on
     bool recording = false;                 // cmd is between begin and end
@@ -162,7 +164,13 @@ void beginFrame();
 // A command buffer that is recording (begins the frame first when there is none).
 [[nodiscard]] VkCommandBuffer cmd();
 // Ends the command buffer and submits it (with `waitSemaphore` at the transfer stage and `signalSemaphore` when given). The frame slot's fence is signalled by it.
-void submitFrame(VkSemaphore waitSemaphore, VkSemaphore signalSemaphore);
+void submitFrame();
+// The two halves of a submission, for a frame that is shown: closeFrame() ends the recording and numbers it, queueFrame() hands it to the queue (from whichever thread presents),
+// followed by `present` when there is one, which waits for `acquired` and signals `done`.
+void closeFrame();
+void queueFrame(Frame& f, VkCommandBuffer present, VkSemaphore acquired, VkSemaphore done);
+// Waits until the presenting thread has queued and shown `f` (nullptr: everything it was given). Anything else that touches the queue or the swapchain calls this first.
+void waitPresented(const Frame* f);
 // Moves on to the next frame slot (after submitFrame).
 void advanceFrame();
 // Submits what has been recorded and waits until the GPU has finished it, then goes on recording in a fresh command buffer of the same slot.

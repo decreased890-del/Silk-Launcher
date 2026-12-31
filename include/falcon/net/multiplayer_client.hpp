@@ -419,6 +419,8 @@ public:
     // The chunk radius the server said it keeps round the player (ClientboundSetChunkCacheRadiusPacket, 0 before it has said):
     // how far the chunks it sends will reach. The loading screen needs it, since the chunks beyond it are never coming.
     [[nodiscard]] int chunkRadius() const { return serverChunkRadius_; }
+    // The chunk coordinates the server centres its chunk window around (ClientboundSetChunkCacheCenterPacket).
+    [[nodiscard]] ChunkPos chunkCenter() const { return serverChunkCenter_; }
     // The chunks a tick the next chunk_batch_received would ask for: what the batches measured (nine until one has), inside the 0.01 to 64
     // the server clamps to. Kept here rather than inline in the answer so the handshake can be tested without a socket.
     [[nodiscard]] float desiredChunksPerTick() const { return batchRate_.perTick(); }
@@ -628,6 +630,7 @@ private:
     std::chrono::steady_clock::time_point batchWatchdog_{};  // when the open batch was started, for the "no chunk_batch_finished" limit below
     BatchRate batchRate_;                                    // what the batches measured (nine a tick until one has)
     int serverChunkRadius_ = 0;                              // what set_chunk_cache_radius said (the chunks the server will send reach this far)
+    ChunkPos serverChunkCenter_{0, 0};                       // what set_chunk_cache_center said (where the server's chunk window is centred)
     void answerChunkBatch(int chunkCount, bool measured);    // chunk_batch_received, with the chunks a tick the batches measured
     void checkChunkBatch();                                  // the limit on a batch that never finishes (see pump)
     // ---- the resource packs of the configuration phase ----
