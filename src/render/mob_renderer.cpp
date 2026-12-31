@@ -516,16 +516,21 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int v
         if (auto outer = loadEntityModel(dataDir_, "minecraft:slime#outer", outerError)) entry.outer = std::move(*outer);
     }
     const char* eyesPath = nullptr;
-    if (type == "enderman") eyesPath = "textures/entity/enderman/enderman_eyes.png";
-    else if (type == "spider") eyesPath = "textures/entity/spider/spider_eyes.png";
-    else if (type == "cave_spider") eyesPath = "textures/entity/spider/cave_spider_eyes.png";
-    else if (type == "phantom") eyesPath = "textures/entity/phantom/phantom_eyes.png";
+    const char* eyesAltPath = nullptr;
+    if (type == "enderman") { eyesPath = "textures/entity/enderman/enderman_eyes.png"; eyesAltPath = "textures/entity/enderman_eyes.png"; }
+    else if (type == "spider") { eyesPath = "textures/entity/spider/spider_eyes.png"; eyesAltPath = "textures/entity/spider_eyes.png"; }
+    else if (type == "cave_spider") { eyesPath = "textures/entity/spider/cave_spider_eyes.png"; eyesAltPath = "textures/entity/spider/spider_eyes.png"; }
+    else if (type == "phantom") { eyesPath = "textures/entity/phantom/phantom_eyes.png"; eyesAltPath = "textures/entity/phantom_eyes.png"; }
     else if (type == "creaking") eyesPath = "textures/entity/creaking/creaking_eyes.png";
     else if (type == "breeze") eyesPath = "textures/entity/breeze/breeze_eyes.png";
     else if (type == "warden") eyesPath = "textures/entity/warden/warden_bioluminescent_layer.png";
     if (eyesPath != nullptr) {
-        if (auto eyesImg = readPicture(eyesPath); eyesImg && !eyesImg->empty()) {
+        auto eyesImg = readPicture(eyesPath);
+        if ((!eyesImg || eyesImg->empty()) && eyesAltPath != nullptr) eyesImg = readPicture(eyesAltPath);
+        if (eyesImg && !eyesImg->empty()) {
             entry.eyesTexture = std::make_unique<Texture2D>(*eyesImg, FilterMode::Nearest);
+        } else {
+            falcon::log::line("mob eyes: missing texture for %s (%s)\n", type.c_str(), eyesPath);
         }
     }
     entry.ok = true;
@@ -863,8 +868,8 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
             gl::Uniform3f(uLight_, 1.0f, 1.0f, 1.0f);
             gl::Uniform1i(uSkin_, 0);
             if (uFogColor_ >= 0) gl::Uniform3f(uFogColor_, 0.0f, 0.0f, 0.0f);
-            if (uFogRange_ >= 0) gl::Uniform2f(uFogRange_, fogRange[0], fogRange[1]);
-            if (uEnvFog_ >= 0) gl::Uniform2f(uEnvFog_, envFog[0], envFog[1]);
+            if (uFogRange_ >= 0) gl::Uniform2f(uFogRange_, 1.0e9f, 2.0e9f);
+            if (uEnvFog_ >= 0) gl::Uniform2f(uEnvFog_, 1.0e9f, 2.0e9f);
             gl::Uniform1f(uHurt_, 0.0f);
             gl::Uniform3f(uTint_, 1.0f, 1.0f, 1.0f);
             loaded.eyesTexture->bind(0);

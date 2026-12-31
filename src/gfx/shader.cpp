@@ -879,6 +879,21 @@ std::string adaptShaderPackTo300Es(const std::string& source, bool isVertex) {
            "precision highp usampler2D;\n"
            "precision highp isampler3D;\n"
            "precision highp usampler3D;\n";
+    static constexpr const char* kModShims =
+        "float mod(float a, int b) { return mod(a, float(b)); }\n"
+        "float mod(int a, float b) { return mod(float(a), b); }\n"
+        "float mod(int a, int b) { return mod(float(a), float(b)); }\n"
+        "vec2 mod(vec2 a, int b) { return mod(a, float(b)); }\n"
+        "vec2 mod(ivec2 a, float b) { return mod(vec2(a), b); }\n"
+        "vec2 mod(ivec2 a, int b) { return mod(vec2(a), float(b)); }\n"
+        "vec3 mod(vec3 a, int b) { return mod(a, float(b)); }\n"
+        "vec3 mod(ivec3 a, float b) { return mod(vec3(a), b); }\n"
+        "vec3 mod(ivec3 a, int b) { return mod(vec3(a), float(b)); }\n"
+        "vec4 mod(vec4 a, int b) { return mod(a, float(b)); }\n"
+        "vec4 mod(ivec4 a, float b) { return mod(vec4(a), b); }\n"
+        "vec4 mod(ivec4 a, int b) { return mod(vec4(a), float(b)); }\n";
+    bool modShimsEmitted = false;
+    bool inBlockComment = false;
 
     bool inUniformInit = false;
     int uniformParenDepth = 0;
@@ -918,6 +933,17 @@ std::string adaptShaderPackTo300Es(const std::string& source, bool isVertex) {
         }
 
         if (!skipLine) {
+            // Emit mod() overloads right before the first real code line (outside comments/#directives).
+            if (!modShimsEmitted && !inBlockComment && first < line.size() && line[first] != '#' &&
+                !(first + 1 < line.size() && line[first] == '/' && (line[first + 1] == '/' || line[first + 1] == '*'))) {
+                out += kModShims;
+                modShimsEmitted = true;
+            }
+            for (std::size_t ci = 0; ci + 1 < line.size(); ++ci) {
+                if (!inBlockComment && line[ci] == '/' && line[ci + 1] == '/') break;
+                if (!inBlockComment && line[ci] == '/' && line[ci + 1] == '*') { inBlockComment = true; ++ci; }
+                else if (inBlockComment && line[ci] == '*' && line[ci + 1] == '/') { inBlockComment = false; ++ci; }
+            }
             stripWord(line, "noperspective");
             stripWord(line, "precise");
 
@@ -952,7 +978,76 @@ std::string adaptShaderPackTo300Es(const std::string& source, bool isVertex) {
 
         pos = end == std::string::npos ? source.size() : end + 1;
     }
-    return hoistNonConstGlobalInitializers(rewriteUnsizedArrayConstructors(out));
+    // Promote known desktop-GLSL mixed int/float arithmetic (e.g. `frameCounter * 0.5`, `2 * 0.5`)
+    // because strict GLSL ES 3.00 drivers (Mali S0001) reject implicit int->float conversions.
+    auto promoteMixedIntFloat = [](const std::string& src) -> std::string {
+        const auto isIntUniform = [](const std::string& w) {
+            return w == "worldTime" || w == "worldDay" || w == "frameCounter" || w == "moonPhase" ||
+                   w == "isEyeInWater" || w == "entityId" || w == "blockEntityId" ||
+                   w == "currentRenderedItemId" || w == "heldItemId" || w == "heldItemId2" ||
+                   w == "heldBlockLightValue" || w == "heldBlockLightValue2" || w == "gl_VertexID";
+        };
+        const auto isFloatLit = [](const std::string& s) {
+            return s.find('.') != std::string::npos || s.find('e') != std::string::npos || s.find('E') != std::string::npos ||
+                   (!s.empty() && (s.back() == 'f' || s.back() == 'F'));
+        };
+        const auto isPlainIntLit = [](const std::string& s) {
+            if (s.empty()) return false;
+            if (s.back() == 'u' || s.back() == 'U' || s.back() == 'f' || s.back() == 'F') return false;
+            if (s.find('.') != std::string::npos || s.find('e') != std::string::npos || s.find('E') != std::string::npos) return false;
+            if (s.size() >= 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) return false;
+            return true;
+        };
+        const auto isArithOp = [](const GlslToken& t) {
+            return t.kind == GlslToken::Punct && (t.text == "+" || t.text == "-" || t.text == "*" || t.text == "/");
+        };
+        std::string res;
+        res.reserve(src.size() + 64);
+        std::size_t lineStart = 0;
+        while (lineStart < src.size()) {
+            const std::size_t nl = src.find('\n', lineStart);
+            const std::size_t lineEnd = nl == std::string::npos ? src.size() : nl;
+            std::string ln = src.substr(lineStart, lineEnd - lineStart);
+            std::size_t first = 0;
+            while (first < ln.size() && (ln[first] == ' ' || ln[first] == '\t')) ++first;
+            if (first < ln.size() && ln[first] == '#') {
+                res += ln;
+            } else {
+                const std::vector<GlslToken> toks = tokenizeGlsl(ln);
+                std::vector<std::pair<std::size_t, std::pair<std::size_t, std::string>>> edits;
+                for (std::size_t ti = 1; ti + 1 < toks.size(); ++ti) {
+                    if (!isArithOp(toks[ti])) continue;
+                    const GlslToken& lhs = toks[ti - 1];
+                    const GlslToken& rhs = toks[ti + 1];
+                    const bool lhsFloat = lhs.kind == GlslToken::Number && isFloatLit(lhs.text);
+                    const bool rhsFloat = rhs.kind == GlslToken::Number && isFloatLit(rhs.text);
+                    const bool lhsInt = (lhs.kind == GlslToken::Ident && isIntUniform(lhs.text)) || (lhs.kind == GlslToken::Number && isPlainIntLit(lhs.text));
+                    const bool rhsInt = (rhs.kind == GlslToken::Ident && isIntUniform(rhs.text)) || (rhs.kind == GlslToken::Number && isPlainIntLit(rhs.text));
+                    if (lhsInt && rhsFloat) {
+                        edits.push_back({lhs.start, {lhs.end, lhs.kind == GlslToken::Number ? (lhs.text + ".0") : ("float(" + lhs.text + ")")}});
+                    } else if (lhsFloat && rhsInt) {
+                        edits.push_back({rhs.start, {rhs.end, rhs.kind == GlslToken::Number ? (rhs.text + ".0") : ("float(" + rhs.text + ")")}});
+                    }
+                }
+                if (edits.empty()) {
+                    res += ln;
+                } else {
+                    std::size_t cur = 0;
+                    for (const auto& ed : edits) {
+                        if (ed.first < cur) continue;
+                        res.append(ln, cur, ed.first - cur);
+                        res += ed.second.second;
+                        cur = ed.second.first;
+                    }
+                    res.append(ln, cur, ln.size() - cur);
+                }
+            }
+            if (nl != std::string::npos) res += '\n';
+            lineStart = nl == std::string::npos ? src.size() : nl + 1;
+        }
+        return res;
+    };
+    return hoistNonConstGlobalInitializers(rewriteUnsizedArrayConstructors(promoteMixedIntFloat(out)));
 }
 
 }  // namespace

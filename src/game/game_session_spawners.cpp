@@ -459,6 +459,31 @@ void GameSession::unpackContainerLoot(int x, int y, int z, BlockStorage& storage
     }
     std::string chosenTable = exactTable;
     if (chosenTable.empty()) {
+        // Priority 2: exact ChunkStructureBox match (fixes savanna/desert/taiga/snowy villages & other structures lacking BE NBT).
+        if (const Chunk* ch = lvl.chunk({chunkOf(x), chunkOf(z)}); ch != nullptr && ch->metadata) {
+            for (const ChunkStructureBox& box : ch->metadata->structureBoxes) {
+                if (x < box.x0 || x > box.x1 || y < box.y0 || y > box.y1 || z < box.z0 || z > box.z1) continue;
+                const std::string& st = box.structure;
+                if (st.starts_with("village_")) chosenTable = "chests/village/" + st + "_house";
+                else if (st == "desert_pyramid") chosenTable = "chests/desert_pyramid";
+                else if (st == "jungle_temple") chosenTable = "chests/jungle_temple";
+                else if (st == "woodland_mansion") chosenTable = "chests/woodland_mansion";
+                else if (st == "stronghold") chosenTable = "chests/stronghold_corridor";
+                else if (st == "ancient_city") chosenTable = "chests/ancient_city";
+                else if (st == "trial_chambers") chosenTable = "chests/trial_chambers/supply";
+                else if (st == "fortress") chosenTable = "chests/nether_bridge";
+                else if (st == "bastion_remnant") chosenTable = "chests/bastion_other";
+                else if (st == "end_city") chosenTable = "chests/end_city_treasure";
+                else if (st == "pillager_outpost") chosenTable = "chests/pillager_outpost";
+                else if (st == "buried_treasure") chosenTable = "chests/buried_treasure";
+                else if (st == "igloo") chosenTable = "chests/igloo_chest";
+                else if (st == "ruined_portal") chosenTable = "chests/ruined_portal";
+                else if (st.starts_with("ocean_ruin")) chosenTable = "chests/underwater_ruin_big";
+                if (!chosenTable.empty()) break;
+            }
+        }
+    }
+    if (chosenTable.empty()) {
         // Fallback heuristic only for legacy worlds/chunks lacking structure block-entity metadata.
         bool purpur = false, netherBrick = false, blackstone = false, sandstone = false, mossy = false;
         bool stoneBricks = false, darkOak = false, spawner = false, snow = false, deepslate = false;
@@ -521,6 +546,7 @@ void GameSession::unpackContainerLoot(int x, int y, int z, BlockStorage& storage
     const std::uint64_t seedVal = exactSeed != 0 ? static_cast<std::uint64_t>(exactSeed) : (static_cast<std::uint64_t>(info_.seed) ^ hashPos(x, y, z));
     std::mt19937 gen(static_cast<std::mt19937::result_type>(seedVal));
     std::vector<ItemStack> rolled = loot_->roll(chosenTable, gen, lootLuck());
+    falcon::log::line("loot: %d %d %d exact='%s' table='%s' rolled=%zu\n", x, y, z, exactTable.c_str(), chosenTable.c_str(), rolled.size());
     if (rolled.empty()) return;
     std::vector<int> slots;
     slots.reserve(static_cast<std::size_t>(storage.items.size()));

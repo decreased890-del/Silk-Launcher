@@ -296,8 +296,9 @@ std::vector<Connector> connectorsOf(const StructureTemplate& templ, const BlockR
 struct Box {
     int x0 = 0, y0 = 0, z0 = 0, x1 = -1, y1 = -1, z1 = -1;  // inclusive
     [[nodiscard]] bool valid() const { return x1 >= x0 && y1 >= y0 && z1 >= z0; }
-    // The game's own rule: touching faces are fine, sharing blocks is not.
+    // Touching faces (and 1-block recessed jigsaw doorway overlap) are allowed with the parent or terrain-matched streets.
     [[nodiscard]] bool intersects(const Box& other) const { return x0 <= other.x1 && x1 >= other.x0 && y0 <= other.y1 && y1 >= other.y0 && z0 <= other.z1 && z1 >= other.z0; }
+    [[nodiscard]] bool intersectsStrict(const Box& other) const { return x0 < other.x1 && x1 > other.x0 && y0 < other.y1 && y1 > other.y0 && z0 < other.z1 && z1 > other.z0; }
     [[nodiscard]] bool isInside(int cx, int cy, int cz, int distance) const {
         return x0 >= cx - distance && x1 <= cx + distance && y0 >= cy - distance && y1 <= cy + distance && z0 >= cz - distance && z1 <= cz + distance;
     }
@@ -506,8 +507,10 @@ JigsawResult buildJigsaw(const JigsawSpec& spec, const std::string& dataRoot, co
                                 Piece child = std::move(*made);
                                 if (!child.box.isInside(0, 0, 0, maxDistance)) continue;
                                 bool clash = false;
-                                for (const Piece& other : pieces) {
-                                    if (child.box.intersects(other.box)) {
+                                for (std::size_t oi = 0; oi < pieces.size(); ++oi) {
+                                    const Piece& other = pieces[oi];
+                                    const bool allowBorderOverlap = (oi == parentIndex) || child.terrainMatching || other.terrainMatching;
+                                    if (allowBorderOverlap ? child.box.intersectsStrict(other.box) : child.box.intersects(other.box)) {
                                         clash = true;
                                         break;
                                     }
@@ -533,8 +536,8 @@ JigsawResult buildJigsaw(const JigsawSpec& spec, const std::string& dataRoot, co
                         }
                     }
                 };
-                tryPool(from, 16);
-                if (!placed && fallback != nullptr) tryPool(*fallback, 8);
+                tryPool(from, std::max(24, static_cast<int>(from.elements.size()) * 2));
+                if (!placed && fallback != nullptr) tryPool(*fallback, std::max(12, static_cast<int>(fallback->elements.size()) * 2));
                 if (!placed) ++result.connectorsLeft;
             }
         }
@@ -573,7 +576,7 @@ JigsawResult buildJigsaw(const JigsawSpec& spec, const std::string& dataRoot, co
                 spec.firstFreeHeight(xm, zm),
             };
             std::sort(samples.begin(), samples.end());
-            pieceBaseY = std::max(samples[2], kSeaLevel);
+            pieceBaseY = std::max(samples[2], kSeaLevel - 1);
         }
 
         for (const StructureTemplate::Block& block : piece.templ->blocks) {
@@ -608,8 +611,9 @@ JigsawResult buildJigsaw(const JigsawSpec& spec, const std::string& dataRoot, co
             if (hasTerrain && piece.terrainMatching) {
                 if (state == Block::Air) continue;
                 const int colGround = spec.firstFreeHeight(wx, wz);
-                const bool overWater = colGround < kSeaLevel;
-                const int roadBaseY = overWater ? kSeaLevel : colGround;
+                // surfaceHeightAt returns the solid ground Y (62 is dry land at sea level; water columns are <= 61).
+                const bool overWater = colGround < (kSeaLevel - 1);
+                const int roadBaseY = overWater ? (kSeaLevel - 1) : colGround;
                 const int wy = roadBaseY + ly;
                 if (overWater && ly == 0 && bridgeBlock != Block::Air) {
                     const std::string_view bname = registry.type(state).name;
@@ -654,7 +658,7 @@ JigsawResult buildJigsaw(const JigsawSpec& spec, const std::string& dataRoot, co
             rotatePosition(ex, ez, piece.templ->size, piece.rotation);
             const int wx = ox + piece.x + ex;
             const int wz = oz + piece.z + ez;
-            const int wy = (hasTerrain && piece.terrainMatching) ? std::max(spec.firstFreeHeight(wx, wz), kSeaLevel) + static_cast<int>(ent.pos[1]) : pieceBaseY + static_cast<int>(ent.pos[1]);
+            const int wy = (hasTerrain && piece.terrainMatching) ? std::max(spec.firstFreeHeight(wx, wz), kSeaLevel - 1) + static_cast<int>(ent.pos[1]) : pieceBaseY + static_cast<int>(ent.pos[1]);
             result.entities.push_back(PlacedEntity{entId, wx + 0.5, static_cast<double>(wy), wz + 0.5, static_cast<float>(piece.rotation) * 90.0f, ent.nbt});
         }
     }
