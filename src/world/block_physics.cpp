@@ -934,4 +934,138 @@ int BlockPhysics::explode(double cx, double cy, double cz, float radius, bool fi
     return cleared;
 }
 
+// ServerExplosion.explode with SimpleExplosionDamageCalculator(true, false, knockbackMultiplier, immuneBlocks): the ray grid is the one
+// explode() uses, but with an immune block set only those blocks cost power (all others leave the ray untouched), positions are only
+// collected when the interaction triggers blocks, nothing is hurt or destroyed, bodies are thrown by the multiplier, and each collected
+// position is handed to triggerBlock (BlockBehaviour.onExplosionHit) in shuffled order.
+int BlockPhysics::triggerExplosion(double cx, double cy, double cz, const TriggerBlast& blast) {
+    const float radius = blast.radius;
+    std::set<std::array<int, 3>> reached;
+    if (blast.triggerBlocks) {
+        constexpr float kImmuneResistance = 3600000.0f;
+        for (int j = 0; j < 16; ++j) {
+            for (int k = 0; k < 16; ++k) {
+                for (int l = 0; l < 16; ++l) {
+                    if (j != 0 && j != 15 && k != 0 && k != 15 && l != 0 && l != 15) continue;
+                    double dx = j / 15.0 * 2.0 - 1.0, dy = k / 15.0 * 2.0 - 1.0, dz = l / 15.0 * 2.0 - 1.0;
+                    const double length = std::sqrt(dx * dx + dy * dy + dz * dz);
+                    dx /= length;
+                    dy /= length;
+                    dz /= length;
+                    float power = radius * (0.7f + nextFloat() * 0.6f);
+                    double px = cx, py = cy, pz = cz;
+                    for (; power > 0.0f; power -= 0.22500001f) {
+                        const int bx = blockFloor(px), by = blockFloor(py), bz = blockFloor(pz);
+                        if (by < kMinY || by >= kMaxY) break;
+                        const Block b = block(bx, by, bz);
+                        if (blast.hasImmuneBlocks) {
+                            const int index = registry_.state(b).block;
+                            if (std::find(blast.immuneBlocks.begin(), blast.immuneBlocks.end(), index) != blast.immuneBlocks.end()) {
+                                power -= (kImmuneResistance + 0.3f) * 0.3f;
+                            }
+                        } else if (!registry_.isAir(b)) {
+                            // ExplosionDamageCalculator.getBlockExplosionResistance: every non-empty block has its own resistance.
+                            power -= (registry_.state(b).explosionResistance + 0.3f) * 0.3f;
+                        }
+                        if (power > 0.0f) reached.insert({bx, by, bz});
+                        const double step = static_cast<double>(0.3f);
+                        px += dx * step;
+                        py += dy * step;
+                        pz += dz * step;
+                    }
+                }
+            }
+        }
+    }
+    // ServerExplosion.hurtEntities: radius under 1e-5 touches nothing; otherwise bodies in a box two radii across (plus a block) are
+    // thrown away from the centre by (1 - distance) * seen * multiplier. No damage is dealt here.
+    if (radius >= 1.0e-5f) {
+        const float diameterF = radius * 2.0f;
+        const double diameter = static_cast<double>(diameterF);
+        const int minX = blockFloor(cx - diameter - 1.0), maxX = blockFloor(cx + diameter + 1.0);
+        const int minY = blockFloor(cy - diameter - 1.0), maxY = blockFloor(cy + diameter + 1.0);
+        const int minZ = blockFloor(cz - diameter - 1.0), maxZ = blockFloor(cz + diameter + 1.0);
+        const Aabb region{static_cast<double>(minX), static_cast<double>(minY), static_cast<double>(minZ),
+                          static_cast<double>(maxX + 1), static_cast<double>(maxY + 1), static_cast<double>(maxZ + 1)};
+        const auto inRegion = [&](const Aabb& box) {
+            return box.maxX >= region.minX && box.minX <= region.maxX && box.maxY >= region.minY && box.minY <= region.maxY &&
+                   box.maxZ >= region.minZ && box.minZ <= region.maxZ;
+        };
+        // The throw for one body: false when it is out of reach or gets nothing (a flying player, or a zero multiplier).
+        const auto knockback = [&](double ex, double ey, double ez, double eyeY, const Aabb& box, double multiplier, double& outX, double& outY,
+                                   double& outZ) {
+            const double toX = ex - cx, toY = ey - cy, toZ = ez - cz;
+            const double dist = std::sqrt(toX * toX + toY * toY + toZ * toZ) / diameter;
+            if (dist > 1.0) return false;
+            double dx = ex - cx, dy = eyeY - cy, dz = ez - cz;
+            const double length = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (length == 0.0) return false;
+            dx /= length;
+            dy /= length;
+            dz /= length;
+            const float seen = multiplier != 0.0 ? seenPercent(cx, cy, cz, box) : 0.0f;
+            const double knock = (1.0 - dist) * static_cast<double>(seen) * multiplier;
+            if (knock == 0.0) return false;
+            outX = dx * knock;
+            outY = dy * knock;
+            outZ = dz * knock;
+            return true;
+        };
+        if (host_.player) {
+            const PhysicsPlayer p = host_.player();
+            if (inRegion(p.box)) {
+                const double px = (p.box.minX + p.box.maxX) * 0.5, pz = (p.box.minZ + p.box.maxZ) * 0.5;
+                double dx, dy, dz;
+                // SimpleExplosionDamageCalculator.getKnockbackMultiplier: a flying player gets 0, everyone else the blast's multiplier.
+                if (knockback(px, p.box.minY, pz, p.eyeY, p.box, p.flying ? 0.0 : static_cast<double>(blast.knockbackMultiplier), dx, dy, dz) &&
+                    host_.pushPlayer) {
+                    host_.pushPlayer(dx, dy, dz);
+                }
+            }
+        }
+        if (host_.entities && host_.pushEntity) {
+            for (const PhysicsEntity& e : host_.entities()) {
+                if (!inRegion(e.box)) continue;
+                const double ex = (e.box.minX + e.box.maxX) * 0.5, ez = (e.box.minZ + e.box.maxZ) * 0.5;
+                double dx, dy, dz;
+                if (knockback(ex, e.box.minY, ez, e.eyeY, e.box, static_cast<double>(blast.knockbackMultiplier), dx, dy, dz)) {
+                    host_.pushEntity(e.id, dx, dy, dz);
+                }
+            }
+        }
+        // Dropped items, primed TNT and falling blocks are entities too: they are only thrown, never destroyed.
+        for (ItemEntity& item : items_.items()) {
+            double dx, dy, dz;
+            if (knockback(item.x, item.y, item.z, item.y + 0.2125, item.box(), static_cast<double>(blast.knockbackMultiplier), dx, dy, dz)) {
+                item.vx += dx;
+                item.vy += dy;
+                item.vz += dz;
+            }
+        }
+        for (PrimedTnt& other : tnt_) {
+            double dx, dy, dz;
+            if (other.id < 0) continue;
+            if (knockback(other.x, other.y, other.z, other.y, other.box(), static_cast<double>(blast.knockbackMultiplier), dx, dy, dz)) {
+                other.vx += dx;
+                other.vy += dy;
+                other.vz += dz;
+            }
+        }
+        for (FallingBlock& other : falling_) {
+            double dx, dy, dz;
+            if (knockback(other.x, other.y, other.z, other.y + 0.49, other.box(), static_cast<double>(blast.knockbackMultiplier), dx, dy, dz)) {
+                other.vx += dx;
+                other.vy += dy;
+                other.vz += dz;
+            }
+        }
+    }
+    if (host_.triggerBlock && !reached.empty()) {
+        std::vector<std::array<int, 3>> order(reached.begin(), reached.end());
+        std::shuffle(order.begin(), order.end(), rng_);
+        for (const std::array<int, 3>& pos : order) host_.triggerBlock(pos[0], pos[1], pos[2]);
+    }
+    return static_cast<int>(reached.size());
+}
+
 }  // namespace falcon

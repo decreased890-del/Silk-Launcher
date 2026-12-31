@@ -50,6 +50,7 @@ struct PhysicsPlayer {
     Aabb box;
     double eyeY = 0.0;
     bool hurtable = false;
+    bool flying = false;
 };
 
 // How many blocks of a mod that tick every game tick are answered in one tick. A machine is a few blocks; a hundred machines, each a few blocks, still fit. More
@@ -70,6 +71,17 @@ struct PhysicsEntity {
     int id = 0;
     Aabb box;
     double eyeY = 0.0;
+};
+
+// A non-destructive explosion: block_interaction "trigger" (or "none"), no entity damage. Wind Burst is the one in 26.4. `immuneBlocks`
+// are BlockRegistry::blocks() indices in the effect's immune tag (barrier and bedrock): they stop rays, while every other block lets them
+// through without loss (SimpleExplosionDamageCalculator with an immune set).
+struct TriggerBlast {
+    float radius = 0.0f;
+    float knockbackMultiplier = 1.0f;
+    bool hasImmuneBlocks = false;
+    std::vector<int> immuneBlocks;
+    bool triggerBlocks = true;  // false: block_interaction "none", so no block positions are collected
 };
 
 // The things that happen to blocks by themselves, as the game does them: blocks that fall, fire that burns and spreads (and starts from lava), TNT that burns and
@@ -102,6 +114,9 @@ public:
         // (pushX, pushY, pushZ) to its velocity (Explosion.hurtEntities). Unset: a bang hurts only the player.
         std::function<std::vector<PhysicsEntity>()> entities;
         std::function<void(int id, float damage, double pushX, double pushY, double pushZ)> hurtEntity;
+        // A non-damaging blast (triggerExplosion) pushes a mob without hurting it, and asks a block to answer as BlockBehaviour.onExplosionHit.
+        std::function<void(int id, double pushX, double pushY, double pushZ)> pushEntity;
+        std::function<void(int x, int y, int z)> triggerBlock;
         std::function<void()> beginBatch, endBatch;                                               // many block changes at once (an explosion)
         // A bang has gone off: where, its power, and how many blocks it destroyed (a mod's kEventExplosion, and whatever else wants to know). Called once,
         // at the end of explode(), after the blocks are down and the sound is played.
@@ -140,6 +155,10 @@ public:
     // An explosion at a point, as ServerExplosion does it. `radius` is the game's power: a TNT is 4, a creeper 3, a charged creeper 6. `fire` is the
     // game's own fire flag (Level.explode): when it is set, a third of the blocks the bang blew up catch fire. Returns how many blocks it destroyed.
     int explode(double x, double y, double z, float radius, bool fire = false);
+    // ServerExplosion with SimpleExplosionDamageCalculator(true, false, knockback, immuneBlocks): collects the block positions the rays
+    // reach, hurts nothing, throws nearby bodies (a flying player is not thrown), and calls triggerBlock for every collected position
+    // when blast.triggerBlocks is set. Returns the number of collected positions (what ServerExplosion.explode returns).
+    int triggerExplosion(double x, double y, double z, const TriggerBlast& blast);
 
     // Another dimension: what was falling, burning or waiting to tick is of the one that was left.
     void reset() {

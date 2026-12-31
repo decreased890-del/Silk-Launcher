@@ -316,6 +316,66 @@ void parseEffectAdds(const json& effects, EnchantmentDef& def) {
     }
 }
 
+// The direct-attacker requirements of an explode post_attack entry (Wind Burst): entity_properties on direct_attacker checking
+// minecraft:flags.is_flying == false and minecraft:movement.fall_distance.min.
+void parseExplodeRequirements(const json& node, ExplodeEffect& out) {
+    if (!node.is_object()) return;
+    if (const auto entity = node.find("entity"); entity != node.end() && entity->is_string() && entity->get<std::string>() == "direct_attacker") {
+        out.directAttacker = true;
+    }
+    if (const auto flags = node.find("minecraft:flags"); flags != node.end() && flags->is_object()) {
+        if (const auto flying = flags->find("is_flying"); flying != flags->end() && flying->is_boolean() && !flying->get<bool>()) out.requiresNotFlying = true;
+    }
+    if (const auto movement = node.find("minecraft:movement"); movement != node.end() && movement->is_object()) {
+        if (const auto fall = movement->find("fall_distance"); fall != movement->end() && fall->is_object()) {
+            if (const auto min = fall->find("min"); min != fall->end() && min->is_number()) {
+                out.minFallDistance = std::max(out.minFallDistance, min->get<double>());
+            }
+        }
+    }
+    if (const auto predicate = node.find("predicate"); predicate != node.end()) parseExplodeRequirements(*predicate, out);
+    if (const auto terms = node.find("terms"); terms != node.end() && terms->is_array()) {
+        for (const json& term : *terms) parseExplodeRequirements(term, out);
+    }
+}
+
+std::string holderName(const json& value) {
+    if (value.is_string()) return std::string(stripNamespace(value.get<std::string>()));
+    if (value.is_object()) return std::string(stripNamespace(value.value("type", std::string())));
+    return {};
+}
+
+// minecraft:explode (ExplodeEffect): the required radius, block_interaction, particles and sound, plus the optional knockback
+// multiplier (a lookup with a linear fallback, or a plain level value), immune block tag and flags.
+ExplodeEffect parseExplodeEffect(const json& effect) {
+    ExplodeEffect out;
+    if (const auto radius = effect.find("radius"); radius != effect.end()) (void)linearAmountOf(*radius, out.radius);
+    if (const auto interaction = effect.find("block_interaction"); interaction != effect.end() && interaction->is_string()) {
+        out.triggerBlocks = interaction->get<std::string>() == "trigger";
+    }
+    if (const auto particle = effect.find("small_particle"); particle != effect.end()) out.smallParticle = holderName(*particle);
+    if (const auto particle = effect.find("large_particle"); particle != effect.end()) out.largeParticle = holderName(*particle);
+    if (const auto sound = effect.find("sound"); sound != effect.end() && sound->is_string()) out.sound = std::string(stripNamespace(sound->get<std::string>()));
+    if (const auto immune = effect.find("immune_blocks"); immune != effect.end() && immune->is_string()) out.immuneBlocks = tagName(immune->get<std::string>());
+    if (const auto mult = effect.find("knockback_multiplier"); mult != effect.end()) {
+        out.hasKnockback = true;
+        const bool lookup = mult->is_object() && stripNamespace(mult->value("type", std::string())) == "lookup";
+        if (lookup) {
+            if (const auto values = mult->find("values"); values != mult->end() && values->is_array()) {
+                for (const json& v : *values) {
+                    if (v.is_number()) out.knockbackByLevel.push_back(v.get<float>());
+                }
+            }
+            if (const auto fallback = mult->find("fallback"); fallback != mult->end()) (void)linearAmountOf(*fallback, out.knockbackFallback);
+        } else {
+            (void)linearAmountOf(*mult, out.knockbackFallback);
+        }
+    }
+    out.attributeToUser = effect.value("attribute_to_user", false);
+    out.createFire = effect.value("create_fire", false);
+    return out;
+}
+
 // The effects of one tree: an effect may be an all_of (thorns) or a single one (fire aspect's ignite).
 void visitEffects(const json& node, const std::function<void(const json&)>& visit) {
     if (node.is_array()) {
@@ -342,6 +402,14 @@ void parsePostAttack(const json& effects, EnchantmentDef& def) {
             visitEffects(*effect, [&def](const json& e) {
                 if (stripNamespace(e.value("type", std::string())) != "ignite") return;
                 if (const auto duration = e.find("duration"); duration != e.end()) (void)linearAmountOf(*duration, def.igniteSeconds);
+            });
+        } else if (enchanted == "attacker" && affected == "attacker") {
+            // Wind Burst: the direct attacker's own explosion after the hit lands.
+            visitEffects(*effect, [&def, &entry](const json& e) {
+                if (stripNamespace(e.value("type", std::string())) != "explode") return;
+                ExplodeEffect parsed = parseExplodeEffect(e);
+                if (const auto requirements = entry.find("requirements"); requirements != entry.end()) parseExplodeRequirements(*requirements, parsed);
+                def.explode = std::move(parsed);
             });
         } else if (enchanted == "victim" && affected == "attacker") {
             visitEffects(*effect, [&def](const json& e) {
@@ -508,6 +576,20 @@ void EnchantmentRegistry::defineEntityTag(const std::string& name, std::vector<s
     list.erase(std::unique(list.begin(), list.end()), list.end());
 }
 
+void EnchantmentRegistry::defineBlockTag(const std::string& name, std::vector<std::string> members) {
+    std::vector<std::string>& list = blockTags_[tagName(name)];
+    for (const std::string& member : members) list.push_back(std::string(stripNamespace(member)));
+    std::sort(list.begin(), list.end());
+    list.erase(std::unique(list.begin(), list.end()), list.end());
+}
+
+bool EnchantmentRegistry::blockTag(std::string_view tag, std::string_view block) const {
+    const auto it = blockTags_.find(tagName(tag));
+    if (it == blockTags_.end()) return false;
+    const std::string name(stripNamespace(block));
+    return std::find(it->second.begin(), it->second.end(), name) != it->second.end();
+}
+
 bool EnchantmentRegistry::inTag(std::string_view tag, std::string_view id) const {
     const auto it = enchantmentTags_.find(tagName(tag));
     if (it == enchantmentTags_.end()) return false;
@@ -551,6 +633,10 @@ std::shared_ptr<const EnchantmentRegistry> EnchantmentRegistry::loadFromGameData
     entityFiles.load(dataRoot / "data" / "minecraft" / "tags" / "entity_type");
     static const char* const kEntityTags[] = {"sensitive_to_smite", "sensitive_to_bane_of_arthropods", "sensitive_to_impaling", "undead", "arthropod", "aquatic"};
     for (const char* tag : kEntityTags) reg->entityTags_[tag] = entityFiles.members(tag);
+    // The block tags an explode effect can name (#minecraft:blocks_wind_charge_explosions).
+    TagFiles blockFiles;
+    blockFiles.load(dataRoot / "data" / "minecraft" / "tags" / "block");
+    for (const std::string& name : blockFiles.names()) reg->blockTags_[name] = blockFiles.members(name);
 
     std::string tagError;
     const ItemTags itemTags = ItemTags::load(dataRoot, items, tagError);
@@ -808,6 +894,56 @@ float enchantmentIgniteSeconds(const ItemStack& weapon, const EnchantmentRegistr
         if (def != nullptr) seconds += def->igniteSeconds.at(e.level);
     }
     return seconds;
+}
+
+float ExplodeEffect::knockbackAt(int level) const {
+    const int lvl = std::max(1, level);
+    if (static_cast<std::size_t>(lvl) <= knockbackByLevel.size()) return knockbackByLevel[static_cast<std::size_t>(lvl - 1)];
+    return knockbackFallback.at(lvl);
+}
+
+std::optional<WindBurstEffect> enchantmentWindBurst(const ItemStack& weapon, const EnchantmentRegistry& registry) {
+    if (weapon.isEmpty() || weapon.enchantments.empty()) return std::nullopt;
+    for (const AppliedEnchantment& e : weapon.enchantments) {
+        if (stripNamespace(e.id) != "wind_burst") continue;
+        const EnchantmentDef* def = registry.find(e.id);
+        if (def == nullptr || !def->explode.has_value()) return std::nullopt;
+        return WindBurstEffect{&*def->explode, e.level};
+    }
+    return std::nullopt;
+}
+
+bool windBurstRequirementsMet(const ExplodeEffect& effect, double fallDistance, bool flying) {
+    if (effect.requiresNotFlying && flying) return false;
+    return fallDistance >= effect.minFallDistance;
+}
+
+TriggerBlast windBurstBlast(const ExplodeEffect& effect, int level, const BlockRegistry& blocks, const EnchantmentRegistry& enchantments) {
+    TriggerBlast blast;
+    blast.radius = std::max(effect.radius.at(level), 0.0f);
+    blast.knockbackMultiplier = effect.knockbackAt(level);
+    blast.triggerBlocks = effect.triggerBlocks;
+    blast.hasImmuneBlocks = !effect.immuneBlocks.empty();
+    if (blast.hasImmuneBlocks) {
+        const std::vector<BlockType>& all = blocks.blocks();
+        for (std::size_t i = 0; i < all.size(); ++i) {
+            if (enchantments.blockTag(effect.immuneBlocks, all[i].name)) blast.immuneBlocks.push_back(static_cast<int>(i));
+        }
+    }
+    return blast;
+}
+
+TriggerBlast windChargeBlast(const BlockRegistry& blocks, const EnchantmentRegistry& enchantments) {
+    TriggerBlast blast;
+    blast.radius = 1.2f;  // (AbstractWindCharge.EXPLOSION_DAMAGE_CALCULATOR: SimpleExplosionDamageCalculator(true, false, 1.22f, ...))
+    blast.knockbackMultiplier = 1.22f;
+    blast.triggerBlocks = true;
+    blast.hasImmuneBlocks = true;
+    const std::vector<BlockType>& all = blocks.blocks();
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        if (enchantments.blockTag("blocks_wind_charge_explosions", all[i].name)) blast.immuneBlocks.push_back(static_cast<int>(i));
+    }
+    return blast;
 }
 
 std::optional<ThornsReply> enchantmentThorns(const ItemStack& armour, const EnchantmentRegistry& registry) {

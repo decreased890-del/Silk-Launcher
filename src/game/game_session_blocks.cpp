@@ -74,202 +74,257 @@ int GameSession::hurtMobsOfType(const std::string& species, float amount) {
     return hit;
 }
 
-// Player.attack's damage: the item's damage (with the strength effect's own addition) scaled by how far the attack cooldown has come (0.2 to 1), half as much
-// again for a critical hit (falling, in the open, once the cooldown is nearly up), and a falling mace's smash.
-GameSession::Blow GameSession::blowDamage() {
+namespace {
+// Mth.sin/Mth.cos(D)F: the yaw in float radians, the sine and cosine rounded back to float like the game's helpers.
+struct YawDir {
+    double sin = 0.0, cos = 0.0;
+};
+YawDir yawDirection(float yawDegrees) {
+    const float radians = yawDegrees * 0.017453292f;
+    return {static_cast<double>(static_cast<float>(std::sin(static_cast<double>(radians)))),
+            static_cast<double>(static_cast<float>(std::cos(static_cast<double>(radians))))};
+}
+}  // namespace
+
+// Player.attack's numbers from the world's state (world/melee.cpp holds the arithmetic): the item's attack damage (with the strength
+// effect's own addition) and speed, the attack cooldown, the weapon's enchantments (sharpness/smite/bane against this victim, density
+// on a mace), a falling mace's smash, the crit and the sweep test. No side effects: the caller does the hurts, sounds, wear and pushes.
+MeleeResult GameSession::blowDamage(bool targetLiving, std::string_view victimSpecies) {
     const ItemStack& held = inventory_.selectedItem();
-    Blow blow;
-    // MobEffects.DAMAGE_BOOST puts +3 and WEAKNESS puts -4 on ATTACK_DAMAGE a level; both are scaled by attack cooldown.
-    const float weaknessPenalty = effectAmplifier("weakness") >= 0 ? -4.0f * static_cast<float>(effectAmplifier("weakness") + 1) : 0.0f;
-    const float base = std::max(0.0f, (held.isEmpty() ? 1.0f : held.type().attackDamage()) + effectAttackDamageBonus(effectAmplifier("strength")) + weaknessPenalty);
-    const float baseSpeed = held.isEmpty() ? 4.0f : held.type().attackSpeed();
-    const float hasteMult = 1.0f + 0.1f * static_cast<float>(effectAmplifier("haste") + 1);
-    const float fatigueMult = 1.0f - 0.1f * static_cast<float>(effectAmplifier("mining_fatigue") + 1);
-    const float speed = std::max(0.1f, baseSpeed * hasteMult * fatigueMult);
-    blow.strength = std::clamp((static_cast<float>(sinceAttack_) + 0.5f) / (20.0f / speed), 0.0f, 1.0f);
-    blow.damage = base * (0.2f + blow.strength * blow.strength * 0.8f);
-    blow.crit = blow.strength > 0.9f && player_.fallDistance > 0.0 && !player_.onGround && !player_.inWater && !player_.sprinting &&
-                !hasEffect("blindness") && !player_.fallFlying && ridingMobId_ < 0 && !ridingLocalBoat() && !ridingLocalMinecart();
-    if (blow.crit) blow.damage *= 1.5f;
-    // MaceItem.getAttackDamageBonus (vanilla Java 1.21+):
-    // Triggers when falling > 1.5 blocks and not gliding. Piecewise fall scaling:
-    //   0..3 blocks: 4 dmg/block (up to 12)
-    //   3..8 blocks: 2 dmg/block (+10 = 22)
-    //   8+ blocks:   1 dmg/block (uncapped)
-    // Plus Density enchantment (+0.5 * level per fallen block, uncapped) and Breach armor effectiveness reduction.
-    // Fall reset and smash sound are deferred to attackMob() after hurtLanded so invulnerable hits don't negate fall damage.
-    if (!held.isEmpty() && held.type().name == "mace" && player_.fallDistance > 1.5 && !player_.onGround && !player_.inWater && !player_.fallFlying) {
-        const float fallen = static_cast<float>(player_.fallDistance);
-        float smash = 0.0f;
-        if (fallen <= 3.0f) {
-            smash = 4.0f * fallen;
-        } else if (fallen <= 8.0f) {
-            smash = 12.0f + 2.0f * (fallen - 3.0f);
-        } else {
-            smash = 22.0f + 1.0f * (fallen - 8.0f);
-        }
-        if (!held.enchantments.empty()) {
-            if (const EnchantmentRegistry* registry = enchantments()) {
-                smash += enchantmentEffectValue(held, "minecraft:smash_damage_per_fallen_block", *registry) * fallen;
-            }
-        }
-        blow.damage += smash;
+    const EnchantmentRegistry* registry = held.enchantments.empty() ? nullptr : enchantments();
+    MeleeAttacker attacker;
+    // MobEffects.DAMAGE_BOOST puts +3 on the ATTACK_DAMAGE attribute a level (the "effect.strength" modifier): it is part of the base the cooldown scales.
+    attacker.attackDamage = (held.isEmpty() ? 1.0f : held.type().attackDamage()) + effectAttackDamageBonus(effectAmplifier("strength"));
+    attacker.attackSpeed = held.isEmpty() ? 4.0f : held.type().attackSpeed();
+    attacker.ticksSinceAttack = sinceAttack_;
+    attacker.fallDistance = player_.fallDistance;
+    attacker.onGround = player_.onGround;
+    attacker.onClimbable = player_.isClimbableAt(renderer_.level());
+    attacker.inWater = player_.inWater;
+    attacker.mobilityRestricted = effectAmplifier("blindness") >= 0;
+    attacker.passenger = ridingLocalBoat() || ridingLocalMinecart() || ridingMobId_ >= 0;
+    attacker.sprinting = player_.sprinting;
+    attacker.fallFlying = player_.fallFlying;
+    attacker.horizontalSpeedSqr = player_.vx * player_.vx + player_.vz * player_.vz;  // getKnownMovement().horizontalDistanceSqr()
+    attacker.movementSpeed = static_cast<float>(player_.attributes.movementSpeed);    // Entity.getSpeed(): the movement_speed attribute itself
+    if (itemTags_ != nullptr && !held.isEmpty()) {
+        const std::vector<std::uint16_t>& swords = itemTags_->items("minecraft:swords");
+        attacker.mainHandSword = std::binary_search(swords.begin(), swords.end(), itemId(held.item));
     }
-    // Spear speed-scaled momentum bonus (Mounts of Mayhem 1.21.11 / 26.x vanilla parity):
-    // Sprinting, leaping, or charging adds kinetic damage proportional to player velocity.
-    if (!held.isEmpty() && held.type().name.size() > 6 && held.type().name.compare(held.type().name.size() - 6, 6, "_spear") == 0) {
-        const double speed = std::sqrt(player_.vx * player_.vx + player_.vz * player_.vz + (player_.vy < 0.0 ? player_.vy * player_.vy * 0.5 : 0.0));
-        if (speed > 0.16) {
-            blow.damage += static_cast<float>(std::min(8.0, (speed - 0.16) * 24.0));
-        }
+    MeleeEnchantments enchants;
+    if (registry != nullptr) {
+        enchants.attackBonus = enchantmentAttackBonus(held, victimSpecies, *registry);
+        enchants.smashPerBlock = enchantmentEffectValue(held, "minecraft:smash_damage_per_fallen_block", *registry);
     }
-    return blow;
+    MeleeWeapon weapon;
+    weapon.mace = !held.isEmpty() && held.type().name == "mace";
+    return computeMeleeAttack(attacker, enchants, weapon, targetLiving);
 }
 
-// The player hits a mob: the blow, a push away that is stronger when sprinting, the weapon's own enchantments (knockback, fire aspect,
-// sweeping edge), the sounds, and a weapon that wears a little.
+// EnchantmentHelper.doPostAttackEffectsWithItemSource for the player's main-hand item, once for each struck entity: fire aspect's
+// ignite on a mob (post_attack's affected: victim) and Wind Burst's explosion. Wind Burst's affected entity is the attacker
+// (Enchantment.doPostAttack: ATTACKER -> source.getEntity()), so the blast is centred on the player, and it is applied per struck
+// LivingEntity while the fall distance still satisfies the requirements (MaceItem.postHurtEnemy clears it afterwards).
+void GameSession::applyPostAttackEffects(const ItemStack& held, int mobId) {
+    if (held.isEmpty() || held.enchantments.empty()) return;
+    const EnchantmentRegistry* registry = enchantments();
+    if (registry == nullptr) return;
+    if (mobId >= 0 && mobSim_ != nullptr) {  // fire aspect: four seconds a level (EnchantmentEffectComponents.POST_ATTACK ignite)
+        const float igniteSeconds = enchantmentIgniteSeconds(held, *registry);
+        if (igniteSeconds > 0.0f) {
+            if (Mob* victim = mobSim_->find(mobId); victim != nullptr) {
+                victim->burn = std::max(victim->burn, static_cast<int>(std::lround(igniteSeconds * 20.0f)));
+            }
+        }
+    }
+    const std::optional<WindBurstEffect> windBurst = enchantmentWindBurst(held, *registry);
+    if (!windBurst.has_value() || windBurst->explode == nullptr) return;
+    if (!windBurstRequirementsMet(*windBurst->explode, player_.fallDistance, player_.flying || player_.fallFlying)) return;
+    if (registry_ != nullptr) {
+        const TriggerBlast blast = windBurstBlast(*windBurst->explode, windBurst->level, *registry_, *registry);
+        if (physics_ != nullptr) physics_->triggerExplosion(player_.x, player_.y, player_.z, blast);
+    }
+    // ClientPacketListener.handleExplosion: the blast's sound (blocks, volume 4.0, the random 0.7..0.9 pitch) and its gust particles.
+    // Wind Burst is radius 3.5 and interacts with blocks, so ServerExplosion.isSmall() is false: the packet's particle is the large emitter,
+    // added at the centre with speed (1, 0, 0) (an emitter overrides the limiter).
+    const std::array<double, 3> at = {player_.x, player_.y, player_.z};
+    playWorldSound("entity.wind_charge.wind_burst", SoundSource::Blocks, 4.0f, explosionSoundPitch(randomFloat(), randomFloat()), &at);
+    particles_.spawnNamed("gust_emitter_large", player_.x, player_.y, player_.z, 1.0, 0.0, 0.0, true);
+}
+
+// doSweepAttack: always announces itself with the sweep sound, then cuts every other living body in the victim's box grown by a block each
+// way (a quarter up and down) within three blocks of the player, pushing it along the look and running the weapon's post-attack effects
+// on it. The arc particle is spawned whether or not anyone stood there.
+void GameSession::sweepAttack(const MeleeResult& result, const ItemStack& held, const EnchantmentRegistry* registry, const Aabb& victimBox, int victimMobId) {
+    playWorldSound("entity.player.attack.sweep", SoundSource::Players, 1.0f, 1.0f);
+    const float sweepingRatio = registry != nullptr ? enchantmentAttribute(held, "sweeping_damage_ratio", 0.0f, *registry) : 0.0f;
+    const float sweepBase = sweepBaseDamage(result.base, sweepingRatio);
+    const YawDir look = yawDirection(player_.yaw);
+    if (mobSim_ != nullptr) {
+        const Aabb reach = sweepReach(victimBox);
+        std::vector<int> beside;  // (ids first: a blow may take a mob out of the list the loop walks)
+        for (const Mob& m : mobSim_->mobs()) {
+            if (m.id != victimMobId && !m.dead() && m.box().intersects(reach)) beside.push_back(m.id);
+        }
+        for (const int otherId : beside) {
+            const Mob* other = mobSim_->find(otherId);
+            if (other == nullptr || other->dead()) continue;
+            const double dx = other->x - player_.x, dy = other->y - player_.y, dz = other->z - player_.z;
+            const std::string otherSpecies = other->species != nullptr ? other->species->id : std::string();
+            // isAlliedTo: no teams here; a tamed animal is the player's ally.
+            if (!sweepTargetEligible(otherId == victimMobId, other->tamed, false, dx * dx + dy * dy + dz * dz)) continue;
+            const float otherBonus = registry != nullptr ? enchantmentAttackBonus(held, otherSpecies, *registry) : 0.0f;
+            const float damage = sweepVictimDamage(sweepBase, otherBonus, result.strength);
+            if (mobSim_->hurt(otherId, damage, player_.x, player_.z, 0.4f, true)) {
+                // LivingEntity.knockback(0.4, sin(yaw), -cos(yaw), source, victimDamage): the 0.4 is cut by the target's resistance.
+                mobSim_->push(otherId, 0.4f * (1.0f - meleeKnockbackResistance(otherSpecies)), look.sin, -look.cos);
+                applyPostAttackEffects(held, otherId);
+            }
+        }
+    }
+    const SweepParticleOrigin origin = sweepParticleOrigin(player_.x, player_.y, player_.z, Player::kHeight, player_.yaw);
+    particles_.spawnNamed("sweep_attack", origin.x, origin.y, origin.z, origin.dx, 0.0, origin.dz);
+}
+
+// Player.attack on a mob. The order of the game: the numbers from blowDamage (Player.attack's base, f, crit, mace bonus, sweep test);
+// the sprinting knockback sound before the hit; the hurt (LivingEntity.hurtServer, its own 0.4 knockback included); on a hit the
+// extra knockback from the stick and the knockback enchantment (causeExtraKnockback: a push along where the player looks, the
+// player slowed and taken out of sprinting), the sweep (doSweepAttack), the visual effects (attackVisualEffects), the weapon's
+// hurtEnemy (MaceItem: falling smash -> the player bounces, the smash sound and the shockwave push), the post-attack enchantments
+// (fire aspect, Wind Burst), postHurtEnemy (MaceItem uses up the fall), the damage statistics (damageStatsAndHearts), the wear of a
+// weapon and the arm's exhaustion. A blow that does not land only plays the nodamage sound.
 void GameSession::attackMob(int id) {
     const ItemStack& held = inventory_.selectedItem();
-    const bool wasMaceSmash = !held.isEmpty() && held.type().name == "mace" && player_.fallDistance > 1.5 && !player_.onGround && !player_.inWater && !player_.fallFlying;
-    const float maceFallHeight = wasMaceSmash ? static_cast<float>(player_.fallDistance) : 0.0f;
-    const Blow blow = blowDamage();
-    const bool strong = blow.strength > 0.9f;
-    const bool crit = blow.crit;
-    const bool sprintHit = strong && player_.sprinting;
-    std::string species;  // what is being hit: smite bites only the undead, bane of arthropods only arthropods (EnchantmentHelper.modifyDamage)
+    const EnchantmentRegistry* registry = held.enchantments.empty() ? nullptr : enchantments();
+    std::string species;
+    double mobX = player_.x, mobY = player_.y, mobZ = player_.z;
+    double victimHeight = Player::kHeight;
+    bool victimOnGround = false;
     bool wasAlive = false;
-    double mobX = player_.x, mobZ = player_.z;  // where the victim stands: what a push is measured away from
-    Aabb victimBox{player_.x - 0.3, player_.y, player_.z - 0.3, player_.x + 0.3, player_.y + 1.8, player_.z + 0.3};
-    if (mobSim_) {
+    Aabb victimBox{player_.x - 0.3, player_.y, player_.z - 0.3, player_.x + 0.3, player_.y + Player::kHeight, player_.z + 0.3};
+    if (mobSim_ != nullptr) {
         for (const Mob& m : mobSim_->mobs()) {
             if (m.id != id) continue;
             wasAlive = !m.dead();
             if (m.species != nullptr) species = m.species->id;
             mobX = m.x;
+            mobY = m.y;
             mobZ = m.z;
+            victimHeight = static_cast<double>(m.height);
+            victimOnGround = m.onGround;
             victimBox = m.box();
         }
     }
-    float damage = blow.damage;
-    float knockback = 0.0f, igniteSeconds = 0.0f, sweeping = 0.0f;
-    const EnchantmentRegistry* registry = held.enchantments.empty() ? nullptr : enchantments();
-    if (registry != nullptr) {
-        // Vanilla Player.attack: sharpness/smite/bane/impaling bonus is scaled linearly by attackStrengthScale.
-        damage += enchantmentAttackBonus(held, species, *registry) * blow.strength;
-        // minecraft:knockback pushes a second time, away from the player (EnchantmentHelper.modifyKnockback, the game's 0.5 a level).
-        knockback = enchantmentEffectValue(held, "minecraft:knockback", *registry) * 0.5f;
-        // fire aspect's minecraft:post_attack ignite: four seconds a level, on the victim (its direct attacker being this player).
-        igniteSeconds = enchantmentIgniteSeconds(held, *registry);
-        // sweeping edge's damage ratio (a fraction of the data: 0.5, 2/3 and 3/4 for levels I to III).
-        sweeping = enchantmentAttribute(held, "sweeping_damage_ratio", 0.0f, *registry);
+    const MeleeResult result = blowDamage(true, species);
+    if (result.skipped) return;
+    const YawDir look = yawDirection(player_.yaw);
+    if (result.sprintKnockback) playWorldSound("entity.player.attack.knockback", SoundSource::Players, 1.0f, 1.0f);
+    float healthBefore = 0.0f;
+    if (mobSim_ != nullptr) {
+        if (const Mob* victim = mobSim_->find(id); victim != nullptr) healthBefore = victim->health;
     }
-    const std::string sound = crit ? "entity.player.attack.crit" : strong ? (player_.sprinting ? "entity.player.attack.knockback" : "entity.player.attack.strong") : "entity.player.attack.weak";
-    playWorldSound(sound, SoundSource::Players, 1.0f, 1.0f);
-    if (crit) {  // the stars of a critical hit around the victim's box (the server asks the client to show them with the animate packet)
-        particles_.spawnAttack((victimBox.minX + victimBox.maxX) * 0.5, victimBox.minY, (victimBox.minZ + victimBox.maxZ) * 0.5,
-                               victimBox.maxX - victimBox.minX, victimBox.maxY - victimBox.minY, false);
+    const bool hurtLanded = mobSim_ != nullptr && mobSim_->hurt(id, result.damage, player_.x, player_.z, 0.4f, true);
+    if (!hurtLanded) {  // Player.attack's else branch: PLAYER_ATTACK_NODAMAGE on the server-side channel (at the player)
+        playWorldSound("entity.player.attack.nodamage", SoundSource::Players, 1.0f, 1.0f);
+        return;
     }
-    causeExhaustion(0.1f);  //
-    bool hurtLanded = false;
-    if (mobSim_) {
-        // Two pushes, as the game does (LivingEntity.hurtServer: 0.4 away from the player; Player.attack: another 0.5 along where they look when they sprint): the second keeps only half of the first.
-        // Vanilla Breach reduces target armor effectiveness by 15% per level (I:15%, II:30%, III:45%, IV:60%).
-        int breachLevel = 0;
-        for (const auto& [enchId, lvl] : held.enchantments) {
-            if (enchId == "breach" || enchId == "minecraft:breach") breachLevel = std::max(breachLevel, lvl);
-        }
-        const float armorBypass = 0.15f * static_cast<float>(std::clamp(breachLevel, 0, 4));
-        hurtLanded = mobSim_->hurt(id, damage, player_.x, player_.z, 0.4f, true, false, armorBypass);
-        if (hurtLanded && sprintHit) {
-            const double yaw = static_cast<double>(player_.yaw) * 3.14159265358979 / 180.0;
-            mobSim_->push(id, 0.5f, std::sin(yaw), -std::cos(yaw));
-        }
-        if (hurtLanded && knockback > 0.0f) mobSim_->push(id, knockback, player_.x - mobX, player_.z - mobZ);
-        if (hurtLanded && igniteSeconds > 0.0f) {
-            if (Mob* victim = mobSim_->find(id); victim != nullptr) victim->burn = std::max(victim->burn, static_cast<int>(std::lround(igniteSeconds * 20.0f)));
-        }
-        // Vanilla Java Mace Smash AOE Shockwave (3.5-block knockback ring) + Wind Burst bounce
-        if (hurtLanded && wasMaceSmash) {
-            const Mob* hitMob = mobSim_->find(id);
-            const bool victimOnGround = hitMob == nullptr || hitMob->onGround;
-            const bool heavy = maceFallHeight >= 5.0f;
-            player_.fallDistance = 0.0;
-            if (player_.vy < 0.0) player_.vy = 0.05;
-            playWorldSound(!victimOnGround ? "item.mace.smash_air" : (heavy ? "item.mace.smash_ground_heavy" : "item.mace.smash_ground"), SoundSource::Players, 1.0f, 1.0f);
-            constexpr double kShockRadius = 3.5;
-            std::vector<int> shockTargets;
+    // causeExtraKnockback: the player's ATTACK_KNOCKBACK attribute (0) modified by the weapon's knockback enchantment, plus the
+    // sprinting push. Only when there is a push does the player lose speed and their sprint.
+    const float knockbackBonus = registry != nullptr ? meleeKnockbackBonus(enchantmentEffectValue(held, "minecraft:knockback", *registry)) : 0.0f;
+    const float extraKnockback = meleeExtraKnockback(knockbackBonus, result.sprintKnockback);
+    if (extraKnockback > 0.0f) {
+        // LivingEntity.knockback: the strength is cut by the mob's knockback resistance.
+        mobSim_->push(id, extraKnockback * (1.0f - meleeKnockbackResistance(species)), look.sin, -look.cos);
+        player_.vx *= 0.6;
+        player_.vz *= 0.6;
+        player_.sprinting = false;
+    }
+    // doSweepAttack: the sweep sound, the other bodies around the victim cut, pushed and given the post-attack effects, and the arc.
+    if (result.sweep) sweepAttack(result, held, registry, victimBox, id);
+    // attackVisualEffects: crit sound + stars, the strong/weak sound on other non-sweep hits, and the magic crit stars whenever the
+    // enchantments add damage.
+    const MeleeVisualEffects visuals = meleeVisualEffects(result);
+    if (!visuals.sound.empty()) playWorldSound(std::string(visuals.sound), SoundSource::Players, 1.0f, 1.0f);
+    if (visuals.crit || visuals.magicCrit) {
+        const double cx = (victimBox.minX + victimBox.maxX) * 0.5, cz = (victimBox.minZ + victimBox.maxZ) * 0.5;
+        const double width = victimBox.maxX - victimBox.minX, height = victimBox.maxY - victimBox.minY;
+        if (visuals.crit) particles_.spawnAttack(cx, victimBox.minY, cz, width, height, false);
+        if (visuals.magicCrit) particles_.spawnAttack(cx, victimBox.minY, cz, width, height, true);
+    }
+    // itemAttackInteraction's hurtEnemy: MaceItem.hurtEnemy on a smash attack. The sound comes from where the attacker stands, in the
+    // attacker's own sound source (Players); heavy when the victim stands on the ground and the fall was over five blocks.
+    if (result.smash) {
+        player_.vy = 0.01;
+        // MaceItem.hurtEnemy: the attacker's fall-damage grace is tied to the impact anchor (calculateImpactPosition keeps the
+        // higher of the current position and an existing anchor at or below the feet).
+        const std::array<double, 3> impact = player_.smashImpactPosition();
+        player_.setIgnoreFallDamageFromCurrentImpulse(true, impact[0], impact[1], impact[2]);
+        playWorldSound(std::string(maceSmashSound(victimOnGround, player_.fallDistance)), SoundSource::Players, 1.0f, 1.0f);
+        // MaceItem.knockback: level event 2013 at the victim's supporting block (Entity.getOnPos: floor of the feet, y nudged down
+        // 1.0e-5 so a body exactly on a block's top counts the block under it) with data 750 - the dust pillar and its ring.
+        levelEventParticles(2013, static_cast<int>(std::floor(mobX)), static_cast<int>(std::floor(mobY - 1.0e-5)),
+                            static_cast<int>(std::floor(mobZ)), 750);
+        // Then every living body in the victim's box grown by 3.5 blocks that the predicate accepts is thrown away from the victim:
+        // the push is added straight to the velocity, its power already cut by the target's knockback resistance.
+        if (mobSim_ != nullptr) {
+            const Aabb smashBox{victimBox.minX - 3.5, victimBox.minY - 3.5, victimBox.minZ - 3.5,
+                                victimBox.maxX + 3.5, victimBox.maxY + 3.5, victimBox.maxZ + 3.5};
+            std::vector<int> thrown;
             for (const Mob& m : mobSim_->mobs()) {
-                if (m.id == id || m.dead()) continue;
-                const double dx = m.x - mobX, dz = m.z - mobZ;
-                if (dx * dx + dz * dz <= kShockRadius * kShockRadius) shockTargets.push_back(m.id);
+                if (!m.dead() && m.box().intersects(smashBox)) thrown.push_back(m.id);
             }
-            for (const int other : shockTargets) {
-                if (const Mob* m = mobSim_->find(other); m != nullptr) {
-                    const double dx = m->x - mobX, dz = m->z - mobZ;
-                    const double d = std::max(0.25, std::sqrt(dx * dx + dz * dz));
-                    const float kb = static_cast<float>(std::clamp(1.2 * (1.0 - d / kShockRadius) + 0.35, 0.35, 1.45));
-                    mobSim_->push(other, kb, mobX - m->x, mobZ - m->z);
-                }
-            }
-            // Spawn ground smash dust/cloud ring
-            for (int i = 0; i < 16; ++i) {
-                const double a = static_cast<double>(i) * (6.28318530718 / 16.0);
-                particles_.spawnNamed("cloud", mobX + std::cos(a) * 0.9, victimBox.minY + 0.15, mobZ + std::sin(a) * 0.9,
-                                      std::cos(a) * 0.25, 0.12, std::sin(a) * 0.25);
-            }
-            // Wind Burst enchantment: vanilla knockback multipliers 1.2 (I, ~8b), 1.75 (II, ~16b), 2.2 (III, ~24b).
-            int windBurstLevel = 0;
-            for (const auto& [enchId, lvl] : held.enchantments) {
-                if (enchId == "wind_burst" || enchId == "minecraft:wind_burst") windBurstLevel = std::max(windBurstLevel, lvl);
-            }
-            if (windBurstLevel > 0) {
-                static constexpr double kWindBurstImpulse[4] = {0.0, 0.90, 1.25, 1.55};
-                player_.vy = windBurstLevel <= 3 ? kWindBurstImpulse[windBurstLevel] : (1.55 + 0.28 * static_cast<double>(windBurstLevel - 3));
-                player_.onGround = false;
-                player_.fallDistance = 0.0;
-                const std::array<double, 3> burstPos = {player_.x, player_.y, player_.z};
-                playWorldSound("item.wind_charge.wind_burst", SoundSource::Players, 1.0f, 1.0f, &burstPos);
-            }
-        }
-        if (hurtLanded && damage > 2.0f) {  // Player.attack: a heart for every two points dealt
-            for (int i = 0; i < static_cast<int>(damage * 0.5f); ++i) {
-                particles_.spawnNamed("damage_indicator", mobX + gaussian() * 0.1, (victimBox.minY + victimBox.maxY) * 0.5, mobZ + gaussian() * 0.1, gaussian() * 0.2,
-                                      0.0, gaussian() * 0.2);
-            }
-        }
-        if (hurtLanded) stats_["custom/damage_dealt"] += static_cast<std::int64_t>(std::lround(damage * 10.0f));
-        if (wasAlive) {
-            for (const Mob& m : mobSim_->mobs()) {
-                if (m.id == id && (m.dead() || ((m.species->traits & kMobDragon) != 0 && m.dragonPhase == 9))) {
-                    ++stats_["custom/mob_kills"];
-                    ++stats_["killed/" + species];
+            for (const int otherId : thrown) {
+                Mob* other = mobSim_->find(otherId);
+                if (other == nullptr || other->dead()) continue;
+                const double dx = other->x - mobX, dy = other->y - mobY, dz = other->z - mobZ;
+                const double distanceSqr = dx * dx + dy * dy + dz * dz;
+                // No spectators, no tame-owned-by-victim relation, no marker armor stands and no flying creative mobs in this world:
+                // the player's tamed animals are allies.
+                if (!maceKnockbackTargetEligible(false, false, otherId == id, other->tamed, false, false, false, distanceSqr)) continue;
+                const std::string otherSpecies = other->species != nullptr ? other->species->id : std::string();
+                const MaceKnockback knock = maceKnockbackFor(dx, dy, dz, player_.fallDistance, meleeKnockbackResistance(otherSpecies));
+                if (knock.pushes) {
+                    other->vx += knock.x;
+                    other->vy += knock.y;
+                    other->vz += knock.z;
                 }
             }
         }
-        // Player.attack: any sword sweeps when fully charged, on ground, not sprinting, and not critting.
-        const bool isSword = !held.isEmpty() && held.type().name.ends_with("_sword");
-        if (isSword && strong && !player_.sprinting && !crit && player_.onGround) {
-            const Aabb reach{victimBox.minX - 1.0, victimBox.minY - 0.25, victimBox.minZ - 1.0, victimBox.maxX + 1.0, victimBox.maxY + 0.25, victimBox.maxZ + 1.0};
-            const float sweepDamage = 1.0f + sweeping * blow.damage;
-            std::vector<int> beside;  // (the ids first: a blow can take a mob out of the list the loop is walking)
-            for (const Mob& m : mobSim_->mobs()) {
-                if (m.id != id && !m.dead() && m.box().intersects(reach)) beside.push_back(m.id);
+    }
+    // The weapon's post-attack enchantment effects (fire aspect on the victim, Wind Burst centred on the player), then MaceItem's
+    // postHurtEnemy: a smash attack uses up the fall (after Wind Burst has read it).
+    applyPostAttackEffects(held, id);
+    if (result.smash) player_.fallDistance = 0.0;
+    // postHurtEnemy's WEAPON component (ItemStack.hurtAndBreak(itemDamagePerAttack)) and hurtEnemy's item-used statistic: only items
+    // with the weapon component wear on a hit. (The creative player's tools do not wear.)
+    const bool weaponItem = !held.isEmpty() && held.type().weapon;
+    const int wear = weaponItem ? held.type().weaponDamagePerAttack : 0;
+    const std::string itemName = weaponItem ? held.type().name : std::string();
+    if (weaponItem) {
+        addStat("used/" + itemName);
+        if (!creative()) damageHeldTool(wear);
+    }
+    // damageStatsAndHearts: the damage dealt statistic from the health the victim really lost and a damage indicator per two
+    // hearts lost over two health.
+    float healthLost = 0.0f;
+    if (const Mob* victim = mobSim_->find(id); victim != nullptr) healthLost = healthBefore - victim->health;
+    stats_["custom/damage_dealt"] += meleeDamageDealtStat(healthLost);
+    const int indicators = meleeDamageIndicatorCount(healthLost);
+    for (int i = 0; i < indicators; ++i) {
+        const MeleeParticleSpawn at = meleeDamageIndicator(mobX, mobY, mobZ, victimHeight, gaussian(), gaussian(), gaussian());
+        particles_.spawnNamed("damage_indicator", at.x, at.y, at.z, at.vx, at.vy, at.vz);
+    }
+    // The kill statistics (Mob.awardKillScore through LivingEntity.die): the mob was alive and the blow left it dead, or the dragon
+    // dying (phase 9).
+    if (wasAlive) {
+        for (const Mob& m : mobSim_->mobs()) {
+            if (m.id == id && (m.dead() || ((m.species->traits & kMobDragon) != 0 && m.dragonPhase == 9))) {
+                ++stats_["custom/mob_kills"];
+                ++stats_["killed/" + species];
             }
-            bool swept = false;
-            for (const int other : beside) swept = mobSim_->hurt(other, sweepDamage, player_.x, player_.z, 0.4f, true) || swept;
-            {  // Player.sweepAttack: the arc of the blade, a block in front at half height
-                const double turn = static_cast<double>(player_.yaw) * 3.14159265358979 / 180.0;
-                const double sx = -std::sin(turn), sz = std::cos(turn);
-                particles_.spawnNamed("sweep_attack", player_.x + sx, player_.y + 0.9, player_.z + sz, sx, 0.0, sz);
-            }
-            if (swept) playWorldSound("entity.player.attack.sweep", SoundSource::Players, 1.0f, 1.0f);
         }
     }
-    if (!creative() && hurtLanded && held.type().maxDamage > 0 && held.type().attackDamageBonus > 0.0f) {
-        const std::string& hname = held.type().name;
-        const bool miningTool = hname.ends_with("_pickaxe") || hname.ends_with("_axe") || hname.ends_with("_shovel") || hname.ends_with("_hoe");
-        damageHeldTool(miningTool ? 2 : 1);
-    }
+    causeExhaustion(0.1f);
 }
 
 // How far the attack has charged, 0 to 1, over the 20 / attack speed ticks the held item takes (4 when the hand is empty).

@@ -475,6 +475,20 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         randomFrame();
         return true;
     }
+    if (name == "gust" || name == "small_gust") {  // GustParticle: still, full bright, 12 + nextInt(4) ticks through its sprites (SmallProvider scales it to 0.15)
+        const bool small = name == "small_gust";
+        p.vx = p.vy = p.vz = 0.0;
+        p.size = small ? 0.15f : 1.0f;
+        p.lifetime = static_cast<double>(12 + randomInt(4));
+        p.gameGravity = 0.0f;
+        p.collide = false;
+        p.fullBright = true;
+        p.lifeFrames = true;
+        p.frameCount = small ? 7 : 12;  // gust_0..11 / small_gust_0..6
+        p.frame = 0;
+        p.motion = Motion::Gust;
+        return true;
+    }
     return false;
 }
 
@@ -608,6 +622,8 @@ void ParticleSystem::tickKind(Particle& p, const Level* level) {
                 p.age = p.lifetime;
             }
             break;
+        case Motion::Gust: break;         // (GustParticle.tick only ages and steps the sprite: no move, no gravity, no collision)
+        case Motion::GustEmitter: break;  // (handled in ParticleSystem::tick)
         case Motion::Physics: return;
     }
     if (p.lifeFrames && p.frameCount > 1) {
@@ -645,6 +661,31 @@ void ParticleSystem::spawnTerrainBit(double x, double y, double z, double xs, do
     p.z = p.pz = z;
     scatterVelocity(xs, ys, zs, p.vx, p.vy, p.vz);
     p.lifetime = static_cast<double>(static_cast<int>(4.0f / (random() * 0.9f + 0.1f)));
+    p.size = 0.1f * (random() * 0.5f + 0.5f) * 2.0f / 2.0f;
+    p.gameGravity = 1.0f;
+    p.collide = true;
+    p.color = {0.6f * static_cast<float>((blockTint >> 16) & 0xFFu) / 255.0f, 0.6f * static_cast<float>((blockTint >> 8) & 0xFFu) / 255.0f,
+               0.6f * static_cast<float>(blockTint & 0xFFu) / 255.0f};
+    p.texU = random() * 3.0f;
+    p.texV = random() * 3.0f;
+    p.layer = layer;
+    push(p);
+}
+
+void ParticleSystem::spawnDustPillar(double x, double y, double z, double ySpeed, double gx, double gy, double gz, int layer, std::uint32_t blockTint) {
+    quiesce();
+    if (layer < 0 || (spawnPolicy_ && !spawnPolicy_(x, y, z))) return;
+    // TerrainParticle.DustPillarProvider: createTerrainParticle's TerrainParticle, then its speed is replaced outright by
+    // (nextGaussian / 30, ySpeed + nextGaussian / 2, nextGaussian / 30) and its life by 20 + nextInt(20). The constructor's own
+    // scatter is never seen.
+    Particle p;
+    p.x = p.px = x;
+    p.y = p.py = y;
+    p.z = p.pz = z;
+    p.vx = gx / 30.0;
+    p.vy = ySpeed + gy / 2.0;
+    p.vz = gz / 30.0;
+    p.lifetime = static_cast<double>(20 + randomInt(20));
     p.size = 0.1f * (random() * 0.5f + 0.5f) * 2.0f / 2.0f;
     p.gameGravity = 1.0f;
     p.collide = true;

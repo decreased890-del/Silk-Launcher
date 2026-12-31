@@ -110,6 +110,21 @@ void Player::jumpFromGround() {
     }
 }
 
+bool Player::isClimbableAt(const Level& level) const {
+    if (spectator || flying) return false;
+    const BlockRegistry& registry = blockRegistry();
+    const int bx = mthFloor(x), by = mthFloor(y), bz = mthFloor(z);
+    const Block here = level.block(bx, by, bz);
+    const std::uint32_t t = traitsOf(registry, here);
+    if ((t & kClimbable) != 0) return true;
+    if ((t & kTrapdoor) != 0 && registry.get(here, "open") == "true") {
+        // A trapdoor over a ladder it faces the same way as can be climbed.
+        const Block below = level.block(bx, by - 1, bz);
+        return (traitsOf(registry, below) & kLadder) != 0 && registry.get(below, "facing") == registry.get(here, "facing");
+    }
+    return false;
+}
+
 bool Player::onClimbable() {
     if (spectator || flying) return false;
     const BlockRegistry& registry = blockRegistry();

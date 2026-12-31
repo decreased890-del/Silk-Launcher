@@ -15,7 +15,7 @@ namespace fs = std::filesystem;
 using nlohmann::json;
 using nlohmann::ordered_json;
 
-static_assert(sizeof(StateInfo) == 32 && std::is_trivially_copyable_v<StateInfo>, "StateInfo is stored raw in the cache");
+static_assert(sizeof(StateInfo) == 36 && std::is_trivially_copyable_v<StateInfo>, "StateInfo is stored raw in the cache");
 
 namespace {
 std::vector<int> strides(const BlockType& t);
@@ -156,7 +156,7 @@ private:
     void endState() {
         if (curId_ < 0 || static_cast<std::size_t>(curId_) >= states_.size()) return;
         if (renderModel_) curFlags_ |= kStateHasModel;
-        cur_.flags = static_cast<std::uint16_t>(curFlags_);
+        cur_.flags = static_cast<std::uint32_t>(curFlags_);
         states_[static_cast<std::size_t>(curId_)] = cur_;
         if (static_cast<std::size_t>(curId_) < want_.size() && want_[static_cast<std::size_t>(curId_)]) {
             item_[static_cast<std::size_t>(curId_)] = curItem_;
@@ -271,7 +271,7 @@ private:
 
 // ---------------------------------------------------------------------------------------------------------------
 // The binary cache.
-constexpr char kCacheMagic[4] = {'F', 'B', 'R', '6'};  // (6: the states' push reaction is read from the game's own names, which older caches lost)
+constexpr char kCacheMagic[4] = {'F', 'B', 'R', '7'};  // (7: 32-bit StateFlag with the path-finding solid flags)
 
 struct Fingerprint {
     std::uint64_t size[4] = {};
@@ -650,7 +650,7 @@ std::shared_ptr<const BlockRegistry> BlockRegistry::makeMinimal() {
         t.item = name;
         t.sound = "stone";
         StateInfo info;
-        info.flags = static_cast<std::uint16_t>(flags);
+        info.flags = static_cast<std::uint32_t>(flags);
         info.dampening = (flags & kStateOpaqueCube) ? 15 : 0;
         info.hardness = (flags & kStateOpaqueCube) ? 1.5f : 0.0f;
         info.mapColor = mapColour;
@@ -668,7 +668,7 @@ std::shared_ptr<const BlockRegistry> BlockRegistry::makeMinimal() {
     add("sand", solid, {}, 16247203);
     add("gravel", solid);
     add("cobblestone", solid);
-    add("water", kStateLiquid | kStateReplaceable | kStateHasModel | kStateSkylightDown, {{"level", {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"}}}, 4210943);
+    add("water", kStateLiquid | kStateWater | kStateReplaceable | kStateHasModel | kStateSkylightDown, {{"level", {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"}}}, 4210943);
     add("lava", kStateLiquid | kStateReplaceable | kStateHasModel, {{"level", {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"}}});
     add("deepslate", solid, {{"axis", {"x", "y", "z"}}});
     BlockRegistryBuilder::blocks(*reg).back().defaultState = static_cast<std::uint16_t>(next - 2);
@@ -689,23 +689,23 @@ std::shared_ptr<const BlockRegistry> BlockRegistry::makeMinimal() {
     add("snow", kStateHasModel | kStateRandomTicks, {{"layers", {"1", "2", "3", "4", "5", "6", "7", "8"}}});
     add("snow_block", solid);
     add("powder_snow", kStateHasModel);
-    add("cauldron", kStateHasModel);
-    add("water_cauldron", kStateHasModel, {{"level", {"1", "2", "3"}}});
-    add("lava_cauldron", kStateHasModel);
-    add("powder_snow_cauldron", kStateHasModel, {{"level", {"1", "2", "3"}}});
+    add("cauldron", kStateHasModel | kStateLegacySolid);
+    add("water_cauldron", kStateHasModel | kStateLegacySolid, {{"level", {"1", "2", "3"}}});
+    add("lava_cauldron", kStateHasModel | kStateLegacySolid);
+    add("powder_snow_cauldron", kStateHasModel | kStateLegacySolid, {{"level", {"1", "2", "3"}}});
     // Two leaves, for the mesher: the face between two of the same see-through block is not made.
     add("oak_leaves", kStateFullCollision | kStateHasModel);
     add("birch_leaves", kStateFullCollision | kStateHasModel);
     // The plants of the random ticks (world/plant_ticks.cpp) and what they stand on.
     const std::vector<std::string> ages8{"0", "1", "2", "3", "4", "5", "6", "7"};
-    add("farmland", kStateHasModel, {{"moisture", ages8}});
+    add("farmland", kStateHasModel | kStateLegacySolid, {{"moisture", ages8}});  // (the real 15/16 collision box clears calculateSolid's size threshold)
     add("melon", solid);
     add("melon_stem", kStateHasModel | kStateRandomTicks, {{"age", ages8}});
     add("attached_melon_stem", kStateHasModel, {{"facing", {"north", "south", "west", "east"}}});
     add("vine", kStateHasModel | kStateRandomTicks,
         {{"east", {"true", "false"}}, {"north", {"true", "false"}}, {"south", {"true", "false"}}, {"up", {"true", "false"}}, {"west", {"true", "false"}}});
     BlockRegistryBuilder::blocks(*reg).back().defaultState = static_cast<std::uint16_t>(next - 1);  // (no face at all)
-    add("bamboo", kStateHasModel | kStateRandomTicks, {{"age", {"0", "1"}}, {"leaves", {"none", "small", "large"}}, {"stage", {"0", "1"}}});
+    add("bamboo", kStateHasModel | kStateRandomTicks | kStateForceSolidOn | kStateDynamicShape, {{"age", {"0", "1"}}, {"leaves", {"none", "small", "large"}}, {"stage", {"0", "1"}}});
     std::vector<std::string> ages26;
     for (int i = 0; i < 26; ++i) ages26.push_back(std::to_string(i));
     add("kelp", kStateHasModel | kStateRandomTicks, {{"age", ages26}});
@@ -714,6 +714,44 @@ std::shared_ptr<const BlockRegistry> BlockRegistry::makeMinimal() {
     add("mycelium", solid);
     add("magma_block", solid);
     add("fire", kStateHasModel);
+    // Path-finding test blocks (world/mob_path.cpp): a wooden and an iron door, a fence gate, a fence, and leaves without a full cube (the game's leaves do not collide as a cube).
+    const std::vector<std::string> doorFacing{"north", "south", "west", "east"};
+    const std::vector<std::string> doorHalf{"lower", "upper"};
+    const std::vector<std::string> doorHinge{"left", "right"};
+    const std::vector<std::string> boolPair{"false", "true"};
+    add("oak_door", kStateHasModel, {{"facing", doorFacing}, {"half", doorHalf}, {"hinge", doorHinge}, {"open", boolPair}, {"powered", boolPair}});
+    add("iron_door", kStateHasModel, {{"facing", doorFacing}, {"half", doorHalf}, {"hinge", doorHinge}, {"open", boolPair}, {"powered", boolPair}});
+    add("oak_fence_gate", kStateHasModel, {{"facing", doorFacing}, {"in_wall", boolPair}, {"open", boolPair}, {"powered", boolPair}});
+    add("oak_fence", kStateHasModel);
+    add("dark_oak_leaves", kStateHasModel);
+    // Climbing (Player.onClimbable): a ladder and a trapdoor, appended last so the ids above do not move.
+    add("ladder", kStateHasModel | kStateForceSolidOff, {{"facing", {"north", "south", "west", "east"}}, {"waterlogged", {"true", "false"}}});
+    add("oak_trapdoor", kStateHasModel,
+        {{"facing", {"north", "south", "west", "east"}}, {"half", {"top", "bottom"}}, {"open", {"true", "false"}}, {"powered", {"true", "false"}},
+         {"waterlogged", {"true", "false"}}});
+    // 26.4.1 pathfindable=false families and a copper door for the navigator's InteractWithDoor predicate (appended last so the ids above stay put).
+    add("copper_door", kStateHasModel, {{"facing", doorFacing}, {"half", doorHalf}, {"hinge", doorHinge}, {"open", boolPair}, {"powered", boolPair}});
+    add("iron_bars", kStateHasModel);
+    add("glass_pane", kStateHasModel);
+    add("copper_bars", kStateHasModel);
+    add("waxed_oxidized_copper_bars", kStateHasModel);
+    add("iron_chain", kStateHasModel);
+    add("copper_chain", kStateHasModel);
+    add("waxed_oxidized_copper_chain", kStateHasModel);
+    add("end_rod", kStateHasModel);
+    add("lightning_rod", kStateHasModel);
+    add("waxed_oxidized_lightning_rod", kStateHasModel);
+    add("copper_lantern", kStateHasModel);
+    add("waxed_oxidized_copper_lantern", kStateHasModel);
+    add("copper_chest", kStateHasModel);
+    add("waxed_oxidized_copper_chest", kStateHasModel);
+    add("copper_golem_statue", kStateHasModel);
+    add("exposed_copper_golem_statue", kStateHasModel);
+    add("waxed_oxidized_copper_golem_statue", kStateHasModel);
+    add("oak_shelf", kStateHasModel);
+    // Path-finding hazards for the 26.4.1 malus tests (sweet_berry_bush is DAMAGING; appended last so the ids above stay put).
+    add("sweet_berry_bush", kStateHasModel);
+    add("cactus", kStateHasModel);
     BlockRegistryBuilder::finish(*reg);
     return reg;
 }

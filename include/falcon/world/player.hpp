@@ -146,6 +146,14 @@ public:
         return d;
     }
 
+    // LivingEntity's current impulse context (mace smash, wind burst). While an impact position is set, causeFallDamage caps
+    // the fall distance at impact.y - feet.y; setIgnoreFallDamageFromCurrentImpulse(true, ...) also grants 40 ticks of grace.
+    void setIgnoreFallDamageFromCurrentImpulse(bool ignore, double impactX, double impactY, double impactZ);
+    [[nodiscard]] bool isIgnoringFallDamageFromCurrentImpulse() const { return impulseImpactPos_.has_value(); }
+    [[nodiscard]] bool isInPostImpulseGraceTime() const { return impulseGraceTime_ > 0; }
+    // MaceItem.calculateImpactPosition: the existing anchor when its y is at or below the feet, otherwise the feet.
+    [[nodiscard]] std::array<double, 3> smashImpactPosition() const;
+
     // ---- what the body is ----
     [[nodiscard]] PlayerPose pose() const { return pose_; }
     [[nodiscard]] float eyeHeight() const { return eyeHeight_; }
@@ -160,6 +168,9 @@ public:
     [[nodiscard]] double waterHeight() const { return waterHeight_; }
     [[nodiscard]] double lavaHeight() const { return lavaHeight_; }
     [[nodiscard]] float movementSpeed() const;  // the movement_speed attribute (with the sprint bonus) as a float
+    // LivingEntity.onClimbable at the player's position in `level` (ladder, vine, scaffolding, or an open trapdoor over the ladder it matches).
+    // False for a spectator or a flying player. Outside tick() this is what Player.attack's canCriticalAttack asks about.
+    [[nodiscard]] bool isClimbableAt(const Level& level) const;
 
     // ---- between ticks (partial: how far into the next tick the frame is, 0..1) ----
     [[nodiscard]] std::array<double, 3> position(double partial) const;
@@ -213,6 +224,8 @@ private:
     [[nodiscard]] Block blockAtFeet() const;
     [[nodiscard]] Block inBlockState();
     void checkFallDamage(double movedY, Block landedOn);
+    void resetCurrentImpulseContext();
+    void tryResetCurrentImpulseContext();
     void restituteMovementAfterCollisions(Block landedOn, bool xCol, bool zCol, const Vec3& actual);
     void resetFallDistance() { fallDistance = 0.0; }
     [[nodiscard]] float blockSpeedFactor();
@@ -289,6 +302,8 @@ private:
     std::optional<BlockPos> supporting_;
     bool onGroundNoBlocks_ = false;
     Vec3 stuck_;  // makeStuckInBlock's multiplier for the next move
+    std::optional<Vec3> impulseImpactPos_;  // LivingEntity.currentImpulseImpactPos
+    int impulseGraceTime_ = 0;              // LivingEntity.currentImpulseContextResetGraceTime
     bool inBlockValid_ = false;
     Block inBlock_ = Block::Air;
 

@@ -49,7 +49,7 @@ struct Particle {
     // and goes out).
     enum class Curve : std::uint8_t { Constant, Linear, Ease, FadeInOut, Snap, HalfEase, Rise };
     // How it moves, where the game's particle has a tick of its own (Physics: Particle.tick). See render/particle_kinds.cpp.
-    enum class Motion : std::uint8_t { Physics, Portal, ToTarget, Campfire, DripHang, DripFall, DripLand, Leaf, Bubble, Drop, Lava, EndRod, Firefly, Column };
+    enum class Motion : std::uint8_t { Physics, Portal, ToTarget, Campfire, DripHang, DripFall, DripLand, Leaf, Bubble, Drop, Lava, EndRod, Firefly, Column, Gust, GustEmitter };
     // The block light a particle adds to where it is, as it ages (FlameParticle, PortalParticle and LavaParticle.getLightCoords).
     enum class Glow : std::uint8_t { None, Flame, Portal, Lava };
 
@@ -99,6 +99,8 @@ struct Particle {
     float roll = 0.0f, rollSpeed = 0.0f, rollAcceleration = 0.0f;  // a falling leaf turns as it falls (radians)
     bool swirl = false, flowAway = false;                          // FallingLeavesParticle's two kinds of wind
     float wind = 0.0f, windAngle = 0.0f;
+    double emitterScale = 0.0;               // GustSeedParticle: the half-width of the box its gusts scatter over (scale)
+    int emitterDelay = 0;                    // GustSeedParticle: ticks between emissions minus one (tickDelayInBetween)
 
     [[nodiscard]] bool alive() const { return age < lifetime; }
     // What a curve leaves `t` of the way through a life (0 when it appears, 1 at the end). Constant is exactly 1.0 everywhere, so a particle that asks for no
@@ -216,6 +218,9 @@ public:
     void spawnItemBit(double x, double y, double z, double xs, double ys, double zs, int layer);
     // TerrainParticle with a speed: one bit of a block's picture, as kicked up by a sprinting foot or a hard landing.
     void spawnTerrainBit(double x, double y, double z, double xs, double ys, double zs, int layer, std::uint32_t blockTint);
+    // TerrainParticle.DustPillarProvider (dust_pillar, the mace smash attack's dust): a bit of a block's picture whose speed is replaced by
+    // (gx / 30, ySpeed + gy / 2, gz / 30) and whose life is 20 + nextInt(20) ticks; `ySpeed` is the burst's own y speed.
+    void spawnDustPillar(double x, double y, double z, double ySpeed, double gx, double gy, double gz, int layer, std::uint32_t blockTint);
     // Whether a particle the game adds through ClientLevel.addParticle is let in (distance and the Particles option: ClientLevel.doAddParticle). Without one,
     // every particle that asks is let in (the mods, and tests). Terrain particles never ask.
     void setSpawnPolicy(std::function<bool(double, double, double)> policy) { spawnPolicy_ = std::move(policy); }
@@ -261,7 +266,7 @@ private:
     bool makeKind(std::string_view name, Particle& p, double xs, double ys, double zs);
     // One tick of a particle whose motion is not Particle.tick's. What it puts out in turn goes into `children_`.
     void tickKind(Particle& p, const Level* level);
-    struct Child { std::string name; double x, y, z, vx, vy, vz; };
+    struct Child { std::string name; double x, y, z, vx, vy, vz; bool force = false; };
     std::vector<Child> children_;
     [[nodiscard]] int randomInt(int bound);
     void moveParticle(Particle& p, const Level* level);

@@ -2032,6 +2032,65 @@ void Redstone::projectileHit(int x, int y, int z, double hitX, double hitY, doub
     schedule(x, y, z, arrow ? 20 : 8);
 }
 
+// BlockBehaviour.onExplosionHit with Explosion.BlockInteraction.TRIGGER_BLOCK (Explosion.canTriggerBlocks). Only the blocks that
+// override onExplosionHit react; BlockBehaviour's own implementation does nothing for a trigger, and neither campfires nor iron
+// doors/trapdoors have an override. A copper door/trapdoor belongs to BlockSetType.COPPER, which canOpenByWindCharge like wood.
+bool Redstone::windCharge(int x, int y, int z) {
+    const Block b = block(x, y, z);
+    if (registry_.isAir(b)) return false;
+    const Kind k = kindOf(b);
+    const std::string& name = registry_.type(b).name;
+    switch (k) {
+        case kLever: {
+            // LeverBlock.pull: always toggles, with no player to attribute the click to.
+            const bool on = !isTrue(b, "powered");
+            host_.setBlock(x, y, z, registry_.with(b, "powered", on ? "true" : "false"));
+            snd("block.lever.click", 0.3f, on ? 0.6f : 0.5f, x, y, z);
+            vibrate(x, y, z, on ? vibration::blockActivate : vibration::blockDeactivate);
+            return true;
+        }
+        case kStoneButton:
+        case kWoodButton:
+            // ButtonBlock.onExplosionHit: press only an unpowered button; a powered one stays down on its own tick.
+            if (!isTrue(b, "powered")) press(x, y, z, b, true);
+            return true;
+        case kDoor:
+            // DoorBlock: only the lower half, unpowered, and only a BlockSetType with canOpenByWindCharge (not iron).
+            if (registry_.get(b, "half") != "lower" || isTrue(b, "powered")) return false;
+            setOpen(x, y, z, b, !isTrue(b, "open"), false, true);
+            return true;
+        case kTrapdoor:
+            // TrapDoorBlock: unpowered and canOpenByWindCharge (not iron).
+            if (isTrue(b, "powered")) return false;
+            setOpen(x, y, z, b, !isTrue(b, "open"), false, true);
+            return true;
+        case kGate:
+            // FenceGateBlock: toggles OPEN on an unpowered gate, playing its own sound and open/close vibration.
+            if (isTrue(b, "powered")) return false;
+            setOpen(x, y, z, b, !isTrue(b, "open"), false, true);
+            return true;
+        case kBell:
+            // BellBlock.attemptToRing(level, pos, null): the bell swings, without touching its powered state.
+            snd("block.bell.use", 2.0f, 1.0f, x, y, z);
+            return true;
+        default: break;
+    }
+    // AbstractCandleBlock.onExplosionHit: a lit candle or candle cake is snuffed; unlit ones are left alone.
+    const bool candle = name == "candle" || endsWith(name, "_candle");
+    const bool candleCake = name == "candle_cake" || endsWith(name, "_candle_cake");
+    if (candle || candleCake) {
+        if (!isTrue(b, "lit")) return false;
+        host_.setBlock(x, y, z, registry_.with(b, "lit", "false"));
+        snd("block.candle.extinguish", 1.0f, 1.0f, x, y, z);
+        vibrate(x, y, z, vibration::blockChange);
+        return true;
+    }
+    // BeehiveBlock.onExplosionHit: super then angerNearbyBees; there is no hive block entity here to hold bees.
+    if (name == "beehive" || name == "bee_nest") return true;
+    // CampfireBlock (lit or not), iron doors/trapdoors and every other block keep BlockBehaviour's no-op trigger.
+    return false;
+}
+
 bool Redstone::use(int x, int y, int z) {
     const Block b = block(x, y, z);
     switch (kindOf(b)) {

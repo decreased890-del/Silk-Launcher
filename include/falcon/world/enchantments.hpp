@@ -1,6 +1,7 @@
 #pragma once
 
 #include "falcon/text/language.hpp"
+#include "falcon/world/block_physics.hpp"
 #include "falcon/world/item_stack.hpp"
 
 #include <cstdint>
@@ -101,6 +102,33 @@ struct DurabilityIgnore {
     [[nodiscard]] float chance(int level) const;
 };
 
+// minecraft:explode (ExplodeEffect): the explosion a post_attack effect makes. Wind Burst is the one in 26.4. The codec's required fields are the
+// radius, block_interaction, the two particles and the sound; the knockback multiplier is a level lookup with a linear fallback, and the
+// immune block set names a block tag (the barriers and bedrock a wind-charge blast does not pass). The entry's requirements are kept as the two
+// checks Wind Burst uses: the direct attacker must not be flying and must have fallen at least `minFallDistance` blocks.
+struct ExplodeEffect {
+    LinearAmount radius;
+    bool triggerBlocks = false;           // block_interaction == "trigger" (otherwise "none")
+    std::vector<float> knockbackByLevel;  // minecraft:lookup values, by level - 1
+    LinearAmount knockbackFallback{1.0f, 0.0f};
+    bool hasKnockback = false;
+    std::string immuneBlocks;             // block tag without "#" or namespace ("blocks_wind_charge_explosions"), "" for none
+    std::string smallParticle, largeParticle;
+    std::string sound;                    // sound event without namespace
+    double minFallDistance = 0.0;
+    bool requiresNotFlying = false;
+    bool directAttacker = false;
+    bool attributeToUser = false;
+    bool createFire = false;
+    [[nodiscard]] float knockbackAt(int level) const;
+};
+
+// Wind Burst resolved on an item: the effect definition and the level it fires at.
+struct WindBurstEffect {
+    const ExplodeEffect* explode = nullptr;
+    int level = 0;
+};
+
 // One enchantment, as the game's data file says.
 struct EnchantmentDef {
     std::string id;  // "minecraft:sharpness"
@@ -129,6 +157,7 @@ struct EnchantmentDef {
     float thornsMinDamage = 1.0f;           // ... and the damage it gives back
     float thornsMaxDamage = 1.0f;
     int thornsItemDamage = 0;               // ... at the price of this much wear
+    std::optional<ExplodeEffect> explode;   // the attacker's post_attack minecraft:explode (Wind Burst)
     std::string freezeBlock;                // frost walker: the block its replace_disk sets ("frosted_ice")
     LinearAmount freezeRadius;              // ... and how far the disc of it reaches (3, one more a level)
     bool preventArmorChange = false;        // the binding curse: minecraft:prevent_armor_change
@@ -155,6 +184,8 @@ public:
     void defineTag(const std::string& name, std::vector<std::string> members);
     // The entity type tags that smite and bane of arthropods ask about ("sensitive_to_smite").
     void defineEntityTag(const std::string& name, std::vector<std::string> members);
+    // Block tags an enchantment effect names ("blocks_wind_charge_explosions"): loaded from data/minecraft/tags/block.
+    void defineBlockTag(const std::string& name, std::vector<std::string> members);
 
     [[nodiscard]] const std::vector<EnchantmentDef>& all() const { return defs_; }
     [[nodiscard]] const EnchantmentDef* find(std::string_view id) const;
@@ -167,6 +198,8 @@ public:
     [[nodiscard]] bool compatible(std::string_view a, std::string_view b) const;
     // Whether a creature of this species is in an entity type tag ("sensitive_to_smite"): what smite and bane of arthropods hit.
     [[nodiscard]] bool entityTag(std::string_view tag, std::string_view species) const;
+    // Whether a block (its registry name, with or without "minecraft:") is in a block tag ("blocks_wind_charge_explosions").
+    [[nodiscard]] bool blockTag(std::string_view tag, std::string_view block) const;
 
 private:
     void applyTags(EnchantmentDef& def) const;  // the flags and the order a definition takes from the tags
@@ -175,6 +208,7 @@ private:
     std::unordered_map<std::string, int> byId_;
     std::map<std::string, std::vector<std::string>> enchantmentTags_;
     std::map<std::string, std::vector<std::string>> entityTags_;
+    std::map<std::string, std::vector<std::string>> blockTags_;
 };
 
 // EnchantmentHelper.getEnchantmentCost: the power of one of the three offers of a table. `slot` 0, 1 or 2; `bookshelves` the
@@ -228,6 +262,18 @@ private:
 
 // Thorns: what a piece of armour gives back to whoever hit the wearer, at its own level (nullopt when it has none).
 [[nodiscard]] std::optional<ThornsReply> enchantmentThorns(const ItemStack& armour, const EnchantmentRegistry& registry);
+
+// Wind Burst on a weapon: the explosion it carries, at the level on the stack (nullopt when absent).
+[[nodiscard]] std::optional<WindBurstEffect> enchantmentWindBurst(const ItemStack& weapon, const EnchantmentRegistry& registry);
+// The requirements of the post_attack entry: direct attacker not flying and fall_distance >= the effect's threshold (1.5 blocks).
+[[nodiscard]] bool windBurstRequirementsMet(const ExplodeEffect& effect, double fallDistance, bool flying);
+// ExplodeEffect -> ServerExplosion's SimpleExplosionDamageCalculator: radius is max(radius(level), 0), the knockback multiplier is
+// knockbackAt(level), block positions are collected when block_interaction is "trigger", and the immune tag resolves to every block in
+// `blocks` whose name the enchantment registry's tag holds. A named tag stays an immune set even when it resolves to no block.
+[[nodiscard]] TriggerBlast windBurstBlast(const ExplodeEffect& effect, int level, const BlockRegistry& blocks, const EnchantmentRegistry& enchantments);
+// A wind charge's blast (AbstractWindCharge.EXPLOSION_DAMAGE_CALCULATOR): radius 1.2, knockback multiplier 1.22, block_interaction trigger, and
+// #minecraft:blocks_wind_charge_explosions as its immune set.
+[[nodiscard]] TriggerBlast windChargeBlast(const BlockRegistry& blocks, const EnchantmentRegistry& enchantments);
 
 // Frost walker: the ice the boots leave under the player, and the radius of the disc it covers (nullopt when the item has none).
 [[nodiscard]] std::optional<FrostWalker> enchantmentFrostWalker(const ItemStack& boots, const EnchantmentRegistry& registry);

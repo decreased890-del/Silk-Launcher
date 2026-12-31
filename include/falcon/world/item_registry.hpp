@@ -86,6 +86,10 @@ struct ItemType {
     float attackDamageBonus = 0.0f;
     float attackSpeedBonus = 0.0f;
     bool hasAttackModifiers = false;
+    // The "weapon" component: ItemStack.hurtEnemy returns true for it (awards the use stat) and postHurtEnemy wears it by
+    // itemDamagePerAttack (1 for swords, the mace and the trident; 2 for axes, pickaxes, shovels and hoes).
+    bool weapon = false;
+    int weaponDamagePerAttack = 1;
     float armor = 0.0f;
     float armorToughness = 0.0f;
     // The enchantable component's value: how good the enchanting table is to it (EnchantmentHelper.getEnchantmentCost adds up to

@@ -112,6 +112,11 @@ public:
     void blockChanged(int x, int y, int z, const Block* previous = nullptr);
     // A right click on the block: a lever, button, door, trapdoor or fence gate does its thing. True if it did.
     bool use(int x, int y, int z);
+    // BlockBehaviour.onExplosionHit with an explosion whose block interaction is TRIGGER (canTriggerBlocks): a button is pressed, a
+    // lever pulled, a bell rung, an unpowered wooden/copper door or trapdoor and any unpowered fence gate toggled, a lit candle
+    // snuffed, nearby bees of a hive angered. Campfires, iron doors/trapdoors and everything else are left alone. True when the block
+    // answered.
+    bool windCharge(int x, int y, int z);
     // TargetBlock.onProjectileHit: a projectile struck the block at a point of the given face (a face of the six directions), an arrow or something else: the
     // block gives out 1 at the rim to 15 in the centre of that face, for 20 ticks (an arrow) or 8, unless its own tick is already running.
     void projectileHit(int x, int y, int z, double hitX, double hitY, double hitZ, int face, bool arrow);

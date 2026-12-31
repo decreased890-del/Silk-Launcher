@@ -19,28 +19,33 @@ enum class Block : std::uint16_t { Air = 0 };
 
 [[nodiscard]] constexpr std::uint16_t stateId(Block b) { return static_cast<std::uint16_t>(b); }
 
-enum StateFlag : std::uint16_t {
-    kStateOpaqueCube = 1 << 0,   // "solid_render": a full opaque cube, hides its neighbours' faces
-    kStateCanOcclude = 1 << 1,
-    kStateLiquid = 1 << 2,
-    kStateReplaceable = 1 << 3,  // placing a block here replaces it (air, water, grass, ...)
-    kStateFullCollision = 1 << 4,  // a plain 1x1x1 collision box
-    kStateHasModel = 1 << 5,     // render shape MODEL (not invisible)
-    kStateBlockEntity = 1 << 6,
-    kStateRandomTicks = 1 << 7,
-    kStateSkylightDown = 1 << 8,  // skylight passes straight down through it undimmed
-    kStateRequiresTool = 1 << 9,
-    kStateIgnitedByLava = 1 << 10,
-    kStateHasOffset = 1 << 11,    // drawn shifted randomly (flowers, grass)
-    kStateShapeOcclusion = 1 << 12,
-    kStateAir = 1 << 13,          // air, cave air or void air
-    kStateWater = 1 << 14,        // holds water: water itself, waterlogged blocks, kelp and seagrass
-    kStateLava = 1 << 15,
+enum StateFlag : std::uint32_t {
+    kStateOpaqueCube = 1u << 0,   // "solid_render": a full opaque cube, hides its neighbours' faces
+    kStateCanOcclude = 1u << 1,
+    kStateLiquid = 1u << 2,
+    kStateReplaceable = 1u << 3,  // placing a block here replaces it (air, water, grass, ...)
+    kStateFullCollision = 1u << 4,  // a plain 1x1x1 collision box
+    kStateHasModel = 1u << 5,     // render shape MODEL (not invisible)
+    kStateBlockEntity = 1u << 6,
+    kStateRandomTicks = 1u << 7,
+    kStateSkylightDown = 1u << 8,  // skylight passes straight down through it undimmed
+    kStateRequiresTool = 1u << 9,
+    kStateIgnitedByLava = 1u << 10,
+    kStateHasOffset = 1u << 11,    // drawn shifted randomly (flowers, grass)
+    kStateShapeOcclusion = 1u << 12,
+    kStateAir = 1u << 13,          // air, cave air or void air
+    kStateWater = 1u << 14,        // holds water: water itself, waterlogged blocks, kelp and seagrass
+    kStateLava = 1u << 15,
+    // BlockBehaviour.Properties path-finding facts (26.4.1):
+    kStateForceSolidOn = 1u << 16,   // forceSolidOn(): legacy isSolid() is true
+    kStateForceSolidOff = 1u << 17,  // forceSolidOff(): legacy isSolid() is false
+    kStateDynamicShape = 1u << 18,   // dynamicShape(): BlockBehaviour builds no shape cache (legacy isSolid() false unless forced)
+    kStateLegacySolid = 1u << 19,    // an explicit legacy isSolid() answer for blocks whose test shape is not modelled, or derived from the shape
 };
 
 // Facts about one state, taken from the game's exported data.
 struct StateInfo {
-    std::uint16_t flags = 0;
+    std::uint32_t flags = 0;
     std::uint16_t block = 0;      // index into BlockRegistry::blocks()
     std::uint8_t emission = 0;    // block light it gives off, 0..15
     std::uint8_t dampening = 0;   // light it absorbs, 0..15 (15: opaque)

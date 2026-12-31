@@ -160,21 +160,53 @@ void GameSession::dismountLocalBoat() {
 }
 
 // Player.attack on a boat: the blow's damage counts ten times (VehicleEntity.hurtServer); past 40 the boat breaks. A creative
-// player's blow breaks it at once, and the broken boat puts itself down as an item (VehicleEntity.destroy).
+// player's blow breaks it at once, and the broken boat puts itself down as an item (VehicleEntity.destroy). The rest of the swing
+// follows Player.attack: sprint knockback sound, the hit's knockback push (a non-living target is pushed straight along the look and
+// up 0.1), a sword sweep, the visual effects, post-attack enchantments (Wind Burst bursts; fire aspect needs a mob) and exhaustion.
+// A boat is no LivingEntity: hurtEnemy/postHurtEnemy do not run on it, so no mace bounce, shockwave or fall reset, and no wear.
 void GameSession::attackLocalBoat(int id) {
     LocalBoat* boat = localBoat(id);
     if (boat == nullptr) return;
-    const Blow blow = blowDamage();
-    const bool strong = blow.strength > 0.9f;
-    const std::string sound = blow.crit ? "entity.player.attack.crit" : strong ? (player_.sprinting ? "entity.player.attack.knockback" : "entity.player.attack.strong") : "entity.player.attack.weak";
-    playWorldSound(sound, SoundSource::Players, 1.0f, 1.0f);
-    causeExhaustion(0.1f);
-    boat->body.hurt(blow.damage);
+    const ItemStack& held = inventory_.selectedItem();
+    const EnchantmentRegistry* registry = held.enchantments.empty() ? nullptr : enchantments();
+    const MeleeResult result = blowDamage(false);
+    if (result.skipped) return;  // Player.attack returns before any sound, hurt or wear when the charged base and enchantment bonus are not positive
+    if (result.sprintKnockback) playWorldSound("entity.player.attack.knockback", SoundSource::Players, 1.0f, 1.0f);
+    const float radians = player_.yaw * 0.017453292f;
+    const double sinYaw = static_cast<double>(static_cast<float>(std::sin(static_cast<double>(radians))));
+    const double cosYaw = static_cast<double>(static_cast<float>(std::cos(static_cast<double>(radians))));
+    const Aabb boatBox = boat->body.boundingBox();
+    boat->body.hurt(result.damage);
     if (creative()) {
         destroyLocalBoat(id, false);  // (an instabuild blow discards it: no drop)
     } else if (boat->body.damage > 40.0f) {
         destroyLocalBoat(id, true);
     }
+    // causeExtraKnockback for a target that is not a living body: target.push(-sin*amount, 0.1, cos*amount) adds to the motion, and
+    // only an amount over zero slows the attacker and ends their sprint.
+    const float knockbackBonus = registry != nullptr ? meleeKnockbackBonus(enchantmentEffectValue(held, "minecraft:knockback", *registry)) : 0.0f;
+    const float extraKnockback = meleeExtraKnockback(knockbackBonus, result.sprintKnockback);
+    if (extraKnockback > 0.0f) {
+        if (LocalBoat* still = localBoat(id); still != nullptr) {
+            still->body.vx += -sinYaw * static_cast<double>(extraKnockback);
+            still->body.vy += 0.1;
+            still->body.vz += cosYaw * static_cast<double>(extraKnockback);
+        }
+        player_.vx *= 0.6;
+        player_.vz *= 0.6;
+        player_.sprinting = false;
+    }
+    if (result.sweep) sweepAttack(result, held, registry, boatBox, -1);
+    const MeleeVisualEffects visuals = meleeVisualEffects(result);
+    if (!visuals.sound.empty()) playWorldSound(std::string(visuals.sound), SoundSource::Players, 1.0f, 1.0f);
+    if (visuals.crit || visuals.magicCrit) {
+        const double cx = (boatBox.minX + boatBox.maxX) * 0.5, cz = (boatBox.minZ + boatBox.maxZ) * 0.5;
+        const double width = boatBox.maxX - boatBox.minX, height = boatBox.maxY - boatBox.minY;
+        if (visuals.crit) particles_.spawnAttack(cx, boatBox.minY, cz, width, height, false);
+        if (visuals.magicCrit) particles_.spawnAttack(cx, boatBox.minY, cz, width, height, true);
+    }
+    applyPostAttackEffects(held, -1);
+    causeExhaustion(0.1f);
 }
 
 void GameSession::destroyLocalBoat(int id, bool dropItem) {

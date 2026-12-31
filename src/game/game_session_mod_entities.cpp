@@ -42,18 +42,51 @@ bool GameSession::attackModEntity(int id) {
     const ModEntity* target = modEntities_.find(id);
     if (target == nullptr || target->dead()) return false;
     const ItemStack& held = inventory_.selectedItem();
-    const Blow blow = blowDamage();
-    float damage = blow.damage;
-    if (!held.enchantments.empty()) {  // (a mod entity is no species a smite or a bane of arthropods knows: only sharpness adds)
-        if (const EnchantmentRegistry* registry = enchantments()) damage += enchantmentAttackBonus(held, std::string_view{}, *registry);
+    // A mod entity is no species a smite or a bane of arthropods knows: only sharpness adds. It counts as a living target for the crit
+    // and the mace smash.
+    const MeleeResult result = blowDamage(true, std::string_view{});
+    if (result.skipped) return false;
+    if (result.sprintKnockback) playWorldSound("entity.player.attack.knockback", SoundSource::Players, 1.0f, 1.0f);
+    const Aabb box = target->box();
+    const float healthBefore = target->health;
+    const bool counted = modEntities_.attack(id, result.damage, player_.x, player_.z);
+    if (!counted) {  // the blow did not land (the mod refused it, or it was gone): Player.attack's nodamage sound only
+        playWorldSound("entity.player.attack.nodamage", SoundSource::Players, 1.0f, 1.0f);
+        return false;
     }
-    const float strength = blow.strength;
-    playWorldSound(blow.crit ? "entity.player.attack.crit" : strength > 0.9f ? (player_.sprinting ? "entity.player.attack.knockback" : "entity.player.attack.strong") : "entity.player.attack.weak",
-                   SoundSource::Players, 1.0f, 1.0f);
+    // attackVisualEffects: the crit, strong or weak sound on the server-side channel, the crit stars and the magic crit stars.
+    const MeleeVisualEffects visuals = meleeVisualEffects(result);
+    if (!visuals.sound.empty()) playWorldSound(std::string(visuals.sound), SoundSource::Players, 1.0f, 1.0f);
+    if (visuals.crit || visuals.magicCrit) {
+        const double cx = (box.minX + box.maxX) * 0.5, cz = (box.minZ + box.maxZ) * 0.5;
+        const double width = box.maxX - box.minX, height = box.maxY - box.minY;
+        if (visuals.crit) particles_.spawnAttack(cx, box.minY, cz, width, height, false);
+        if (visuals.magicCrit) particles_.spawnAttack(cx, box.minY, cz, width, height, true);
+    }
+    // itemAttackInteraction's hurtEnemy: on a smash the attacker bounces, gets the fall-damage grace at the impact anchor, and the
+    // smash sound plays (MaceItem.hurtEnemy; a mod entity counts as a living target). The level event 2013 fires at the victim's
+    // supporting block as in attackMob.
+    if (result.smash) {
+        player_.vy = 0.01;
+        const std::array<double, 3> impact = player_.smashImpactPosition();
+        player_.setIgnoreFallDamageFromCurrentImpulse(true, impact[0], impact[1], impact[2]);
+        playWorldSound(std::string(maceSmashSound(target->onGround, player_.fallDistance)), SoundSource::Players, 1.0f, 1.0f);
+        levelEventParticles(2013, static_cast<int>(std::floor(target->x)), static_cast<int>(std::floor(target->y - 1.0e-5)),
+                            static_cast<int>(std::floor(target->z)), 750);
+    }
+    // itemAttackInteraction: the post-attack enchantments (Wind Burst centred on the player; fire aspect has no mob to burn), then the
+    // WEAPON component's wear and the mace's postHurtEnemy (a smash attack uses up the fall after Wind Burst has read it).
+    applyPostAttackEffects(held, -1);
+    if (result.smash) player_.fallDistance = 0.0;
+    if (!held.isEmpty() && held.type().weapon) {
+        addStat("used/" + held.type().name);
+        if (!creative()) damageHeldTool(held.type().weaponDamagePerAttack);
+    }
+    // damageStatsAndHearts: the statistic counts what health the blow really took.
+    const ModEntity* after = modEntities_.find(id);
+    const float healthLost = after != nullptr ? healthBefore - after->health : healthBefore;
+    stats_["custom/damage_dealt"] += meleeDamageDealtStat(healthLost);
     causeExhaustion(0.1f);
-    const bool counted = modEntities_.attack(id, damage, player_.x, player_.z);
-    if (counted) stats_["custom/damage_dealt"] += static_cast<std::int64_t>(std::lround(damage * 10.0f));
-    if (!creative()) damageHeldTool(held.type().maxDamage > 0 && held.type().attackDamageBonus > 0.0f ? 1 : 0);
     return counted;
 }
 

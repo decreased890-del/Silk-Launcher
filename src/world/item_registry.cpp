@@ -83,7 +83,7 @@ private:
 // ---------------------------------------------------------------------------------------------------------------
 // The binary cache: the parsed items (without block links, which come from the block registry) in one small file.
 
-constexpr char kCacheMagic[4] = {'F', 'I', 'R', '6'};  // (the tables' format: a cache written by another version is rebuilt)
+constexpr char kCacheMagic[4] = {'F', 'I', 'R', '7'};  // (the tables' format: a cache written by another version is rebuilt)
 
 struct Fingerprint {
     std::uint64_t size[2] = {};
@@ -170,6 +170,8 @@ public:
             put(out, t.attackDamageBonus);
             put(out, t.attackSpeedBonus);
             put(out, static_cast<std::uint8_t>(t.hasAttackModifiers));
+            put(out, static_cast<std::uint8_t>(t.weapon));
+            put(out, t.weaponDamagePerAttack);
             put(out, t.armor);
             put(out, t.armorToughness);
             put(out, t.enchantability);
@@ -207,7 +209,7 @@ public:
         if (!in.read(magic, 4) || std::memcmp(magic, kCacheMagic, 4) != 0 || !get(in, stored) || !(stored == fp) || !get(in, count) || count > 65535) return false;
         for (std::uint32_t i = 0; i < count; ++i) {
             ItemType t;
-            std::uint8_t rarity = 0, glint = 0, hasFood = 0, isTool = 0, hasSpeedFlag = 0, armorSlot = 0, equipSlot = 0, hasAttack = 0;
+            std::uint8_t rarity = 0, glint = 0, hasFood = 0, isTool = 0, hasSpeedFlag = 0, armorSlot = 0, equipSlot = 0, hasAttack = 0, weapon = 0;
             std::uint16_t rules = 0;
             FoodInfo food;
             bool ok = getString(in, t.name) && getString(in, t.translationKey) && getString(in, t.itemModel) && getString(in, t.useRemainder) &&
@@ -221,8 +223,9 @@ public:
                 rule.hasSpeed = hasSpeedFlag != 0;
                 t.toolRules.push_back(std::move(rule));
             }
-            ok = get(in, t.attackDamageBonus) && get(in, t.attackSpeedBonus) && get(in, hasAttack) && get(in, t.armor) && get(in, t.armorToughness) &&
-                 get(in, t.enchantability) && get(in, armorSlot) && get(in, equipSlot) && get(in, t.fuelBurnTicks);
+            ok = get(in, t.attackDamageBonus) && get(in, t.attackSpeedBonus) && get(in, hasAttack) && get(in, weapon) && get(in, t.weaponDamagePerAttack) &&
+                 get(in, t.armor) && get(in, t.armorToughness) && get(in, t.enchantability) && get(in, armorSlot) && get(in, equipSlot) &&
+                 get(in, t.fuelBurnTicks);
             std::uint8_t consumable = 0, consumeParticles = 0;
             ok = ok && get(in, consumable) && get(in, t.consumeSeconds) && getString(in, t.consumeAnimation) && getString(in, t.consumeSound) && get(in, consumeParticles) &&
                  getString(in, t.spawnEntity) && getString(in, t.repairItems);
@@ -245,6 +248,7 @@ public:
             if (hasFood != 0) t.food = food;
             t.isTool = isTool != 0;
             t.hasAttackModifiers = hasAttack != 0;
+            t.weapon = weapon != 0;
             t.armorSlot = static_cast<EquipSlot>(armorSlot);
             t.equipSlot = static_cast<EquipSlot>(equipSlot);
             add(r, std::move(t));
@@ -370,6 +374,10 @@ std::shared_ptr<const ItemRegistry> ItemRegistry::loadFromGameData(const fs::pat
                             t.armorToughness += amount;
                         }
                     }
+                }
+                if (const auto w = c.find("minecraft:weapon"); w != c.end() && w->is_object()) {
+                    t.weapon = true;
+                    t.weaponDamagePerAttack = w->value("item_damage_per_attack", 1);
                 }
                 if (const auto e = c.find("minecraft:equippable"); e != c.end() && e->is_object()) t.equipSlot = slotOf(e->value("slot", std::string()));
                 // repairable: what repairs it at an anvil, kept as the data writes it ("#minecraft:repairs_iron_armor" or an item id, or a

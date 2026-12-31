@@ -2,6 +2,7 @@
 // methods, Entity's sprint and splash particles, and the level events that are only particles. 26.3 client.
 
 #include "falcon/game/game_session.hpp"
+#include "falcon/world/melee.hpp"
 #include "falcon/world/potions.hpp"
 
 #include <algorithm>
@@ -731,6 +732,44 @@ void GameSession::levelEventParticles(int type, int x, int y, int z, int data) {
         case 3003: sparkleFaces("wax_on", x, y, z); break;
         case 3004: sparkleFaces("wax_off", x, y, z); break;
         case 3005: sparkleFaces("scrape", x, y, z); break;
+        case 2013: {  // ParticleUtils.spawnSmashAttackParticles: the mace smash attack's dust pillar and ring
+            // TerrainParticle.DustPillarProvider uses TerrainParticle.createTerrainParticle, which refuses air, moving_piston and blocks
+            // whose state has shouldSpawnTerrainParticles false (barrier, structure_void: block_behaviours has no flag for it yet).
+            const Block state = renderer_.level().block(x, y, z);
+            if (registry_ == nullptr || registry_->isAir(state)) break;
+            const std::string& name = registry_->type(state).name;
+            if (name == "moving_piston" || name == "barrier" || name == "structure_void") break;
+            const StateRender& render = models_.render(state);
+            const int layer = static_cast<int>(render.particleLayer);
+            if (layer < 0) break;
+            std::uint32_t tint = 0xFFFFFF;
+            if (name != "grass_block") {  // (a grass block's tint source returns -1: its bits are dirt, untinted)
+                int biome = -1;
+                if (const Chunk* chunk = renderer_.level().chunk({chunkOf(x), chunkOf(z)}); chunk != nullptr && chunk->biomes) {
+                    biome = chunk->biomes->at(x & 15, y, z & 15);
+                }
+                tint = models_.tintColorForBiome(render, biome, x, z);
+            }
+            const SmashAttackBurst burst = smashAttackBurst(x, y, z, data);
+            // Each addParticle goes through ClientLevel.addParticle to the DUST_PILLAR provider: the game's own random draws are the
+            // position's x/z Gaussians, the three speed Gaussians, the provider's three speed Gaussians (x/30, y + vertical/2, z/30),
+            // then nextInt(20) for the lifetime inside spawnDustPillar.
+            auto pillar = [&](const MeleeParticleSpawn& at) {
+                const double gx = gaussian(), gy = gaussian(), gz = gaussian();
+                particles_.spawnDustPillar(at.x, at.y, at.z, at.vy, gx, gy, gz, layer, tint);
+            };
+            for (int i = 0; i < burst.pillarCount; ++i) {
+                const double gx = gaussian(), gz = gaussian();
+                const double vx = gaussian(), vy = gaussian(), vz = gaussian();
+                pillar(smashAttackPillar(burst, gx, gz, vx, vy, vz));
+            }
+            for (int i = 0; i < burst.ringCount; ++i) {
+                const double gx = gaussian(), gz = gaussian();
+                const double vx = gaussian(), vy = gaussian(), vz = gaussian();
+                pillar(smashAttackRing(burst, i, gx, gz, vx, vy, vz));
+            }
+            break;
+        }
         default: break;
     }
 }

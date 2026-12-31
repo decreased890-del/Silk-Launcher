@@ -316,11 +316,35 @@ void Player::moveSelf(Vec3 delta) {
 // ---------------------------------------------------------------------------------------------------------------
 // Falling and landing
 
+void Player::setIgnoreFallDamageFromCurrentImpulse(bool ignore, double impactX, double impactY, double impactZ) {
+    if (ignore) {
+        // applyPostImpulseGraceTime(40): Math.max with the current grace time.
+        impulseGraceTime_ = std::max(impulseGraceTime_, 40);
+        impulseImpactPos_ = Vec3{impactX, impactY, impactZ};
+    } else {
+        impulseGraceTime_ = 0;
+    }
+}
+
+void Player::resetCurrentImpulseContext() {
+    impulseGraceTime_ = 0;
+    impulseImpactPos_.reset();
+}
+
+void Player::tryResetCurrentImpulseContext() {
+    if (impulseGraceTime_ == 0) resetCurrentImpulseContext();
+}
+
+std::array<double, 3> Player::smashImpactPosition() const {
+    // MaceItem.calculateImpactPosition: iff an anchor exists at or below the feet its position is kept, else the feet.
+    if (impulseImpactPos_ && impulseImpactPos_->y <= y) return {impulseImpactPos_->x, impulseImpactPos_->y, impulseImpactPos_->z};
+    return {x, y, z};
+}
+
 void Player::checkFallDamage(double movedY, Block landedOn) {
     if (!inWater) updateFluidInteraction();  // landing in water resets the fall before it can hurt
     if (!inWater && movedY < 0.0) fallDistance -= static_cast<double>(static_cast<float>(movedY));
-    if (!onGround) return;
-    if (fallDistance > 0.0) {
+    if (onGround && fallDistance > 0.0) {
         // Block.fallOn and its overrides: beds soften by their reduction, hay and honey take 20%, slime none (unless sneaking).
         const BlockRegistry& registry = blockRegistry();
         const std::uint32_t t = traitsOf(registry, landedOn);
@@ -334,23 +358,37 @@ void Player::checkFallDamage(double movedY, Block landedOn) {
             distance = fallDistance + 2.5;
             multiplier = 2.0f;
         } else if ((t & kPowderSnow) != 0) {
-            hurts = false;
+            hurts = false;  // PowderSnowBlock.fallOn never calls causeFallDamage
         } else if ((t & (kHay | kHoney)) != 0) {
             multiplier = 0.2f;
-        } else if ((t & kSlime) != 0 && !keys_.shift) {
-            multiplier = 0.0f;
+        } else if ((t & kSlime) != 0) {
+            // SlimeBlock.fallOn returns early while the entity suppresses bounces (shift): no causeFallDamage at all.
+            if (keys_.shift) hurts = false;
+            else multiplier = 0.0f;
         } else {
             distance = fallDistance * static_cast<double>(1.0f - collisionShapes().fallDistanceReduction(landedOn));
         }
-        // Player.causeFallDamage: creative and spectator take none. Slow falling and levitation take none either: the fall distance never builds up under the
-        // one (gravity is 0.01) and is thrown away under the other, so the game never hurts for a landing while they run.
-        // LivingEntity.calculateFallDamage:
-        if (hurts && !canFly && !slowFalling && levitation < 0) {
-            const int damage = mthFloor((distance + 1.0E-6 - attributes.safeFallDistance) * static_cast<double>(multiplier) * attributes.fallDamageMultiplier);
-            if (damage > 0) lastFallDamage = damage;
+        if (hurts && !canFly) {
+            // LivingEntity.causeFallDamage: cap the block's distance at the current impulse anchor, then clear on zero.
+            double d = distance;
+            if (isIgnoringFallDamageFromCurrentImpulse()) {
+                d = std::min(d, impulseImpactPos_->y - y);
+                if (d <= 0.0) resetCurrentImpulseContext();
+                else tryResetCurrentImpulseContext();
+            }
+            // Player.causeFallDamage returns before LivingEntity.causeFallDamage when abilities.mayfly (creative, spectator). Slow falling
+            // and levitation take none either: the fall distance never builds up under the one (gravity is 0.01) and is thrown away under
+            // the other, so the game never hurts for a landing while they run.
+            if (!slowFalling && levitation < 0) {
+                const int damage = mthFloor((d + 1.0E-6 - attributes.safeFallDistance) * static_cast<double>(multiplier) * attributes.fallDamageMultiplier);
+                if (damage > 0) {
+                    lastFallDamage = damage;
+                    resetCurrentImpulseContext();
+                }
+            }
         }
     }
-    resetFallDistance();
+    if (onGround) resetFallDistance();
 }
 
 // What a collision does to the velocity (0 on the blocked axes, or a bounce).
@@ -398,12 +436,15 @@ void Player::applyEffectsFromBlocks() {
                 if ((t & kCobweb) != 0) {
                     resetFallDistance();
                     stuck_ = {0.25, 0.05000000074505806, 0.25};
+                    tryResetCurrentImpulseContext();  // Player.makeStuckInBlock
                 } else if ((t & kSweetBerry) != 0) {
                     resetFallDistance();
                     stuck_ = {0.800000011920929, 0.75, 0.800000011920929};
+                    tryResetCurrentImpulseContext();
                 } else if ((t & kPowderSnow) != 0 && (traitsOf(registry, here) & kPowderSnow) != 0) {
                     resetFallDistance();
                     stuck_ = {0.8999999761581421, 1.5, 0.8999999761581421};
+                    tryResetCurrentImpulseContext();
                 }
                 if ((t & kBubbleColumn) != 0) {
                     // Entity.onInsideBubbleColumn / onAboveBubbleColumn: soul sand pushes up, magma (drag) pulls down, harder at the surface.
@@ -599,6 +640,8 @@ void Player::tick(const PlayerInput& input, const Level& level) {
     }
     updatePlayerPose();
     sneaking = pose_ == PlayerPose::Crouching;
+    // LivingEntity.tick: the post-impulse grace time runs down at the very end of the tick.
+    if (impulseGraceTime_ > 0) --impulseGraceTime_;
     level_ = nullptr;
 }
 

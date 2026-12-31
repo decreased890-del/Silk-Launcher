@@ -389,8 +389,8 @@ void GameSession::splashPotion(const LocalPotion& potion) {
 
 // ThrowableItemProjectile.onHit for the four things that are not a bottle. A snowball and an egg hurt a blaze and the ender dragon for
 // three points and nothing else (Snowball.onHitEntity, ThrownEgg.onHitEntity: any other body is pushed, not hurt); an ender pearl takes
-// its thrower after it (ThrownEnderpearl.hitEntity); and a wind charge bursts, pushing what stands within a block and a half of it away
-// without hurting it (WindCharge's explosion, which breaks no block).
+// its thrower after it (ThrownEnderpearl.hitEntity); and a wind charge bursts, pushing what stands within 1.2 blocks of it away without
+// hurting it (WindCharge's explosion, which breaks no block but triggers wind-charge blocks).
 void GameSession::breakThrowable(const LocalPotion& shot) {
     const std::array<double, 3> where = {shot.x, shot.y, shot.z};
     const std::string& kind = shot.throwable;
@@ -418,66 +418,19 @@ void GameSession::breakThrowable(const LocalPotion& shot) {
         return;
     }
     if (kind == "wind_charge") {
-        playWorldSound("item.wind_charge.wind_burst", SoundSource::Neutral, 1.0f, 1.0f, &where);
-        constexpr double kRadius = 1.2;
-        // Vanilla Java: Wind Charge burst toggles wooden interactive blocks (never iron doors/trapdoors).
-        if (!remote_ && redstone_ != nullptr) {
-            const int bx = static_cast<int>(std::floor(shot.x));
-            const int by = static_cast<int>(std::floor(shot.y));
-            const int bz = static_cast<int>(std::floor(shot.z));
-            for (int dy = -1; dy <= 1; ++dy) {
-                for (int dx = -1; dx <= 1; ++dx) {
-                    for (int dz = -1; dz <= 1; ++dz) {
-                        if (dx * dx + dy * dy + dz * dz > 1) continue;
-                        const Block b = renderer_.level().block(bx + dx, by + dy, bz + dz);
-                        const std::string& bname = registry_->type(b).name;
-                        const bool iron = bname == "iron_door" || bname == "iron_trapdoor";
-                        if (!iron && (bname.ends_with("_door") || bname.ends_with("_trapdoor") || bname.ends_with("_fence_gate") ||
-                                      bname.ends_with("_button") || bname == "lever")) {
-                            redstone_->use(bx + dx, by + dy, bz + dz);
-                        }
-                    }
-                }
-            }
+        // WindCharge.onHit -> level.explode(this, null, AbstractWindCharge.EXPLOSION_DAMAGE_CALCULATOR, pos.x, pos.y, pos.z, 1.2f,
+        // false, ExplosionInteraction.TRIGGER, GUST_EMITTER_SMALL, GUST_EMITTER_LARGE, WeightedList.of(), WIND_CHARGE_BURST):
+        // ServerExplosion.explode with TRIGGER breaks no block, hurts nobody, triggers wind-charge blocks in shuffled order and pushes
+        // bodies and loose items away from the centre (SimpleExplosionDamageCalculator: radius 1.2, knockback multiplier 1.22).
+        // ClientPacketListener.handleExplosion: the wind burst sound in Blocks at volume 4.0 with the 0.7..0.9 random pitch, then the
+        // particle. ServerExplosion.isSmall() is radius < 2.0f || !interactsWithBlocks, so radius 1.2 is small: the packet carries
+        // gust_emitter_small, added at the centre with speed (1, 0, 0).
+        if (const EnchantmentRegistry* registry = enchantments(); registry != nullptr && registry_ != nullptr) {
+            const TriggerBlast blast = windChargeBlast(*registry_, *registry);
+            if (physics_ != nullptr) physics_->triggerExplosion(shot.x, shot.y, shot.z, blast);
         }
-        // Crisp gust burst particle ring
-        for (int i = 0; i < 14; ++i) {
-            const double a = static_cast<double>(i) * (6.28318530718 / 14.0);
-            particles_.spawnNamed("cloud", shot.x + std::cos(a) * 0.35, shot.y + 0.1, shot.z + std::sin(a) * 0.35,
-                                  std::cos(a) * 0.22, 0.14 + randomFloat() * 0.08, std::sin(a) * 0.22);
-        }
-        if (mobSim_ != nullptr) {
-            std::vector<int> near;  // (the ids first: nothing is changed while the list is walked)
-            for (const Mob& m : mobSim_->mobs()) {
-                const double dx = m.x - shot.x, dy = m.y + static_cast<double>(m.height) / 2.0 - shot.y, dz = m.z - shot.z;
-                if (m.dead() || dx * dx + dy * dy + dz * dz > kRadius * kRadius) continue;
-                near.push_back(m.id);
-            }
-            for (const int id : near) {
-                Mob* m = mobSim_->find(id);
-                if (m == nullptr) continue;
-                const double d = std::sqrt((m->x - shot.x) * (m->x - shot.x) + (m->z - shot.z) * (m->z - shot.z));
-                const float falloff = static_cast<float>(std::clamp(1.0 - d / kRadius, 0.25, 1.0));
-                mobSim_->push(id, 0.85f * falloff, shot.x - m->x, shot.z - m->z);
-                m->vy = std::max(m->vy, 0.55 * static_cast<double>(falloff));
-                m->onGround = false;
-                if (d < 1.1) mobSim_->hurt(id, 1.0f, shot.x, shot.z, 0.25f, true);
-            }
-        }
-        // Vanilla Java Wind Charge player jump boost (~7-8 blocks upward for Mace Smash combos!) + fall distance reset
-        const double dx = player_.x - shot.x, dy = player_.y + 0.65 - shot.y, dz = player_.z - shot.z;
-        const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
-        if (!remote_ && !dead_ && info_.gameType != 3 && distance < kRadius) {
-            const double falloff = std::clamp(1.0 - (distance / kRadius) * 0.45, 0.45, 1.0);
-            if (distance > 1.0e-3) {
-                player_.vx += (dx / distance) * 0.55 * falloff;
-                player_.vz += (dz / distance) * 0.55 * falloff;
-            }
-            // Launch high cleanly (vertical impulse ~1.05 yields ~7.5 block arc)
-            player_.vy = std::max(player_.vy * 0.25, 0.0) + 1.05 * falloff;
-            player_.onGround = false;
-            if (player_.y >= shot.y) player_.fallDistance = 0.0;
-        }
+        playWorldSound("entity.wind_charge.wind_burst", SoundSource::Blocks, 4.0f, explosionSoundPitch(randomFloat(), randomFloat()), &where);
+        particles_.spawnNamed("gust_emitter_small", shot.x, shot.y, shot.z, 1.0, 0.0, 0.0, true);
         falcon::log::line("a wind charge burst at %.2f %.2f %.2f\n", shot.x, shot.y, shot.z);  // (a test aid)
         return;
     }

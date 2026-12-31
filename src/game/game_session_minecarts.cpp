@@ -144,21 +144,51 @@ void GameSession::dismountLocalMinecart() {
 }
 
 // Player.attack on a cart: the blow's damage counts ten times (VehicleEntity.hurtServer); past 40 the cart breaks into its item. A creative
-// player's blow breaks it at once and nothing is dropped.
+// player's blow breaks it at once and nothing is dropped. The rest of the swing is Player.attack's, as for a boat: sprint knockback
+// sound, the non-living push straight along the look (0.1 up), a sword sweep, the visual effects, post-attack enchantments (Wind
+// Burst bursts) and exhaustion; no mace bounce/shockwave/fall reset and no wear on a target that is not a LivingEntity.
 void GameSession::attackLocalMinecart(int id) {
     LocalMinecart* cart = localMinecart(id);
     if (cart == nullptr) return;
-    const Blow blow = blowDamage();
-    const bool strong = blow.strength > 0.9f;
-    const std::string sound = blow.crit ? "entity.player.attack.crit" : strong ? (player_.sprinting ? "entity.player.attack.knockback" : "entity.player.attack.strong") : "entity.player.attack.weak";
-    playWorldSound(sound, SoundSource::Players, 1.0f, 1.0f);
-    causeExhaustion(0.1f);
-    cart->body.hurt(blow.damage);
+    const ItemStack& held = inventory_.selectedItem();
+    const EnchantmentRegistry* registry = held.enchantments.empty() ? nullptr : enchantments();
+    const MeleeResult result = blowDamage(false);
+    if (result.skipped) return;  // Player.attack returns before any sound, hurt or wear when the charged base and enchantment bonus are not positive
+    if (result.sprintKnockback) playWorldSound("entity.player.attack.knockback", SoundSource::Players, 1.0f, 1.0f);
+    const float radians = player_.yaw * 0.017453292f;
+    const double sinYaw = static_cast<double>(static_cast<float>(std::sin(static_cast<double>(radians))));
+    const double cosYaw = static_cast<double>(static_cast<float>(std::cos(static_cast<double>(radians))));
+    const Aabb cartBox = cart->body.boundingBox();
+    cart->body.hurt(result.damage);
     if (creative()) {
         destroyLocalMinecart(id, false);
     } else if (cart->body.damage > 40.0f) {
         destroyLocalMinecart(id, true);
     }
+    // causeExtraKnockback for a non-living target: push(-sin*amount, 0.1, cos*amount) adds to the velocity.
+    const float knockbackBonus = registry != nullptr ? meleeKnockbackBonus(enchantmentEffectValue(held, "minecraft:knockback", *registry)) : 0.0f;
+    const float extraKnockback = meleeExtraKnockback(knockbackBonus, result.sprintKnockback);
+    if (extraKnockback > 0.0f) {
+        if (LocalMinecart* still = localMinecart(id); still != nullptr) {
+            still->body.vx += -sinYaw * static_cast<double>(extraKnockback);
+            still->body.vy += 0.1;
+            still->body.vz += cosYaw * static_cast<double>(extraKnockback);
+        }
+        player_.vx *= 0.6;
+        player_.vz *= 0.6;
+        player_.sprinting = false;
+    }
+    if (result.sweep) sweepAttack(result, held, registry, cartBox, -1);
+    const MeleeVisualEffects visuals = meleeVisualEffects(result);
+    if (!visuals.sound.empty()) playWorldSound(std::string(visuals.sound), SoundSource::Players, 1.0f, 1.0f);
+    if (visuals.crit || visuals.magicCrit) {
+        const double cx = (cartBox.minX + cartBox.maxX) * 0.5, cz = (cartBox.minZ + cartBox.maxZ) * 0.5;
+        const double width = cartBox.maxX - cartBox.minX, height = cartBox.maxY - cartBox.minY;
+        if (visuals.crit) particles_.spawnAttack(cx, cartBox.minY, cz, width, height, false);
+        if (visuals.magicCrit) particles_.spawnAttack(cx, cartBox.minY, cz, width, height, true);
+    }
+    applyPostAttackEffects(held, -1);
+    causeExhaustion(0.1f);
 }
 
 void GameSession::destroyLocalMinecart(int id, bool dropItem) {
