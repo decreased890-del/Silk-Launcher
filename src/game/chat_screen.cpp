@@ -294,7 +294,8 @@ bool ChatScreen::mouseScrolled(double /*x*/, double /*y*/, double dy) {
     return true;
 }
 
-// CommandSuggestions.formatChat: the arguments of a command take turns in aqua, yellow, green, light purple and gold; what could not be understood is red.
+// CommandSuggestions.formatChat: the arguments of a command take turns in aqua, yellow, green, light purple and gold; what could not be understood is red. Everything else of a command (the slash, the
+// literal words, the spaces) is gray (LITERAL_STYLE).
 std::string ChatScreen::coloredInput() const {
     const std::string all = encodeUtf8(input_);
     if (services_.session == nullptr || input_.empty() || input_[0] != U'/') return all;
@@ -303,13 +304,14 @@ std::string ChatScreen::coloredInput() const {
     const std::string text = all.substr(1);
     const CommandParse parse = parseCommand(*tree, services_.session->commandContext(), text);
     static const char kColors[] = {'b', 'e', 'a', 'd', '6'};
-    std::string out = "/";
+    const std::string literal = std::string(kSection) + "7";
+    std::string out = literal + "/";
     std::size_t at = 0;
     int argument = 0;
     for (const CommandPart& part : parse.parts) {
         if (part.start > at) out += text.substr(at, part.start - at);
         const std::string word = text.substr(part.start, part.end - part.start);
-        if (part.node->isArgument()) out += std::string(kSection) + kColors[argument++ % 5] + word + kSection + "r";
+        if (part.node->isArgument()) out += std::string(kSection) + kColors[argument++ % 5] + word + literal;
         else out += word;
         at = part.end;
     }
