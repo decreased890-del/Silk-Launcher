@@ -3,6 +3,7 @@
 #include <stb_image.h>  // (only the declarations: stbi_zlib_decode_malloc)
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <cstring>
 
@@ -13,7 +14,24 @@ namespace falcon {
 
 namespace {
 
-constexpr unsigned char kFormat = 1;
+constexpr unsigned char kFormat = 2;
+
+void put32(std::vector<unsigned char>& out, std::uint32_t v) {
+    out.push_back(static_cast<unsigned char>(v & 0xFFu));
+    out.push_back(static_cast<unsigned char>((v >> 8) & 0xFFu));
+    out.push_back(static_cast<unsigned char>((v >> 16) & 0xFFu));
+    out.push_back(static_cast<unsigned char>((v >> 24) & 0xFFu));
+}
+
+void putBytes(std::vector<unsigned char>& out, const std::vector<unsigned char>& data) {
+    put32(out, static_cast<std::uint32_t>(data.size()));
+    out.insert(out.end(), data.begin(), data.end());
+}
+
+void putStr(std::vector<unsigned char>& out, const std::string& s) {
+    put32(out, static_cast<std::uint32_t>(s.size()));
+    out.insert(out.end(), s.begin(), s.end());
+}
 
 void put16(std::vector<unsigned char>& out, unsigned v) {
     out.push_back(static_cast<unsigned char>(v & 0xFF));
@@ -36,6 +54,24 @@ struct Reader {
         if (static_cast<std::size_t>(end - p) < n) { bad = true; return; }
         std::memcpy(dst, p, n);
         p += n;
+    }
+    std::uint32_t u32() {
+        const std::uint32_t lo = u16();
+        return lo | (static_cast<std::uint32_t>(u16()) << 16);
+    }
+    std::vector<unsigned char> blob() {
+        const std::uint32_t n = u32();
+        if (static_cast<std::size_t>(end - p) < n) { bad = true; return {}; }
+        std::vector<unsigned char> out(p, p + n);
+        p += n;
+        return out;
+    }
+    std::string str() {
+        const std::uint32_t n = u32();
+        if (static_cast<std::size_t>(end - p) < n) { bad = true; return {}; }
+        std::string out(reinterpret_cast<const char*>(p), n);
+        p += n;
+        return out;
     }
 };
 
@@ -67,6 +103,38 @@ std::vector<unsigned char> ChunkCache::compress(const Chunk& chunk) {
     }
     raw.push_back(chunk.biomes ? 1 : 0);
     if (chunk.biomes) raw.insert(raw.end(), chunk.biomes->ids.begin(), chunk.biomes->ids.end());
+    raw.push_back(chunk.metadata ? 1 : 0);
+    if (chunk.metadata) {
+        put32(raw, static_cast<std::uint32_t>(chunk.metadata->blockEntities.size()));
+        for (const ChunkBlockEntity& be : chunk.metadata->blockEntities) {
+            put32(raw, static_cast<std::uint32_t>(be.x));
+            put32(raw, static_cast<std::uint32_t>(be.y));
+            put32(raw, static_cast<std::uint32_t>(be.z));
+            putStr(raw, be.id);
+            putBytes(raw, be.nbt.type != NbtTag::Type::End ? serializeNbt(be.nbt) : std::vector<unsigned char>{});
+        }
+        put32(raw, static_cast<std::uint32_t>(chunk.metadata->entities.size()));
+        for (const ChunkEntitySpawn& es : chunk.metadata->entities) {
+            putStr(raw, es.id);
+            const std::array<double, 3> pos{es.x, es.y, es.z};
+            const auto* dp = reinterpret_cast<const unsigned char*>(pos.data());
+            raw.insert(raw.end(), dp, dp + sizeof(pos));
+            const auto* fp = reinterpret_cast<const unsigned char*>(&es.yaw);
+            raw.insert(raw.end(), fp, fp + sizeof(es.yaw));
+            putBytes(raw, es.nbt.type != NbtTag::Type::End ? serializeNbt(es.nbt) : std::vector<unsigned char>{});
+        }
+        put32(raw, static_cast<std::uint32_t>(chunk.metadata->structureBoxes.size()));
+        for (const ChunkStructureBox& b : chunk.metadata->structureBoxes) {
+            putStr(raw, b.structure);
+            put32(raw, static_cast<std::uint32_t>(b.x0));
+            put32(raw, static_cast<std::uint32_t>(b.y0));
+            put32(raw, static_cast<std::uint32_t>(b.z0));
+            put32(raw, static_cast<std::uint32_t>(b.x1));
+            put32(raw, static_cast<std::uint32_t>(b.y1));
+            put32(raw, static_cast<std::uint32_t>(b.z1));
+            raw.push_back(b.piece ? 1 : 0);
+        }
+    }
 
     int length = 0;
     unsigned char* deflated = stbi_zlib_compress(raw.data(), static_cast<int>(raw.size()), &length, 6);
@@ -93,7 +161,8 @@ std::shared_ptr<Chunk> ChunkCache::decompress(const std::vector<unsigned char>& 
         raw = bytes;
     }
     Reader r{raw.data(), raw.data() + raw.size()};
-    if (r.u8() != kFormat) return nullptr;
+    const unsigned fmt = r.u8();
+    if (fmt != 1 && fmt != kFormat) return nullptr;
     auto chunk = std::make_shared<Chunk>();
     for (SectionPtr& slot : chunk->sections) {
         const unsigned kind = r.u8();
@@ -124,6 +193,51 @@ std::shared_ptr<Chunk> ChunkCache::decompress(const std::vector<unsigned char>& 
         auto grid = std::make_shared<BiomeGrid>();
         r.bytes(grid->ids.data(), grid->ids.size());
         chunk->biomes = std::move(grid);
+    }
+    if (fmt >= 2 && r.u8() == 1) {
+        auto meta = std::make_shared<ChunkMetadata>();
+        const std::uint32_t beCount = r.u32();
+        meta->blockEntities.reserve(beCount);
+        for (std::uint32_t i = 0; i < beCount && !r.bad; ++i) {
+            ChunkBlockEntity be;
+            be.x = static_cast<int>(r.u32());
+            be.y = static_cast<int>(r.u32());
+            be.z = static_cast<int>(r.u32());
+            be.id = r.str();
+            if (const auto b = r.blob(); !b.empty()) {
+                if (auto tag = parseNbt(b)) be.nbt = std::move(*tag);
+            }
+            meta->blockEntities.push_back(std::move(be));
+        }
+        const std::uint32_t entCount = r.u32();
+        meta->entities.reserve(entCount);
+        for (std::uint32_t i = 0; i < entCount && !r.bad; ++i) {
+            ChunkEntitySpawn es;
+            es.id = r.str();
+            std::array<double, 3> pos{};
+            r.bytes(reinterpret_cast<unsigned char*>(pos.data()), sizeof(pos));
+            es.x = pos[0]; es.y = pos[1]; es.z = pos[2];
+            r.bytes(reinterpret_cast<unsigned char*>(&es.yaw), sizeof(es.yaw));
+            if (const auto b = r.blob(); !b.empty()) {
+                if (auto tag = parseNbt(b)) es.nbt = std::move(*tag);
+            }
+            meta->entities.push_back(std::move(es));
+        }
+        const std::uint32_t boxCount = r.u32();
+        meta->structureBoxes.reserve(boxCount);
+        for (std::uint32_t i = 0; i < boxCount && !r.bad; ++i) {
+            ChunkStructureBox b;
+            b.structure = r.str();
+            b.x0 = static_cast<int>(r.u32());
+            b.y0 = static_cast<int>(r.u32());
+            b.z0 = static_cast<int>(r.u32());
+            b.x1 = static_cast<int>(r.u32());
+            b.y1 = static_cast<int>(r.u32());
+            b.z1 = static_cast<int>(r.u32());
+            b.piece = r.u8() != 0;
+            meta->structureBoxes.push_back(std::move(b));
+        }
+        chunk->metadata = std::move(meta);
     }
     return r.bad ? nullptr : chunk;
 }
@@ -168,6 +282,7 @@ std::shared_ptr<Chunk> ChunkCache::take(ChunkPos pos) {
         auto chunk = std::make_shared<Chunk>();
         chunk->sections = e.held->sections;
         chunk->biomes = e.held->biomes;
+        chunk->metadata = e.held->metadata;
         return chunk;  // (no light: it is made again)
     }
     return decompress(e.packed);

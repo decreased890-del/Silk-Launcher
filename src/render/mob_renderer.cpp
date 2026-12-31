@@ -520,6 +520,9 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int v
     else if (type == "spider") eyesPath = "textures/entity/spider/spider_eyes.png";
     else if (type == "cave_spider") eyesPath = "textures/entity/spider/cave_spider_eyes.png";
     else if (type == "phantom") eyesPath = "textures/entity/phantom/phantom_eyes.png";
+    else if (type == "creaking") eyesPath = "textures/entity/creaking/creaking_eyes.png";
+    else if (type == "breeze") eyesPath = "textures/entity/breeze/breeze_eyes.png";
+    else if (type == "warden") eyesPath = "textures/entity/warden/warden_bioluminescent_layer.png";
     if (eyesPath != nullptr) {
         if (auto eyesImg = readPicture(eyesPath); eyesImg && !eyesImg->empty()) {
             entry.eyesTexture = std::make_unique<Texture2D>(*eyesImg, FilterMode::Nearest);
@@ -607,14 +610,15 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         EntityPart* rightArm = model.find("right_arm");
         EntityPart* leftArm = model.find("left_arm");
         const float age = static_cast<float>(pose.ageTicks);
-        if (loaded.kind == 'a') {  // AnimationUtils.animateZombieArms: out in front, with the little drift of the arms
+        if (loaded.kind == 'a') {  // AnimationUtils.animateZombieArms: out in front, with walk swing & idle drift
+            const float armSwing = pose.action > 0.01f ? (-1.2f * std::sin(pose.action * kPi)) : 0.0f;
             if (rightArm != nullptr) {
-                rightArm->rotation[0] = -kPi / 2.0f + std::sin(age * 0.067f) * 0.05f;
+                rightArm->rotation[0] = -kPi / 2.0f + std::sin(age * 0.067f) * 0.05f + std::cos(p + kPi) * 0.15f * s + armSwing;
                 rightArm->rotation[1] = -0.1f;
                 rightArm->rotation[2] = std::cos(age * 0.09f) * 0.05f + 0.05f;
             }
             if (leftArm != nullptr) {
-                leftArm->rotation[0] = -kPi / 2.0f - std::sin(age * 0.067f) * 0.05f;
+                leftArm->rotation[0] = -kPi / 2.0f - std::sin(age * 0.067f) * 0.05f + std::cos(p) * 0.15f * s + armSwing;
                 leftArm->rotation[1] = 0.1f;
                 leftArm->rotation[2] = -(std::cos(age * 0.09f) * 0.05f + 0.05f);
             }
@@ -629,7 +633,7 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
                 leftArm->rotation[2] -= std::cos(age * 0.09f) * 0.05f + 0.05f;
             }
         }
-        if (type == "skeleton" || type == "stray" || type == "bogged" || type == "wither_skeleton") {  // AbstractSkeletonModel.holdWeaponHigh / poseRightArm: a bow is held out in front
+        if (type == "skeleton" || type == "stray" || type == "bogged" || type == "wither_skeleton" || type == "frostbite") {  // AbstractSkeletonModel.holdWeaponHigh / poseRightArm: a bow is held out in front
             if (pose.mainHand == "bow") {
                 if (rightArm != nullptr) { rightArm->rotation[0] = -kPi / 2.0f + pose.headPitch * kDegrees; rightArm->rotation[1] = -0.1f + pose.headYaw * kDegrees; rightArm->rotation[2] = 0.0f; }
                 if (leftArm != nullptr) { leftArm->rotation[0] = -kPi / 2.0f + pose.headPitch * kDegrees; leftArm->rotation[1] = 0.4f + pose.headYaw * kDegrees; leftArm->rotation[2] = 0.0f; }
@@ -846,26 +850,31 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         gl::Disable(gl::BLEND);
     }
     if (loaded.eyesTexture && !vertices.empty()) {
-        // EyesLayer: additive fullbright pass with depth writes off and zero hurt/fog color tint.
+        // EyesLayer: true fullbright additive pass (vShade forced to 1.0), depth writes off, restore DepthFunc afterwards.
+        std::vector<Vertex> eyeVerts = vertices;
+        for (Vertex& v : eyeVerts) v.shade = 1.0f;
         gl::Enable(gl::BLEND);
         gl::BlendFuncSeparate(gl::ONE, gl::ONE, gl::ZERO, gl::ONE);
         gl::DepthFunc(gl::LEQUAL);
         gl::DepthMask(gl::FALSE_);
-        shader_.use();
-        gl::UniformMatrix4fv(uProj_, 1, 0, viewProj.m.data());
-        gl::Uniform3f(uLight_, 1.0f, 1.0f, 1.0f);
-        gl::Uniform1i(uSkin_, 0);
-        if (uFogColor_ >= 0) gl::Uniform3f(uFogColor_, 0.0f, 0.0f, 0.0f);
-        if (uFogRange_ >= 0) gl::Uniform2f(uFogRange_, fogRange[0], fogRange[1]);
-        if (uEnvFog_ >= 0) gl::Uniform2f(uEnvFog_, envFog[0], envFog[1]);
-        gl::Uniform1f(uHurt_, 0.0f);
-        gl::Uniform3f(uTint_, 1.0f, 1.0f, 1.0f);
-        loaded.eyesTexture->bind(0);
-        gl::BindVertexArray(vao_);
-        gl::BindBuffer(gl::ARRAY_BUFFER, vbo_);
-        gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(vertices.size() * sizeof(Vertex)), vertices.data(), gl::STREAM_DRAW);
-        gl::DrawArrays(gl::TRIANGLES, 0, static_cast<gl::GLsizei>(vertices.size()));
+        if (!drawThroughPack(pack_, eyeVerts, *loaded.eyesTexture, 1.0f, 1.0f, 1.0f, 1.0f, 15, 15, type.c_str())) {
+            shader_.use();
+            gl::UniformMatrix4fv(uProj_, 1, 0, viewProj.m.data());
+            gl::Uniform3f(uLight_, 1.0f, 1.0f, 1.0f);
+            gl::Uniform1i(uSkin_, 0);
+            if (uFogColor_ >= 0) gl::Uniform3f(uFogColor_, 0.0f, 0.0f, 0.0f);
+            if (uFogRange_ >= 0) gl::Uniform2f(uFogRange_, fogRange[0], fogRange[1]);
+            if (uEnvFog_ >= 0) gl::Uniform2f(uEnvFog_, envFog[0], envFog[1]);
+            gl::Uniform1f(uHurt_, 0.0f);
+            gl::Uniform3f(uTint_, 1.0f, 1.0f, 1.0f);
+            loaded.eyesTexture->bind(0);
+            gl::BindVertexArray(vao_);
+            gl::BindBuffer(gl::ARRAY_BUFFER, vbo_);
+            gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(eyeVerts.size() * sizeof(Vertex)), eyeVerts.data(), gl::STREAM_DRAW);
+            gl::DrawArrays(gl::TRIANGLES, 0, static_cast<gl::GLsizei>(eyeVerts.size()));
+        }
         gl::DepthMask(gl::TRUE_);
+        gl::DepthFunc(gl::LESS);
         gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
         gl::Disable(gl::BLEND);
     }

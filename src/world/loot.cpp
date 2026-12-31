@@ -592,6 +592,8 @@ std::vector<ItemStack> BlockLoot::drops(Block block, const ItemStack& tool, std:
 }
 
 // A table asked for by its path: the game's fishing table and the fish, junk and treasure tables it rolls.
+bool BlockLoot::hasTable(const std::string& path) const { return tableAt(path) != nullptr; }
+
 std::vector<ItemStack> BlockLoot::roll(const std::string& path, std::mt19937& random, float luck, bool openWater, const ItemStack& tool) const {
     std::vector<ItemStack> out;
     const json* doc = tableAt(path);

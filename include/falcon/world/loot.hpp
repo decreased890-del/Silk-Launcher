@@ -39,6 +39,7 @@ public:
     // (entity_properties: type_specific/fishing_hook, in_open_water): over open water the treasure entries are drawn at all. `tool` is the
     // rod: its luck of the sea and lure are read by the table's own conditions.
     [[nodiscard]] std::vector<ItemStack> roll(const std::string& path, std::mt19937& random, float luck = 0.0f, bool openWater = false, const ItemStack& tool = ItemStack()) const;
+    [[nodiscard]] bool hasTable(const std::string& path) const;
 
 private:
     struct Context;

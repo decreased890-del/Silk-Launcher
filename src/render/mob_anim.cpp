@@ -60,13 +60,6 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
                 part->rotation[0] = part->rotation[0] * (1.0f - t) - 1.5707964f * t;
             }
         }
-    } else if (type == "creeper") {  // CreeperModel.setupAnim: diagonal leg walk cycle
-        const float p = pose.walkPosition * 0.6662f, s = pose.walkSpeed;
-        const float a = std::cos(p) * 1.4f * s, b = std::cos(p + 3.1415927f) * 1.4f * s;
-        if (EntityPart* leg = model.find("right_hind_leg")) leg->rotation[0] = a;
-        if (EntityPart* leg = model.find("left_hind_leg")) leg->rotation[0] = b;
-        if (EntityPart* leg = model.find("right_front_leg")) leg->rotation[0] = b;
-        if (EntityPart* leg = model.find("left_front_leg")) leg->rotation[0] = a;
     } else if (type == "chicken") {  // ChickenModel.setupAnim: strutting legs and fluttering wings
         const float p = pose.walkPosition * 0.6662f, s = pose.walkSpeed;
         if (EntityPart* leg = model.find("right_leg")) leg->rotation[0] = std::cos(p) * 1.4f * s;
@@ -92,10 +85,28 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
         turn("left_tendril", 0, std::sin(age * 0.35f) * 0.25f);
         turn("right_tendril", 0, -std::sin(age * 0.35f) * 0.25f);
     } else if (type == "villager" || type == "wandering_trader" || type == "witch" || type == "pillager" || type == "vindicator" || type == "evoker" || type == "illusioner") {
-        // VillagerModel / IllagerModel.setupAnim: brisk stride on both legs.
+        // VillagerModel / IllagerModel.setupAnim: vanilla full-amplitude leg stride + illager attack/spell/crossbow poses.
         const float p = pose.walkPosition * 0.6662f, s = pose.walkSpeed;
-        if (EntityPart* leg = model.find("right_leg")) leg->rotation[0] = std::cos(p) * 1.4f * s * 0.5f;
-        if (EntityPart* leg = model.find("left_leg")) leg->rotation[0] = std::cos(p + 3.1415927f) * 1.4f * s * 0.5f;
+        if (EntityPart* leg = model.find("right_leg")) leg->rotation[0] = std::cos(p) * 1.4f * s;
+        if (EntityPart* leg = model.find("left_leg")) leg->rotation[0] = std::cos(p + 3.1415927f) * 1.4f * s;
+        if (type == "vindicator" && pose.action > 0.01f) {
+            const float slam = -1.8f + 1.2f * std::sin(pose.action * 3.1415927f);
+            if (EntityPart* ra = model.find("right_arm")) ra->rotation[0] = slam;
+        } else if ((type == "evoker" || type == "illusioner") && pose.action > 0.01f) {
+            if (EntityPart* ra = model.find("right_arm")) { ra->rotation[2] = 2.3561945f; ra->rotation[0] = -0.3f * std::sin(age * 0.6662f); }
+            if (EntityPart* la = model.find("left_arm"))  { la->rotation[2] = -2.3561945f; la->rotation[0] = -0.3f * std::sin(age * 0.6662f); }
+        } else if (type == "pillager") {
+            if (EntityPart* ra = model.find("right_arm")) { ra->rotation[0] = -0.9f + pose.headPitch * 0.0174533f; ra->rotation[1] = -0.3f + pose.headYaw * 0.0174533f; }
+            if (EntityPart* la = model.find("left_arm"))  { la->rotation[0] = -0.9f + pose.headPitch * 0.0174533f; la->rotation[1] = 0.6f + pose.headYaw * 0.0174533f; }
+        }
+    } else if (type == "horse" || type == "donkey" || type == "mule" || type == "skeleton_horse" || type == "zombie_horse" || type == "llama" || type == "trader_llama") {
+        // Gentle tail swish & head nod during movement.
+        const float s = pose.walkSpeed;
+        turn("tail", 0, 0.25f * s + std::sin(age * 0.08f) * 0.08f);
+        turn("tail", 2, std::sin(age * 0.06f) * 0.1f);
+        if (EntityPart* headParts = model.find("head_parts")) {
+            headParts->rotation[0] += std::sin(pose.walkPosition * 0.6662f) * 0.12f * s;
+        }
     } else if (type == "wolf" || type == "fox" || type == "cat" || type == "ocelot") {
         // Tail wag while walking and gentle idle sway.
         const float p = pose.walkPosition * 0.6662f, s = pose.walkSpeed;
@@ -106,12 +117,13 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
         if (EntityPart* w = model.find("right_wing")) w->rotation[2] = flap;
         if (EntityPart* w = model.find("left_wing")) w->rotation[2] = -flap;
         if (EntityPart* b = model.find("bone")) b->offset[1] += std::cos(age * 0.18f) * 0.9f;
-    } else if (type == "bat") {  // BatModel: fast flapping wings
+    } else if (type == "bat") {  // BatModel: fast flapping wings while flying
         const float flap = std::cos(age * 1.3f) * 3.1415927f * 0.25f;
         if (EntityPart* w = model.find("right_wing")) w->rotation[1] = flap;
         if (EntityPart* w = model.find("left_wing")) w->rotation[1] = -flap;
         if (EntityPart* w = model.find("right_wing_tip")) w->rotation[1] = flap * 0.5f;
         if (EntityPart* w = model.find("left_wing_tip")) w->rotation[1] = -flap * 0.5f;
+        if (EntityPart* b = model.find("body")) b->offset[1] += std::sin(age * 0.2f) * 0.5f;
     } else if (type == "phantom") {  // PhantomModel.setupAnim: sweeping nocturnal wing beats & tail undulation
         const float f = age * 0.28f;
         const float wing = std::cos(f) * 0.28f;

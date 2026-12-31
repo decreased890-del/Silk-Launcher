@@ -168,13 +168,19 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
         playWorldSound("entity.allay.item_given", SoundSource::Neutral, 1.0f, 1.0f, &at);
         return true;
     }
-    const AnimalFoods* foods = animalFoods_.get();
-    if (foods == nullptr) return false;
+    // Mount/saddle/inventory interactions do NOT depend on animalFoods_ loading.
     const std::string species = mob->species->id;
-    const AnimalRule* rule = animalRule(species);
     const bool empty = held.isEmpty();
     const std::string itemName = empty ? std::string() : held.type().name;
     const std::array<double, 3> where = {mob->x, mob->y + static_cast<double>(mob->height) * 0.5, mob->z};
+    if (isHorseKind(species) && mob->tamed && !mob->baby() && player_.sneaking) {
+        openHorseInventory(mobId);
+        return true;
+    }
+    if (saddleMob(mobId, offhand)) return true;
+    const AnimalFoods* foods = animalFoods_.get();
+    if (foods == nullptr) return interactMount(mobId, offhand);
+    const AnimalRule* rule = animalRule(species);
     // Bucketable.bucketPlayer through AbstractFish.mobInteract: a water bucket on a fish has the fish in it, and the bucket of that fish is left
     // in the hand. A fish has nothing else to say to anything.
     if (itemName == "water_bucket" && !fishBucketItem(species).empty() && bucketFish(mobId, offhand)) return true;
@@ -231,11 +237,6 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
     // Cow.mobInteract's bucket is the bucket's own: left to useBucket, which fills one with milk.
     if ((species == "cow" || species == "mooshroom") && itemName == "bucket") return false;
 
-    // AbstractHorse.mobInteract: sneaking at a tamed, grown one opens its window, whatever is in the hand.
-    if (isHorseKind(species) && mob->tamed && !mob->baby() && player_.sneaking) {
-        openHorseInventory(mobId);
-        return true;
-    }
     // Animal.mobInteract: the food of the species. A grown animal falls in love (and goes looking for a partner); a baby grows a tenth of the way it
     // had left to grow. One that is in its cooldown, or already in love, takes nothing and does not use the food. A hurt wolf is healed two points a
     // piece by the meat it is fed, in love or not (Wolf.mobInteract).

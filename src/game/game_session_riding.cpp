@@ -22,7 +22,9 @@ constexpr double kRiderAttachment = 0.6;  // Player.DEFAULT_VEHICLE_ATTACHMENT: 
 double seatHeight(std::string_view species) {
     if (species == "donkey") return 1.1125;
     if (species == "mule") return 1.2125;
-    if (species == "llama") return 1.37;
+    if (species == "llama" || species == "trader_llama") return 1.37;
+    if (species == "camel") return 2.375;
+    if (species == "skeleton_horse" || species == "zombie_horse") return 1.31875;
     if (species == "pig") return 0.86875;
     if (species == "strider") return 1.7;
     return 1.44375;
@@ -51,12 +53,8 @@ bool GameSession::interactMount(int mobId, bool offhand) {
         return true;
     }
     if (saddleMob(mobId, offhand)) return true;
-    if (!held.isEmpty() && !mob->tamed) {  // AbstractHorse.makeMad: an untamed one will not have things held at it
-        const std::array<double, 3> where = {mob->x, mob->y + 1.0, mob->z};
-        playWorldSound(std::string("entity.") + mob->species->id + ".angry", SoundSource::Neutral, 1.0f, 1.0f, &where);
-        return true;
-    }
     if (player_.sneaking) return false;
+    (void)held;
     boardMob(mobId);
     return true;
 }

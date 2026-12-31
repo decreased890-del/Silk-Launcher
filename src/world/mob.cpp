@@ -2411,14 +2411,14 @@ void Mobs::tickVillager(Mob& m, const MobTick& in) {
     tickVillagerLove(m, in);
     VillagerTrader& trader = *m.trader;
     const Level& level = *in.level;
-    const bool check = m.age % 20 == 0;
+    const bool check = (m.age % 20 == 0) || m.age <= 2;
 
-    if (check && trader.profession.empty() && in.trades != nullptr) {
+    if (check && trader.profession.empty()) {
         const int bx = fl(m.x), by = fl(m.y), bz = fl(m.z);
         std::array<int, 3> best{-1, -1, -1};
         std::string profession;
         int bestDistance = std::numeric_limits<int>::max();
-        for (int dy = -4; dy <= 3; ++dy) {
+        for (int dy = -4; dy <= 4; ++dy) {
             for (int dz = -16; dz <= 16; ++dz) {
                 for (int dx = -16; dx <= 16; ++dx) {
                     const int distance = dx * dx + dz * dz;
@@ -2435,15 +2435,20 @@ void Mobs::tickVillager(Mob& m, const MobTick& in) {
                 }
             }
         }
-        if (best[0] >= 0 && !profession.empty()) {  // a free job site: it takes the profession the block gives, and becomes a novice
+        if (best[0] >= 0 && !profession.empty()) {  // a free job site: claim it immediately even if trades JSON is still loading
             trader.workstation = best;
             trader.profession = profession;
             trader.level = 1;
             trader.xp = 0;
             trader.offers.clear();
-            addTrades(m, 1, in);
+            if (in.trades != nullptr) addTrades(m, 1, in);
             falcon::log::line("villager #%d took the job of %s at %d %d %d\n", m.id, profession.c_str(), best[0], best[1], best[2]);
         }
+    }
+
+    // Populate offers once trade data finishes loading (or if a villager took a job before tradeData_ was ready).
+    if (!trader.profession.empty() && trader.offers.empty() && in.trades != nullptr) {
+        for (int lvl = 1; lvl <= std::max(1, trader.level); ++lvl) addTrades(m, lvl, in);
     }
 
     if (check && !trader.profession.empty() && trader.workstation[0] >= 0) {  // the job site is still there, and still the same job

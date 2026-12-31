@@ -835,12 +835,9 @@ void Structures::decorateImpl(Chunk& chunk, int chunkX, int chunkZ, bool lod) co
                     Placer at{*this, chunk, chunkX, chunkZ, ox, oy, oz, {}, mix64(static_cast<std::uint64_t>(seed_) ^ (static_cast<std::uint64_t>(static_cast<std::uint32_t>(ox)) << 32) ^
                                                                                 static_cast<std::uint64_t>(static_cast<std::uint32_t>(oz)))};
                     kind.build(*this, kind, at);
-                    if (!at.edits.empty()) {
-                        at.apply();
-                        if (std::getenv("FALCON_STRUCTURE_LOG") != nullptr) falcon::log::line("[structure] %s at %d %d %d\n", kind.name.c_str(), ox, oy, oz);
-                    }
-                    // Returning true once the structure is selected prevents multi-structure sets from double-spawning
-                    // a second structure on adjacent chunks that fall outside the first structure's edit footprint.
+                    if (at.edits.empty()) return false;
+                    at.apply();
+                    if (std::getenv("FALCON_STRUCTURE_LOG") != nullptr) falcon::log::line("[structure] %s at %d %d %d\n", kind.name.c_str(), ox, oy, oz);
                     return true;
                 };
                 if (group.kinds.size() == 1) {

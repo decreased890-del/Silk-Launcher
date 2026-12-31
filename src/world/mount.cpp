@@ -50,15 +50,24 @@ void striderFloat(const Level& level, Mob& m) {
     }
 }
 
-bool isHorseKind(std::string_view species) { return species == "horse" || species == "donkey" || species == "mule" || species == "llama"; }
-
-bool takesSaddle(std::string_view species) { return species == "horse" || species == "donkey" || species == "mule" || species == "pig" || species == "strider"; }
-
-bool canSaddle(const Mob& m) {
-    return m.species != nullptr && takesSaddle(m.species->id) && !m.mount.saddled && !m.baby() && !m.dead() && (!isHorseKind(m.species->id) || m.tamed);
+bool isHorseKind(std::string_view species) {
+    return species == "horse" || species == "donkey" || species == "mule" || species == "llama" ||
+           species == "trader_llama" || species == "skeleton_horse" || species == "zombie_horse" || species == "camel";
 }
 
-bool takesChest(std::string_view species) { return species == "donkey" || species == "mule" || species == "llama"; }
+bool takesSaddle(std::string_view species) {
+    return species == "horse" || species == "donkey" || species == "mule" || species == "skeleton_horse" ||
+           species == "zombie_horse" || species == "camel" || species == "pig" || species == "strider";
+}
+
+bool canSaddle(const Mob& m) {
+    if (m.species == nullptr || !takesSaddle(m.species->id) || m.mount.saddled || m.baby() || m.dead()) return false;
+    const std::string_view id = m.species->id;
+    if (id == "camel" || !isHorseKind(id)) return true;
+    return m.tamed;
+}
+
+bool takesChest(std::string_view species) { return species == "donkey" || species == "mule" || species == "llama" || species == "trader_llama"; }
 
 int mountColumns(const Mob& m) {
     if (!m.mount.chested) return 0;

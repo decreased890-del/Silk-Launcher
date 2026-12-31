@@ -6,7 +6,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <tuple>
 
@@ -119,12 +121,30 @@ bool Structures::villageFromTemplates(Placer& at, const std::string& variant) co
     const worldgen::JigsawResult placed = worldgen::assembleJigsaw(*spec, root_.string(), registry_, static_cast<std::uint64_t>(seed_) ^ std::uint64_t{0x5EED},
                                                                   at.ox, ground + 1, at.oz);
     if (!placed.started || placed.blocks.empty()) return false;
-    falcon::log::line("structure: %s from the game's templates: %d pieces, %zu blocks, %d connectors unfilled\n", variant.c_str(), placed.pieces,
-                      placed.blocks.size(), placed.connectorsLeft);
+    {
+        static std::mutex logMutex;
+        static std::set<std::tuple<std::string, int, int>> logged;
+        std::lock_guard<std::mutex> lock(logMutex);
+        if (logged.emplace(variant, at.ox, at.oz).second) {
+            falcon::log::line("structure: %s from the game's templates: %d pieces, %zu blocks, %d connectors unfilled\n", variant.c_str(), placed.pieces,
+                              placed.blocks.size(), placed.connectorsLeft);
+        }
+    }
+    int bx0 = placed.blocks.front().x, by0 = placed.blocks.front().y, bz0 = placed.blocks.front().z;
+    int bx1 = bx0, by1 = by0, bz1 = bz0;
     for (const worldgen::PlacedStructureBlock& block : placed.blocks) {
+        bx0 = std::min(bx0, block.x); by0 = std::min(by0, block.y); bz0 = std::min(bz0, block.z);
+        bx1 = std::max(bx1, block.x); by1 = std::max(by1, block.y); bz1 = std::max(bz1, block.z);
         if (block.state == Block::Air) at.clear(block.x - at.ox, block.y, block.z - at.oz);
         else at.put(block.x - at.ox, block.y, block.z - at.oz, block.state);
     }
+    for (const worldgen::PlacedBlockEntity& be : placed.blockEntities) {
+        at.blockEntity(be.x - at.ox, be.y, be.z - at.oz, be.id, be.nbt);
+    }
+    for (const worldgen::PlacedEntity& ent : placed.entities) {
+        at.entity(ent.id, ent.x, ent.y, ent.z, ent.yaw, ent.nbt);
+    }
+    at.structureBox(variant, bx0, by0, bz0, bx1, by1, bz1, false);
     return true;
 }
 

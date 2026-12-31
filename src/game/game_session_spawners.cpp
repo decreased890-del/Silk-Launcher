@@ -504,8 +504,19 @@ void GameSession::unpackContainerLoot(int x, int y, int z, BlockStorage& storage
             else if (prismarine) chosenTable = "chests/underwater_ruin_big";
         }
     }
+    if (chosenTable.empty()) {
+        storage.looted = true;
+        return;
+    }
+    if (!loot_->hasTable(chosenTable)) {
+        static bool warnedMissing = false;
+        if (!warnedMissing) {
+            warnedMissing = true;
+            falcon::log::line("loot: missing loot table '%s' (leaving chest unlooted until data files are available)\n", chosenTable.c_str());
+        }
+        return;
+    }
     storage.looted = true;
-    if (chosenTable.empty()) return;
     loot_->setEnchantments(enchantments());
     const std::uint64_t seedVal = exactSeed != 0 ? static_cast<std::uint64_t>(exactSeed) : (static_cast<std::uint64_t>(info_.seed) ^ hashPos(x, y, z));
     std::mt19937 gen(static_cast<std::mt19937::result_type>(seedVal));

@@ -211,14 +211,20 @@ std::string rewriteUnsizedArrayConstructors(const std::string& text) {
             i = stop;
             continue;
         }
-        // Look for `[](` preceded by an identifier (type name)
-        if (i + 2 < n && text[i] == '[' && text[i + 1] == ']' && text[i + 2] == '(' &&
+        // Look for `[](` (allowing optional whitespace between `]` and `(`) preceded by an identifier (type name)
+        std::size_t parenAt = std::string::npos;
+        if (i + 2 < n && text[i] == '[' && text[i + 1] == ']' &&
             !out.empty() && (std::isalnum(static_cast<unsigned char>(out.back())) || out.back() == '_')) {
+            std::size_t ws = i + 2;
+            while (ws < n && (text[ws] == ' ' || text[ws] == '\t' || text[ws] == '\r' || text[ws] == '\n')) ++ws;
+            if (ws < n && text[ws] == '(') parenAt = ws;
+        }
+        if (parenAt != std::string::npos) {
             // Count top-level comma-separated elements inside `(...)`
             int depth = 1;
             int count = 0;
             bool hasContent = false;
-            std::size_t j = i + 3;
+            std::size_t j = parenAt + 1;
             while (j < n && depth > 0) {
                 if (j + 1 < n && text[j] == '/' && text[j + 1] == '/') {
                     while (j < n && text[j] != '\n') ++j;
@@ -246,7 +252,7 @@ std::string rewriteUnsizedArrayConstructors(const std::string& text) {
                 out += '[';
                 out += std::to_string(count + 1);
                 out += "](";
-                i += 3;
+                i = parenAt + 1;
                 continue;
             }
         }
@@ -479,8 +485,10 @@ std::string hoistNonConstGlobalInitializers(const std::string& text) {
         }
 
         // Top-level declaration or function definition: scan to `;` or `{` at depth 0.
+        // Track braceDepth after `=` so array brace-initializers (`const T a[] = { ... };`) scan to `;`.
         const std::size_t start = i;
-        int parenDepth = 0, bracketDepth = 0;
+        int parenDepth = 0, bracketDepth = 0, braceDepth = 0;
+        bool seenEq = false;
         std::size_t pos = i;
         char term = '\0';
         while (pos < n) {
@@ -502,7 +510,10 @@ std::string hoistNonConstGlobalInitializers(const std::string& text) {
             else if (ch == ')' && parenDepth > 0) --parenDepth;
             else if (ch == '[') ++bracketDepth;
             else if (ch == ']' && bracketDepth > 0) --bracketDepth;
-            else if (parenDepth == 0 && bracketDepth == 0 && (ch == ';' || ch == '{')) {
+            else if (ch == '=' && parenDepth == 0 && bracketDepth == 0 && braceDepth == 0) seenEq = true;
+            else if (seenEq && ch == '{') ++braceDepth;
+            else if (seenEq && ch == '}' && braceDepth > 0) --braceDepth;
+            else if (parenDepth == 0 && bracketDepth == 0 && braceDepth == 0 && (ch == ';' || ch == '{')) {
                 term = ch;
                 break;
             }
@@ -737,10 +748,40 @@ std::string hoistNonConstGlobalInitializers(const std::string& text) {
                                 }
                                 if (pd == 0 && k == et.size() && !elems.empty()) splitArray = true;
                             }
+                        } else if (isOneDim && et.size() >= 3 && et[0].kind == GlslToken::Punct && et[0].text == "{") {
+                            std::size_t k = 1;
+                            std::size_t eStart = et[0].end;
+                            int bd = 1;
+                            while (k < et.size() && bd > 0) {
+                                if (et[k].kind == GlslToken::Punct) {
+                                    if (et[k].text == "(" || et[k].text == "[" || et[k].text == "{") ++bd;
+                                    else if (et[k].text == ")" || et[k].text == "]" || et[k].text == "}") {
+                                        --bd;
+                                        if (bd == 0) {
+                                            const std::string item = trimGlsl(decl.initExpr.substr(eStart, et[k].start - eStart));
+                                            if (!item.empty()) elems.push_back(item);
+                                            ++k;
+                                            break;
+                                        }
+                                    } else if (bd == 1 && et[k].text == ",") {
+                                        const std::string item = trimGlsl(decl.initExpr.substr(eStart, et[k].start - eStart));
+                                        if (!item.empty()) elems.push_back(item);
+                                        eStart = et[k].end;
+                                    }
+                                }
+                                ++k;
+                            }
+                            if (bd == 0 && k == et.size() && !elems.empty()) {
+                                ctorSize = "[" + std::to_string(elems.size()) + "]";
+                                splitArray = true;
+                            }
                         }
                     }
+                    std::string outTypeArray = typeArray;
                     if (suffix == "[]" && !ctorSize.empty()) suffix = ctorSize;
-                    out += qualsNoConst + typeName + typeArray + " " + decl.name + suffix + ";\n";
+                    else if (outTypeArray == "[]" && !ctorSize.empty()) outTypeArray = ctorSize;
+                    // Also handle trailing comma inside `T[N](...,)` or `T[]` declared without space before `name`
+                    out += qualsNoConst + typeName + outTypeArray + " " + decl.name + suffix + ";\n";
                     if (splitArray) {
                         for (std::size_t idx = 0; idx < elems.size(); ++idx) {
                             mainInits += "    " + decl.name + "[" + std::to_string(idx) + "] = " + elems[idx] + ";\n";
