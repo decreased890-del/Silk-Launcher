@@ -68,6 +68,7 @@ void testSyntheticGraphs() {
         R"({"type":"minecraft:constant","argument":2.5})",                                                                                                      // 25
         bin("min", Y, "3.0"), bin("max", "3.0", Y),                                                                                                             // 26, 27
         R"({"type":"minecraft:interpolated","cell_size_xz":4,"cell_size_y":8,"input":)" + bin("add", bin("add", X, bin("mul", Z, "3.0")), bin("mul", Y, "2.0")) + "}",  // 28  x + 3z + 2y
+        R"({"type":"minecraft:beardifier"})",                                                                                                                  // 29
     };
     Synth s;
     if (!buildSynth(defs, s)) {
@@ -168,6 +169,8 @@ void testSyntheticGraphs() {
         }
         checkInt("interpolated volume (linear input) bad values in box " + std::to_string(b.sx) + "x" + std::to_string(b.sy) + "x" + std::to_string(b.sz), bad, 0);
     }
+    // The structures' beardifier depends on the position: with no axes a volume would hold one value of it for a whole chunk.
+    checkInt("the beardifier varies with x, y and z", static_cast<int>(s.fns[29].axes()), 7);
     // a corner-aligned volume with the cell step: the input is sampled as it is (no interpolation)
     {
         DensityVolume v;
