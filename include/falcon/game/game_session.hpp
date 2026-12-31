@@ -1860,6 +1860,7 @@ private:
     SimpleContainer tradeSlots_{3};               // MerchantMenu's tradeContainer: the two costs and the result the window shows
     std::mt19937 tradeRandom_{std::random_device{}()};  // the offers a villager draws when it levels up
     double placeCooldown_ = 0.0;
+    double missCooldown_ = 0.0;
     double fps_ = 0.0;
     double renderLogAge_ = 0.0;  // seconds since the log last said how the world draws (every ten while a world is open)
     double frameMillis_ = 0.0;

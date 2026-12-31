@@ -22,6 +22,7 @@ inline constexpr double kRepeatDelay = 0.25;  // holding break or place repeats 
 // Minecraft.startUseItem sets rightClickDelay to 4 ticks, so a use repeats every 4 ticks and not every 5: it is this, kRepeatDelay is the
 // break's (MultiPlayerGameMode.continueDestroyBlock's destroyDelay of 5). Every `placeCooldown_` that follows a use takes this one.
 inline constexpr double kPlaceDelay = 0.2;   // 4 ticks
+inline constexpr double kMissTime = 0.5;     // 10 ticks (Minecraft.startAttack MISS branch)
 inline constexpr int kLoadRadius = 4;         // chunks around the spawn that must be ready before play starts
 inline constexpr double kLoadTimeoutSeconds = 30.0;  // the game's client wait timeout (LevelLoadTracker.CLIENT_WAIT_TIMEOUT_MS)
 inline constexpr double kRemoteLoadTimeoutSeconds = 10.0;  // a server that sends no chunk for this long is not going to (its loading never waits for a world)
