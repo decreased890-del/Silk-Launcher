@@ -648,6 +648,7 @@ void Assembler::tryPlacingChildren(std::size_t pieceIndex, const std::shared_ptr
             if (!local) {
                 local = std::make_shared<Space>();
                 local->allowed = parent.box;
+                if (spec_.expansionHack) local->allowed.y1 = space->allowed.y1;
             }
             free = local;
         }

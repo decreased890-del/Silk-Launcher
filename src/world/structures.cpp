@@ -588,6 +588,19 @@ float Structures::Placer::nextFloat() {
     return static_cast<float>((rng >> 40) & 0xFFFFFFu) / static_cast<float>(0x1000000);
 }
 
+bool Structures::jigsawChunkCanMatch(const Kind& kind, int sx, int sz) const {
+    if (!kind.hasJigsaw) return false;
+    if (kind.jigsaw.projectStartToHeightmap.empty()) return true;
+    const int bx = sx * 16, bz = sz * 16;
+    const int samples[6][2] = {{bx + 8, bz + 8}, {bx, bz}, {bx + 12, bz}, {bx - 12, bz}, {bx, bz + 12}, {bx, bz - 12}};
+    for (const auto& pt : samples) {
+        const int py = generator_.surfaceHeightAt(pt[0], pt[1]);
+        const auto id = generator_.biomeAt(pt[0], py, pt[1]);
+        if (id < kind.allowed.size() && kind.allowed[id]) return true;
+    }
+    return false;
+}
+
 // One of the game's jigsaw structures (JigsawPlacement): the assembled layout is kept by worldgen, so the chunks that
 // cover the same structure lay it out once. Only the blocks of this chunk are written (Placer::put drops the rest).
 bool Structures::dataJigsaw(Placer& at, const std::string& name) const {
@@ -598,10 +611,12 @@ bool Structures::dataJigsaw(Placer& at, const std::string& name) const {
         }
     }
     if (found == nullptr || !found->hasJigsaw) return false;
+    const int sx = at.ox >> 4, sz = at.oz >> 4;
+    if (!jigsawChunkCanMatch(*found, sx, sz)) return false;
     // (the world is not read while the pieces are placed, so protected_blocks keeps nothing: an underground structure's
     // chunk holds none of the blocks that processor protects -- see assembleJigsawAt)
     const std::shared_ptr<const worldgen::JigsawPlacement> layout =
-        worldgen::assembleJigsawAt(found->jigsaw, root_.string(), registry_, nullptr, seed_, at.ox >> 4, at.oz >> 4);
+        worldgen::assembleJigsawAt(found->jigsaw, root_.string(), registry_, nullptr, seed_, sx, sz);
     if (!layout || !layout->started || layout->blocks.empty()) return false;
     // Where the structure may stand is asked at its own generation point (Structure.GenerationContext.isValidBiome): the
     // middle of the start piece, at the start height - deep down for these, not the ground above it.
@@ -631,7 +646,7 @@ bool Structures::dataJigsaw(Placer& at, const std::string& name) const {
     }
     if (std::getenv("FALCON_STRUCTURE_LOG") != nullptr) {
         falcon::log::line("[structure] %s layout: %zu pieces, %zu blocks, %zu junctions (start chunk %d %d)\n", name.c_str(), layout->pieces.size(),
-                          layout->blocks.size(), layout->junctions.size(), at.ox >> 4, at.oz >> 4);
+                          layout->blocks.size(), layout->junctions.size(), sx, sz);
     }
     return !layout->blocks.empty();
 }
@@ -642,13 +657,29 @@ std::shared_ptr<const worldgen::Beardifier> Structures::beardFor(int chunkX, int
     std::vector<worldgen::BeardPiece> pieces;
     std::vector<worldgen::BeardJunction> junctions;
     const int chunkMinX = chunkX * 16, chunkMinZ = chunkZ * 16;
-    for (const Group& group : groups_) {
-        const Kind* jigsawKind = nullptr;
-        for (const Kind& kind : group.kinds) {
-            if (kind.anchor == Anchor::Jigsaw && kind.hasJigsaw) jigsawKind = &kind;
+    // StructurePiece.isCloseToChunk(chunkPos, 12): a piece that keeps 12 blocks off the chunk does not reach it.
+    const auto close = [&](int x0, int z0, int x1, int z1) {
+        return x1 >= chunkMinX - 12 && x0 <= chunkMinX + 15 + 12 && z1 >= chunkMinZ - 12 && z0 <= chunkMinZ + 15 + 12;
+    };
+    const auto emitBeard = [&](const Kind& kind, const worldgen::JigsawPlacement& layout) {
+        for (const worldgen::PlacedPiece& piece : layout.pieces) {
+            if (!piece.rigid || !close(piece.x0, piece.z0, piece.x1, piece.z1)) continue;
+            pieces.push_back(worldgen::BeardPiece{piece.x0, piece.y0, piece.z0, piece.x1, piece.y1, piece.z1, kind.jigsaw.terrainAdjustment, piece.groundDelta});
         }
-        if (jigsawKind == nullptr) continue;
-        const int margin = std::max(1, jigsawKind->radius / 16 + 1);
+        for (const worldgen::PlacedJunction& junction : layout.junctions) {
+            // (the game keeps a junction only when it is within 12 blocks of the chunk, exclusive)
+            if (junction.x <= chunkMinX - 12 || junction.z <= chunkMinZ - 12 || junction.x > chunkMinX + 27 || junction.z > chunkMinZ + 27) continue;
+            junctions.push_back(worldgen::BeardJunction{junction.x, junction.y, junction.z});
+        }
+    };
+    for (const Group& group : groups_) {
+        bool hasAnyJigsaw = false;
+        int margin = 1;
+        for (const Kind& kind : group.kinds) {
+            margin = std::max(margin, kind.radius / 16 + 1);
+            if (kind.anchor == Anchor::Jigsaw && kind.hasJigsaw) hasAnyJigsaw = true;
+        }
+        if (!hasAnyJigsaw) continue;
         const int spacing = group.placement.spacing;
         for (int cellX = floorDiv(chunkX - margin, spacing); cellX <= floorDiv(chunkX + margin, spacing); ++cellX) {
             for (int cellZ = floorDiv(chunkZ - margin, spacing); cellZ <= floorDiv(chunkZ + margin, spacing); ++cellZ) {
@@ -656,24 +687,42 @@ std::shared_ptr<const worldgen::Beardifier> Structures::beardFor(int chunkX, int
                 const int sx = place[0], sz = place[1];
                 if (std::abs(sx - chunkX) > margin || std::abs(sz - chunkZ) > margin) continue;
                 if (!worldgen::structureRolls(group.placement, seed_, sx, sz)) continue;
-                const std::shared_ptr<const worldgen::JigsawPlacement> layout = worldgen::assembleJigsawAt(jigsawKind->jigsaw, root_.string(), registry_, nullptr, seed_, sx, sz);
-                if (!layout || !layout->started) continue;
-                {
+                const auto tryBeardKind = [&](const Kind& kind) -> bool {
+                    if (kind.anchor != Anchor::Jigsaw) {
+                        const int ox = sx * 16 + 8, oz = sz * 16 + 8;
+                        const auto id = generator_.biomeAt(ox, generator_.surfaceHeightAt(ox, oz), oz);
+                        return id < kind.allowed.size() && kind.allowed[id];
+                    }
+                    if (!jigsawChunkCanMatch(kind, sx, sz)) return false;
+                    const std::shared_ptr<const worldgen::JigsawPlacement> layout =
+                        worldgen::assembleJigsawAt(kind.jigsaw, root_.string(), registry_, nullptr, seed_, sx, sz);
+                    if (!layout || !layout->started || layout->blocks.empty()) return false;
                     const auto id = generator_.biomeAt(layout->stubX, layout->stubY, layout->stubZ);
-                    if (id >= jigsawKind->allowed.size() || !jigsawKind->allowed[id]) continue;
-                }
-                // StructurePiece.isCloseToChunk(chunkPos, 12): a piece that keeps 12 blocks off the chunk does not reach it.
-                const auto close = [&](int x0, int z0, int x1, int z1) {
-                    return x1 >= chunkMinX - 12 && x0 <= chunkMinX + 15 + 12 && z1 >= chunkMinZ - 12 && z0 <= chunkMinZ + 15 + 12;
+                    if (id >= kind.allowed.size() || !kind.allowed[id]) return false;
+                    emitBeard(kind, *layout);
+                    return true;
                 };
-                for (const worldgen::PlacedPiece& piece : layout->pieces) {
-                    if (!piece.rigid || !close(piece.x0, piece.z0, piece.x1, piece.z1)) continue;
-                    pieces.push_back(worldgen::BeardPiece{piece.x0, piece.y0, piece.z0, piece.x1, piece.y1, piece.z1, jigsawKind->jigsaw.terrainAdjustment, piece.groundDelta});
+                if (group.kinds.size() == 1) {
+                    (void)tryBeardKind(group.kinds.front());
+                    continue;
                 }
-                for (const worldgen::PlacedJunction& junction : layout->junctions) {
-                    // (the game keeps a junction only when it is within 12 blocks of the chunk, exclusive)
-                    if (junction.x <= chunkMinX - 12 || junction.z <= chunkMinZ - 12 || junction.x > chunkMinX + 27 || junction.z > chunkMinZ + 27) continue;
-                    junctions.push_back(worldgen::BeardJunction{junction.x, junction.y, junction.z});
+                std::vector<std::size_t> candidates(group.kinds.size());
+                for (std::size_t i = 0; i < candidates.size(); ++i) candidates[i] = i;
+                worldgen::JavaRandom pick;
+                pick.setLargeFeatureSeed(seed_, sx, sz);
+                while (!candidates.empty()) {
+                    int total = 0;
+                    for (const std::size_t index : candidates) total += std::max(1, group.kinds[index].weight);
+                    int roll = pick.nextInt(total);
+                    std::size_t pos = 0;
+                    for (; pos < candidates.size(); ++pos) {
+                        roll -= std::max(1, group.kinds[candidates[pos]].weight);
+                        if (roll < 0) break;
+                    }
+                    if (pos >= candidates.size()) pos = candidates.size() - 1;
+                    const Kind& kind = group.kinds[candidates[pos]];
+                    candidates.erase(candidates.begin() + static_cast<std::ptrdiff_t>(pos));
+                    if (tryBeardKind(kind)) break;
                 }
             }
         }
@@ -700,11 +749,18 @@ bool Structures::nearestStructure(std::string_view name, int blockX, int blockZ,
         if (kind.anchor == Anchor::Underground) return false;
         const int ox = sx * 16 + 8, oz = sz * 16 + 8;
         int oy = 0;
+        if (kind.anchor == Anchor::Jigsaw) {
+            if (!jigsawChunkCanMatch(kind, sx, sz)) return false;
+            const auto layout = worldgen::assembleJigsawAt(kind.jigsaw, root_.string(), registry_, nullptr, seed_, sx, sz);
+            if (!layout || !layout->started || layout->blocks.empty()) return false;
+            const auto id = generator_.biomeAt(layout->stubX, layout->stubY, layout->stubZ);
+            return id < kind.allowed.size() && kind.allowed[id];
+        }
         if (kind.anchor == Anchor::Nether) oy = 64;
         else if (kind.anchor == Anchor::EndIsland) {
             oy = generator_.surfaceHeightAt(ox, oz);
             if (oy < 40) return false;
-        } else if (kind.anchor == Anchor::Jigsaw || kind.anchor == Anchor::NetherFossil || kind.anchor == Anchor::Portal) {
+        } else if (kind.anchor == Anchor::NetherFossil || kind.anchor == Anchor::Portal) {
             oy = 0;
         } else {
             oy = generator_.surfaceHeightAt(ox, oz);
@@ -712,13 +768,18 @@ bool Structures::nearestStructure(std::string_view name, int blockX, int blockZ,
             if (kind.anchor == Anchor::SeaFloor && (oy > kSeaLevel - 2 || oy <= kMinY + 8)) return false;
             if (kind.anchor == Anchor::Beach && (oy < kSeaLevel - 4 || oy > kSeaLevel + 4)) return false;
         }
-        if (kind.anchor != Anchor::Jigsaw && kind.anchor != Anchor::NetherFossil && kind.anchor != Anchor::Portal) {
+        if (kind.anchor != Anchor::NetherFossil && kind.anchor != Anchor::Portal) {
             const auto id = generator_.biomeAt(ox, generator_.surfaceHeightAt(ox, oz), oz);
             if (id >= kind.allowed.size() || !kind.allowed[id]) return false;
         }
         return true;
     };
     for (const Group& group : groups_) {
+        bool groupHasTarget = false;
+        for (const Kind& kind : group.kinds) {
+            if (kind.name == name) { groupHasTarget = true; break; }
+        }
+        if (!groupHasTarget) continue;
         const int spacing = std::max(1, group.placement.spacing);
         const int firstX = floorDiv(centerX - kRadiusChunks, spacing) - 1;
         const int lastX = floorDiv(centerX + kRadiusChunks, spacing) + 1;
@@ -729,6 +790,10 @@ bool Structures::nearestStructure(std::string_view name, int blockX, int blockZ,
                 const auto place = worldgen::potentialStructureChunk(group.placement, seed_, cellX, cellZ);
                 const int sx = place[0], sz = place[1];
                 if (std::abs(sx - centerX) > kRadiusChunks || std::abs(sz - centerZ) > kRadiusChunks) continue;
+                const double dx = static_cast<double>(sx * 16 + 8) - blockX;
+                const double dz = static_cast<double>(sz * 16 + 8) - blockZ;
+                const double distance = dx * dx + dz * dz;
+                if (distance >= best) continue;
                 if (!worldgen::structureRolls(group.placement, seed_, sx, sz)) continue;
                 std::vector<const Kind*> candidates;
                 candidates.reserve(group.kinds.size());
@@ -754,10 +819,7 @@ bool Structures::nearestStructure(std::string_view name, int blockX, int blockZ,
                     }
                 }
                 if (chosen == nullptr || chosen->name != name) continue;
-                const double dx = static_cast<double>(sx * 16 + 8) - blockX;
-                const double dz = static_cast<double>(sz * 16 + 8) - blockZ;
-                const double distance = dx * dx + dz * dz;
-                if (distance < best) best = distance, bestX = sx * 16 + 8, bestZ = sz * 16 + 8;
+                best = distance, bestX = sx * 16 + 8, bestZ = sz * 16 + 8;
             }
         }
     }
@@ -840,6 +902,14 @@ void Structures::decorateImpl(Chunk& chunk, int chunkX, int chunkZ, bool lod) co
                     }
                     Placer at{*this, chunk, chunkX, chunkZ, ox, oy, oz, {}, mix64(static_cast<std::uint64_t>(seed_) ^ (static_cast<std::uint64_t>(static_cast<std::uint32_t>(ox)) << 32) ^
                                                                                 static_cast<std::uint64_t>(static_cast<std::uint32_t>(oz)))};
+                    if (kind.anchor == Anchor::Jigsaw) {
+                        if (!dataJigsaw(at, kind.name)) return false;
+                        if (!at.edits.empty()) {
+                            at.apply();
+                            if (std::getenv("FALCON_STRUCTURE_LOG") != nullptr) falcon::log::line("[structure] %s at %d %d %d\n", kind.name.c_str(), ox, oy, oz);
+                        }
+                        return true;
+                    }
                     kind.build(*this, kind, at);
                     if (at.edits.empty()) return false;
                     at.apply();

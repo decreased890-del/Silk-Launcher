@@ -238,6 +238,8 @@ private:
     // The first y from the top that is not air, the sea's surface included (Heightmap.Types.WORLD_SURFACE_WG).
     [[nodiscard]] int topOccupiedAt(int x, int z) const;
     [[nodiscard]] int surfaceHeightAt(int x, int z) const { return generator_.surfaceHeightAt(x, z); }
+    // Fast biome pre-filter for heightmap-projected jigsaw structures (villages, outposts) before assembling their layout.
+    [[nodiscard]] bool jigsawChunkCanMatch(const Kind& kind, int sx, int sz) const;
     // One of the game's jigsaw structures of the data (JigsawPlacement, worldgen/structure_jigsaw_place.cpp). False when
     // its layout cannot be read or it starts nowhere near this chunk.
     bool dataJigsaw(Placer& at, const std::string& name) const;

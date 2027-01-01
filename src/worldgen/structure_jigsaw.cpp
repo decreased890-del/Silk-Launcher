@@ -684,7 +684,10 @@ std::optional<JigsawSpec> readJigsawSpec(const std::string& dataRoot, const std:
     JigsawSpec spec;
     spec.startPool = doc->value("start_pool", std::string{});
     spec.size = doc->value("size", 6);
-    spec.maxDistanceFromCenter = doc->value("max_distance_from_center", 80);
+    if (const auto dist = doc->find("max_distance_from_center"); dist != doc->end()) {
+        if (dist->is_number()) spec.maxDistanceFromCenter = dist->get<int>();
+        else if (dist->is_object()) spec.maxDistanceFromCenter = std::max(dist->value("horizontal", 80), dist->value("vertical", 80));
+    }
     spec.expansionHack = doc->value("use_expansion_hack", false);
     spec.projectStartToHeightmap = doc->value("project_start_to_heightmap", std::string{});
     spec.startJigsawName = doc->value("start_jigsaw_name", std::string{});

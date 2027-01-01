@@ -55,9 +55,24 @@ std::vector<ChunkPos> Structures::lodChunks(int centerChunkX, int centerChunkZ, 
                 const int dx = place[0] - centerChunkX, dz = place[1] - centerChunkZ;
                 if (std::abs(dx) > radius || std::abs(dz) > radius) continue;
                 if (!worldgen::structureRolls(group.placement, seed_, place[0], place[1])) continue;
+                const auto lodAllowed = [&](const Kind& kind) {
+                    if (kind.anchor == Anchor::Underground || hiddenFromLod(kind.name)) return false;
+                    const int ox = place[0] * 16 + 8, oz = place[1] * 16 + 8;
+                    if (kind.anchor == Anchor::Jigsaw) return jigsawChunkCanMatch(kind, place[0], place[1]);
+                    if (kind.anchor == Anchor::EndIsland && generator_.surfaceHeightAt(ox, oz) < 40) return false;
+                    if (kind.anchor != Anchor::NetherFossil && kind.anchor != Anchor::Portal) {
+                        const int oy = kind.anchor == Anchor::Nether ? 64 : generator_.surfaceHeightAt(ox, oz);
+                        if (kind.anchor == Anchor::Surface && (oy < kSeaLevel - 2 || oy >= 200)) return false;
+                        if (kind.anchor == Anchor::SeaFloor && (oy > kSeaLevel - 2 || oy <= kMinY + 8)) return false;
+                        if (kind.anchor == Anchor::Beach && (oy < kSeaLevel - 4 || oy > kSeaLevel + 4)) return false;
+                        const auto id = generator_.biomeAt(ox, generator_.surfaceHeightAt(ox, oz), oz);
+                        if (id >= kind.allowed.size() || !kind.allowed[id]) return false;
+                    }
+                    return true;
+                };
                 const Kind* chosen = nullptr;
                 if (group.kinds.size() == 1) {
-                    chosen = &group.kinds.front();
+                    if (lodAllowed(group.kinds.front())) chosen = &group.kinds.front();
                 } else {
                     std::vector<std::size_t> candidates(group.kinds.size());
                     for (std::size_t i = 0; i < candidates.size(); ++i) candidates[i] = i;
@@ -72,26 +87,15 @@ std::vector<ChunkPos> Structures::lodChunks(int centerChunkX, int centerChunkZ, 
                             roll -= std::max(1, group.kinds[candidates[pos]].weight);
                             if (roll < 0) break;
                         }
-                        const Kind& kind = group.kinds[candidates[std::min(pos, candidates.size() - 1)]];
-                        if (kind.anchor == Anchor::Underground || hiddenFromLod(kind.name)) {
-                            candidates.erase(candidates.begin() + static_cast<std::ptrdiff_t>(pos));
-                            continue;
-                        }
+                        if (pos >= candidates.size()) pos = candidates.size() - 1;
+                        const Kind& kind = group.kinds[candidates[pos]];
+                        candidates.erase(candidates.begin() + static_cast<std::ptrdiff_t>(pos));
+                        if (!lodAllowed(kind)) continue;
                         chosen = &kind;
                         break;
                     }
                 }
-                if (chosen == nullptr || chosen->anchor == Anchor::Underground || hiddenFromLod(chosen->name)) continue;
-                const int ox = place[0] * 16 + 8, oz = place[1] * 16 + 8;
-                if (chosen->anchor == Anchor::EndIsland && generator_.surfaceHeightAt(ox, oz) < 40) continue;
-                if (chosen->anchor != Anchor::Jigsaw && chosen->anchor != Anchor::NetherFossil && chosen->anchor != Anchor::Portal) {
-                    const int oy = chosen->anchor == Anchor::Nether ? 64 : generator_.surfaceHeightAt(ox, oz);
-                    if (chosen->anchor == Anchor::Surface && (oy < kSeaLevel - 2 || oy >= 200)) continue;
-                    if (chosen->anchor == Anchor::SeaFloor && (oy > kSeaLevel - 2 || oy <= kMinY + 8)) continue;
-                    if (chosen->anchor == Anchor::Beach && (oy < kSeaLevel - 4 || oy > kSeaLevel + 4)) continue;
-                    const auto id = generator_.biomeAt(ox, generator_.surfaceHeightAt(ox, oz), oz);
-                    if (id >= chosen->allowed.size() || !chosen->allowed[id]) continue;
-                }
+                if (chosen == nullptr) continue;
                 Start start;
                 start.cx = place[0];
                 start.cz = place[1];

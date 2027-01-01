@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <set>
 
@@ -1655,17 +1656,38 @@ void CommandRunner::tagCommand() {
 void CommandRunner::locateCommand() {
     if (find("poi") != nullptr) return fail("Silk cannot locate a point of interest: it keeps no points of interest");
     if (find("structure") != nullptr) {
-        const std::string requested = stripNamespace(arg("structure"));
+        const std::string rawArg = arg("structure");
+        const std::string requested = stripNamespace(rawArg);
         const auto& dimension = s.dims_[static_cast<std::size_t>(s.dimension_)];
         if (dimension.structures == nullptr) return fail("Silk has no structures in this dimension");
-        if (std::find(dimension.structures->kinds().begin(), dimension.structures->kinds().end(), requested) == dimension.structures->kinds().end())
+        const bool anyVillage = requested == "village" || rawArg == "#village" || rawArg == "#minecraft:village";
+        if (!anyVillage && std::find(dimension.structures->kinds().begin(), dimension.structures->kinds().end(), requested) == dimension.structures->kinds().end())
             return fail(tr("commands.locate.structure.invalid", {requested}));
         int x = 0, z = 0;
-        if (!dimension.structures->nearestStructure(requested, static_cast<int>(std::floor(origin.x)), static_cast<int>(std::floor(origin.z)), &x, &z))
+        std::string foundName = requested;
+        if (anyVillage) {
+            double bestDist2 = std::numeric_limits<double>::infinity();
+            for (const std::string& kindName : dimension.structures->kinds()) {
+                if (kindName.rfind("village_", 0) != 0) continue;
+                int vx = 0, vz = 0;
+                if (!dimension.structures->nearestStructure(kindName, static_cast<int>(std::floor(origin.x)), static_cast<int>(std::floor(origin.z)), &vx, &vz))
+                    continue;
+                const double dx = static_cast<double>(vx) - origin.x, dz = static_cast<double>(vz) - origin.z;
+                const double d2 = dx * dx + dz * dz;
+                if (d2 < bestDist2) {
+                    bestDist2 = d2;
+                    x = vx;
+                    z = vz;
+                    foundName = kindName;
+                }
+            }
+            if (!std::isfinite(bestDist2)) return fail(tr("commands.locate.structure.not_found", {requested}));
+        } else if (!dimension.structures->nearestStructure(requested, static_cast<int>(std::floor(origin.x)), static_cast<int>(std::floor(origin.z)), &x, &z)) {
             return fail(tr("commands.locate.structure.not_found", {requested}));
+        }
         const double dx = static_cast<double>(x) - origin.x, dz = static_cast<double>(z) - origin.z;
         const std::string coordinates = std::to_string(x) + ", ~, " + std::to_string(z);
-        return sayLink("commands.locate.structure.success", {requested, coordinates, std::to_string(static_cast<int>(std::sqrt(dx * dx + dz * dz)))}, 1,
+        return sayLink("commands.locate.structure.success", {foundName, coordinates, std::to_string(static_cast<int>(std::sqrt(dx * dx + dz * dz)))}, 1,
                        "suggest_command", "command", "/tp @s " + std::to_string(x) + " ~ " + std::to_string(z), "chat.coordinates.tooltip");
     }
     const std::string asked = arg("biome");

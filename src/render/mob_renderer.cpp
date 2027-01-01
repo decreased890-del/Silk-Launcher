@@ -518,16 +518,40 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int v
     const char* eyesPath = nullptr;
     const char* eyesAltPath = nullptr;
     if (type == "enderman") { eyesPath = "textures/entity/enderman/enderman_eyes.png"; eyesAltPath = "textures/entity/enderman_eyes.png"; }
-    else if (type == "spider") { eyesPath = "textures/entity/spider/spider_eyes.png"; eyesAltPath = "textures/entity/spider_eyes.png"; }
-    else if (type == "cave_spider") { eyesPath = "textures/entity/spider/cave_spider_eyes.png"; eyesAltPath = "textures/entity/spider/spider_eyes.png"; }
-    else if (type == "phantom") { eyesPath = "textures/entity/phantom/phantom_eyes.png"; eyesAltPath = "textures/entity/phantom_eyes.png"; }
+    else if (type == "spider") { eyesPath = "textures/entity/spider_eyes.png"; eyesAltPath = "textures/entity/spider/spider_eyes.png"; }
+    else if (type == "cave_spider") { eyesPath = "textures/entity/spider_eyes.png"; eyesAltPath = "textures/entity/spider/cave_spider_eyes.png"; }
+    else if (type == "phantom") { eyesPath = "textures/entity/phantom_eyes.png"; eyesAltPath = "textures/entity/phantom/phantom_eyes.png"; }
     else if (type == "creaking") eyesPath = "textures/entity/creaking/creaking_eyes.png";
     else if (type == "breeze") eyesPath = "textures/entity/breeze/breeze_eyes.png";
     else if (type == "warden") eyesPath = "textures/entity/warden/warden_bioluminescent_layer.png";
+    else if (type == "ender_dragon") eyesPath = "textures/entity/enderdragon/dragon_eyes.png";
     if (eyesPath != nullptr) {
         auto eyesImg = readPicture(eyesPath);
         if ((!eyesImg || eyesImg->empty()) && eyesAltPath != nullptr) eyesImg = readPicture(eyesAltPath);
         if (eyesImg && !eyesImg->empty()) {
+            // Vanilla Minecraft eyes textures (enderman_eyes, spider_eyes, phantom_eyes, dragon_eyes) store RGB with
+            // alpha=0 (relying on RenderType.eyes additive blending with no alpha-test), whereas our OpenGL/Vulkan
+            // entity shaders discard fragments with c.a < 0.1. Newer eyes layers (creaking, breeze, warden) or resource
+            // packs may instead use alpha-masked or opaque-black backgrounds. Normalize alpha cleanly for all cases.
+            bool anyVisibleAlpha = false;
+            for (std::size_t i = 0; i + 3 < eyesImg->rgba.size(); i += 4) {
+                if (eyesImg->rgba[i + 3] >= 26) {
+                    anyVisibleAlpha = true;
+                    break;
+                }
+            }
+            for (std::size_t i = 0; i + 3 < eyesImg->rgba.size(); i += 4) {
+                const unsigned char r = eyesImg->rgba[i + 0];
+                const unsigned char g = eyesImg->rgba[i + 1];
+                const unsigned char b = eyesImg->rgba[i + 2];
+                const unsigned char a = eyesImg->rgba[i + 3];
+                const unsigned char maxC = std::max(r, std::max(g, b));
+                if (anyVisibleAlpha) {
+                    eyesImg->rgba[i + 3] = (a >= 26 && maxC >= 10) ? 255 : 0;
+                } else {
+                    eyesImg->rgba[i + 3] = (maxC >= 10) ? 255 : 0;
+                }
+            }
             entry.eyesTexture = std::make_unique<Texture2D>(*eyesImg, FilterMode::Nearest);
         } else {
             falcon::log::line("mob eyes: missing texture for %s (%s)\n", type.c_str(), eyesPath);
@@ -855,9 +879,19 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         gl::Disable(gl::BLEND);
     }
     if (loaded.eyesTexture && !vertices.empty()) {
-        // EyesLayer: fullbright alpha-blended pass (vShade forced to 1.0) so glowing eyes stay crisp and vivid in both daylight and darkness.
+        // EyesLayer: fullbright alpha-blended pass (vShade forced to 1.0) with a tiny 2mm pull toward the camera
+        // (camera is at origin in view-relative vertex space) so glowing eyes never z-fight on 16/24-bit mobile depth buffers.
         std::vector<Vertex> eyeVerts = vertices;
-        for (Vertex& v : eyeVerts) v.shade = 1.0f;
+        for (Vertex& v : eyeVerts) {
+            v.shade = 1.0f;
+            const float dist = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+            if (dist > 0.05f) {
+                const float pull = 0.002f / dist;
+                v.x -= v.x * pull;
+                v.y -= v.y * pull;
+                v.z -= v.z * pull;
+            }
+        }
         gl::Enable(gl::BLEND);
         gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
         gl::DepthFunc(gl::LEQUAL);
