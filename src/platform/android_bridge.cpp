@@ -367,6 +367,15 @@ void openFolder(const std::string& path) {
     if (fn) fn(path);
 }
 
+std::vector<unsigned char> decodeImage(const unsigned char* data, std::size_t size) {
+    std::function<std::vector<unsigned char>(const unsigned char*, std::size_t)> fn;
+    {
+        std::lock_guard<std::mutex> lock(state().callbackMutex);
+        fn = state().callbacks.decodeImage;
+    }
+    return (fn && data != nullptr && size > 0) ? fn(data, size) : std::vector<unsigned char>{};
+}
+
 void notifyGameFinished(int exitCode, const std::string& error) {
     std::function<void(int, const std::string&)> fn;
     {

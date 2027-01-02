@@ -14,6 +14,7 @@ namespace falcon {
 struct ShaderListing {
     std::string projectId;
     std::string title;
+    std::string author;
     std::string description;
     std::string iconUrl;
     std::string bannerUrl;
@@ -31,8 +32,8 @@ public:
     ModrinthShaders(const ModrinthShaders&) = delete;
     ModrinthShaders& operator=(const ModrinthShaders&) = delete;
 
-    // The most downloaded shader projects matching `query` (empty: the most downloaded of all).
-    void search(std::string query);
+    // The shader projects matching `query` (empty: browse all) sorted by `sort` ("downloads", "relevance", "newest", "updated").
+    void search(std::string query, std::string sort = "downloads");
     // Downloads the project's newest version into `directory`; takeInstall() reports its file name.
     void install(const ShaderListing& listing, std::filesystem::path directory);
 

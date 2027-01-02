@@ -879,20 +879,42 @@ std::string adaptShaderPackTo300Es(const std::string& source, bool isVertex) {
            "precision highp usampler2D;\n"
            "precision highp isampler3D;\n"
            "precision highp usampler3D;\n";
-    static constexpr const char* kModShims =
-        "float mod(float a, int b) { return mod(a, float(b)); }\n"
-        "float mod(int a, float b) { return mod(float(a), b); }\n"
-        "float mod(int a, int b) { return mod(float(a), float(b)); }\n"
-        "vec2 mod(vec2 a, int b) { return mod(a, float(b)); }\n"
-        "vec2 mod(ivec2 a, float b) { return mod(vec2(a), b); }\n"
-        "vec2 mod(ivec2 a, int b) { return mod(vec2(a), float(b)); }\n"
-        "vec3 mod(vec3 a, int b) { return mod(a, float(b)); }\n"
-        "vec3 mod(ivec3 a, float b) { return mod(vec3(a), b); }\n"
-        "vec3 mod(ivec3 a, int b) { return mod(vec3(a), float(b)); }\n"
-        "vec4 mod(vec4 a, int b) { return mod(a, float(b)); }\n"
-        "vec4 mod(ivec4 a, float b) { return mod(vec4(a), b); }\n"
-        "vec4 mod(ivec4 a, int b) { return mod(vec4(a), float(b)); }\n";
-    bool modShimsEmitted = false;
+    // Mali strictly forbids overloading built-in `mod` (S0054), and GLSL ES 3.00/3.20 lacks `fma` (L0002).
+    // Define non-conflicting `silk_mod` and `silk_fma` helpers and rewrite call sites below.
+    static constexpr const char* kMathShims =
+        "float silk_mod(float a, float b) { return a - b * floor(a / b); }\n"
+        "float silk_mod(float a, int b) { return silk_mod(a, float(b)); }\n"
+        "float silk_mod(int a, float b) { return silk_mod(float(a), b); }\n"
+        "float silk_mod(int a, int b) { return silk_mod(float(a), float(b)); }\n"
+        "vec2 silk_mod(vec2 a, vec2 b) { return a - b * floor(a / b); }\n"
+        "vec2 silk_mod(vec2 a, float b) { return a - b * floor(a / b); }\n"
+        "vec2 silk_mod(vec2 a, int b) { return silk_mod(a, float(b)); }\n"
+        "vec2 silk_mod(ivec2 a, float b) { return silk_mod(vec2(a), b); }\n"
+        "vec2 silk_mod(ivec2 a, int b) { return silk_mod(vec2(a), float(b)); }\n"
+        "vec2 silk_mod(ivec2 a, ivec2 b) { return silk_mod(vec2(a), vec2(b)); }\n"
+        "vec3 silk_mod(vec3 a, vec3 b) { return a - b * floor(a / b); }\n"
+        "vec3 silk_mod(vec3 a, float b) { return a - b * floor(a / b); }\n"
+        "vec3 silk_mod(vec3 a, int b) { return silk_mod(a, float(b)); }\n"
+        "vec3 silk_mod(ivec3 a, float b) { return silk_mod(vec3(a), b); }\n"
+        "vec3 silk_mod(ivec3 a, int b) { return silk_mod(vec3(a), float(b)); }\n"
+        "vec3 silk_mod(ivec3 a, ivec3 b) { return silk_mod(vec3(a), vec3(b)); }\n"
+        "vec4 silk_mod(vec4 a, vec4 b) { return a - b * floor(a / b); }\n"
+        "vec4 silk_mod(vec4 a, float b) { return a - b * floor(a / b); }\n"
+        "vec4 silk_mod(vec4 a, int b) { return silk_mod(a, float(b)); }\n"
+        "vec4 silk_mod(ivec4 a, float b) { return silk_mod(vec4(a), b); }\n"
+        "vec4 silk_mod(ivec4 a, int b) { return silk_mod(vec4(a), float(b)); }\n"
+        "vec4 silk_mod(ivec4 a, ivec4 b) { return silk_mod(vec4(a), vec4(b)); }\n"
+        "float silk_fma(float a, float b, float c) { return a * b + c; }\n"
+        "vec2 silk_fma(vec2 a, vec2 b, vec2 c) { return a * b + c; }\n"
+        "vec2 silk_fma(vec2 a, float b, vec2 c) { return a * b + c; }\n"
+        "vec2 silk_fma(float a, vec2 b, vec2 c) { return a * b + c; }\n"
+        "vec3 silk_fma(vec3 a, vec3 b, vec3 c) { return a * b + c; }\n"
+        "vec3 silk_fma(vec3 a, float b, vec3 c) { return a * b + c; }\n"
+        "vec3 silk_fma(float a, vec3 b, vec3 c) { return a * b + c; }\n"
+        "vec4 silk_fma(vec4 a, vec4 b, vec4 c) { return a * b + c; }\n"
+        "vec4 silk_fma(vec4 a, float b, vec4 c) { return a * b + c; }\n"
+        "vec4 silk_fma(float a, vec4 b, vec4 c) { return a * b + c; }\n";
+    bool mathShimsEmitted = false;
     bool inBlockComment = false;
 
     bool inUniformInit = false;
@@ -933,11 +955,11 @@ std::string adaptShaderPackTo300Es(const std::string& source, bool isVertex) {
         }
 
         if (!skipLine) {
-            // Emit mod() overloads right before the first real code line (outside comments/#directives).
-            if (!modShimsEmitted && !inBlockComment && first < line.size() && line[first] != '#' &&
+            // Emit silk_mod()/silk_fma() helpers right before the first real code line (outside comments/#directives).
+            if (!mathShimsEmitted && !inBlockComment && first < line.size() && line[first] != '#' &&
                 !(first + 1 < line.size() && line[first] == '/' && (line[first + 1] == '/' || line[first + 1] == '*'))) {
-                out += kModShims;
-                modShimsEmitted = true;
+                out += kMathShims;
+                mathShimsEmitted = true;
             }
             for (std::size_t ci = 0; ci + 1 < line.size(); ++ci) {
                 if (!inBlockComment && line[ci] == '/' && line[ci + 1] == '/') break;
@@ -1047,7 +1069,76 @@ std::string adaptShaderPackTo300Es(const std::string& source, bool isVertex) {
         }
         return res;
     };
-    return hoistNonConstGlobalInitializers(rewriteUnsizedArrayConstructors(promoteMixedIntFloat(out)));
+    auto rewriteBuiltinCalls = [](const std::string& src) -> std::string {
+        const auto isTypeTok = [](const std::string& w) {
+            return w == "float" || w == "int" || w == "uint" || w == "bool" || w == "void" ||
+                   w == "vec2" || w == "vec3" || w == "vec4" ||
+                   w == "ivec2" || w == "ivec3" || w == "ivec4" ||
+                   w == "uvec2" || w == "uvec3" || w == "uvec4";
+        };
+        const auto hasUserFmaDef = [&isTypeTok](const std::string& s) {
+            const std::vector<GlslToken> all = tokenizeGlsl(s);
+            for (std::size_t i = 1; i + 1 < all.size(); ++i) {
+                if (all[i].kind == GlslToken::Ident && all[i].text == "fma" &&
+                    all[i + 1].kind == GlslToken::Punct && all[i + 1].text == "(" &&
+                    all[i - 1].kind == GlslToken::Ident && isTypeTok(all[i - 1].text)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        const bool rewriteFma = !hasUserFmaDef(src);
+        std::string res;
+        res.reserve(src.size() + 128);
+        bool inComment = false;
+        std::size_t lineStart = 0;
+        while (lineStart < src.size()) {
+            const std::size_t nl = src.find('\n', lineStart);
+            const std::size_t lineEnd = nl == std::string::npos ? src.size() : nl;
+            std::string ln = src.substr(lineStart, lineEnd - lineStart);
+            std::size_t first = 0;
+            while (first < ln.size() && (ln[first] == ' ' || ln[first] == '\t')) ++first;
+            if (inComment || (first < ln.size() && ln[first] == '#')) {
+                res += ln;
+            } else {
+                const std::vector<GlslToken> toks = tokenizeGlsl(ln);
+                std::vector<std::pair<std::size_t, std::pair<std::size_t, std::string>>> edits;
+                for (std::size_t ti = 0; ti + 1 < toks.size(); ++ti) {
+                    const GlslToken& t = toks[ti];
+                    if (t.kind != GlslToken::Ident) continue;
+                    if (toks[ti + 1].kind != GlslToken::Punct || toks[ti + 1].text != "(") continue;
+                    const bool isMember = (ti > 0 && toks[ti - 1].kind == GlslToken::Punct && toks[ti - 1].text == ".");
+                    if (isMember) continue;
+                    if (t.text == "mod") {
+                        edits.push_back({t.start, {t.end, "silk_mod"}});
+                    } else if (rewriteFma && t.text == "fma") {
+                        edits.push_back({t.start, {t.end, "silk_fma"}});
+                    }
+                }
+                if (edits.empty()) {
+                    res += ln;
+                } else {
+                    std::size_t cur = 0;
+                    for (const auto& ed : edits) {
+                        if (ed.first < cur) continue;
+                        res.append(ln, cur, ed.first - cur);
+                        res += ed.second.second;
+                        cur = ed.second.first;
+                    }
+                    res.append(ln, cur, ln.size() - cur);
+                }
+            }
+            for (std::size_t ci = 0; ci + 1 < ln.size(); ++ci) {
+                if (!inComment && ln[ci] == '/' && ln[ci + 1] == '/') break;
+                if (!inComment && ln[ci] == '/' && ln[ci + 1] == '*') { inComment = true; ++ci; }
+                else if (inComment && ln[ci] == '*' && ln[ci + 1] == '/') { inComment = false; ++ci; }
+            }
+            if (nl != std::string::npos) res += '\n';
+            lineStart = nl == std::string::npos ? src.size() : nl + 1;
+        }
+        return res;
+    };
+    return hoistNonConstGlobalInitializers(rewriteUnsizedArrayConstructors(rewriteBuiltinCalls(promoteMixedIntFloat(out))));
 }
 
 }  // namespace

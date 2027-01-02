@@ -263,8 +263,19 @@ void buildPages(VideoSettingsModel& m, ScreenServices& services, const std::func
         b.add(0, 0, std::move(o), false);
     }
     b.range(0, 0, tr("options.gamma"), "How bright the dark is. Moody is the game's own darkness, Bright lights up caves and nights.", Impact::None, 0, 100,
-            [](const GameOptions& g) { return static_cast<int>(std::lround(g.gamma * 100.0)); }, [](GameOptions& g, int v) { g.gamma = v / 100.0; },
+            [](const GameOptions& g) { return std::clamp(static_cast<int>(std::lround(g.gamma * 100.0)), 0, 100); },
+            [](GameOptions& g, int v) { g.gamma = v / 100.0; },
             [tr](int p) { return p == 0 ? tr("options.gamma.min") : p == 50 ? tr("options.gamma.default") : p == 100 ? tr("options.gamma.max") : std::to_string(p); }, false);
+    {
+        Option o;
+        o.kind = Kind::Switch;
+        o.name = "Fullbright";
+        o.tooltip = "Gamma Utils fullbright: lifts pitch-black caves, night, Nether, and underwater to crisp full brightness.";
+        o.values = {tr("options.off"), tr("options.on")};
+        o.read = [](const GameOptions& g) { return g.gamma > 1.5 ? 1 : 0; };
+        o.write = [](GameOptions& g, int v) { g.gamma = v != 0 ? 10.0 : 0.5; };
+        b.add(0, 0, std::move(o), false);
+    }
 
     b.toggle(0, 1, tr("options.fullscreen"), {}, Impact::None, &GameOptions::fullscreen, false);
     b.toggle(0, 1, tr("options.exclusiveFullscreen"),
@@ -619,6 +630,15 @@ void VideoSettingsScreen::searchChanged(const std::string& query) {
     m.query = query;
     m.found.clear();
     m.scroll = 0.0f;
+    if (m.page == kShadersPage) {
+        shaderScroll_ = 0.0f;
+        if (modrinthTab_) {
+            static constexpr const char* kSorts[4] = {"downloads", "relevance", "newest", "updated"};
+            if (modrinth_ == nullptr) modrinth_ = std::make_unique<ModrinthShaders>();
+            modrinth_->search(query, kSorts[std::clamp(shaderSortIndex_, 0, 3)]);
+        }
+        return;
+    }
     if (query.empty()) return;
     const std::string term = lower(query);
     for (const auto& page : m.pages) {
@@ -641,6 +661,8 @@ void VideoSettingsScreen::selectPage(int page) {
     m.scroll = 0.0f;
     m.query.clear();
     m.found.clear();
+    shaderDraggingScroll_ = false;
+    if (page == kShadersPage) shaderListStale_ = true;
     if (search_ != nullptr) search_->setText("");
     setFocus(nullptr);
 }
@@ -908,19 +930,21 @@ void VideoSettingsScreen::filesDropped(const std::vector<std::filesystem::path>&
 void VideoSettingsScreen::drawShaders(GuiGraphics& g, int mouseX, int mouseY) {
     const Layout& l = layout_;
     shaderCards_.clear();
+    const int panelW = std::max(l.listWidth, width_ - l.listX - kMargin);
+    const int panelH = std::max(60, height_ - kListTop - 36);
 
     // A shader pack is GLSL compiled while the game runs, and only the OpenGL renderer does that: the
     // Vulkan renderer runs its own precompiled shaders (src/vulkan/shader_registry.hpp) and has no
     // compiler for a pack's. The page says what to switch instead of listing packs that cannot run.
     if (services_.graphicsApi != GraphicsApi::OpenGL) {
         const std::string title = "Shaders need the OpenGL renderer";
-        int y = l.listY + l.listHeight / 2 - 20;
-        g.text(title, static_cast<float>(l.listX + (l.listWidth - g.textWidth(title, true)) / 2), static_cast<float>(y), kWhite, true, false, true);
+        int y = l.listY + panelH / 2 - 20;
+        g.text(title, static_cast<float>(l.listX + (panelW - g.textWidth(title, true)) / 2), static_cast<float>(y), kWhite, true, false, true);
         y += 18;
         for (const char* line : {"Vulkan only runs Silk's own compiled shaders.",
                                  "Switch Graphics API to OpenGL (Video Settings > Video),",
                                  "then come back here to choose or install a pack."}) {
-            g.text(line, static_cast<float>(l.listX + std::max(0, (l.listWidth - g.textWidth(line)) / 2)), static_cast<float>(y), 0xFFC0C0C0u);
+            g.text(line, static_cast<float>(l.listX + std::max(0, (panelW - g.textWidth(line)) / 2)), static_cast<float>(y), 0xFFC0C0C0u);
             y += 12;
         }
         return;
@@ -961,23 +985,65 @@ void VideoSettingsScreen::drawShaders(GuiGraphics& g, int mouseX, int mouseY) {
         return;
     }
 
-    // The tabs: the installed packs, Modrinth's catalogue, and the folder to put a pack in by hand.
-    const int tabW = 100, tabH = 18;
-    const bool overInstalled = mouseX >= l.listX && mouseX < l.listX + tabW && mouseY >= l.listY && mouseY < l.listY + tabH;
-    const bool overModrinth = mouseX >= l.listX + tabW + 4 && mouseX < l.listX + 2 * tabW + 4 && mouseY >= l.listY && mouseY < l.listY + tabH;
-    const bool overFolder = mouseX >= l.listX + 2 * (tabW + 4) && mouseX < l.listX + 3 * tabW + 8 && mouseY >= l.listY && mouseY < l.listY + tabH;
-    drawButton(g, l.listX, l.listY, tabW, tabH, "Installed", true, !modrinthTab_, true, overInstalled ? 1.0f : 0.0f);
-    drawButton(g, l.listX + tabW + 4, l.listY, tabW, tabH, "Modrinth", true, modrinthTab_, true, overModrinth ? 1.0f : 0.0f);
-    drawButton(g, l.listX + 2 * (tabW + 4), l.listY, tabW, tabH, "Open Folder", true, false, true, overFolder ? 1.0f : 0.0f);
+    // Single compact toolbar row (Option 1): Installed | Modrinth | Open Folder | ... | Sort: Popular
+    static constexpr const char* kSortLabels[4] = {"Sort: Popular", "Sort: Relevant", "Sort: Newest", "Sort: Updated"};
+    const int tabH = 18;
+    const int instW = 66, modW = 62, folderW = 74, sortW = 88;
+    const int tabY = l.listY;
+    const int modX = l.listX + instW + 4;
+    const int folderX = modX + modW + 4;
+    const int sortX = l.listX + panelW - sortW - 10;
+    const bool overInstalled = mouseX >= l.listX && mouseX < l.listX + instW && mouseY >= tabY && mouseY < tabY + tabH;
+    const bool overModrinth = mouseX >= modX && mouseX < modX + modW && mouseY >= tabY && mouseY < tabY + tabH;
+    const bool overFolder = mouseX >= folderX && mouseX < folderX + folderW && mouseY >= tabY && mouseY < tabY + tabH;
+    drawButton(g, l.listX, tabY, instW, tabH, "Installed", true, !modrinthTab_, true, overInstalled ? 1.0f : 0.0f);
+    drawButton(g, modX, tabY, modW, tabH, "Modrinth", true, modrinthTab_, true, overModrinth ? 1.0f : 0.0f);
+    drawButton(g, folderX, tabY, folderW, tabH, "Open Folder", true, false, true, overFolder ? 1.0f : 0.0f);
     if (overInstalled || overModrinth || overFolder) g.requestCursor(CursorType::PointingHand);
+    if (modrinthTab_ && sortX > folderX + folderW + 6) {
+        const bool overSort = mouseX >= sortX && mouseX < sortX + sortW && mouseY >= tabY && mouseY < tabY + tabH;
+        drawButton(g, sortX, tabY, sortW, tabH, kSortLabels[std::clamp(shaderSortIndex_, 0, 3)], true, false, true, overSort ? 1.0f : 0.0f);
+        if (overSort) g.requestCursor(CursorType::PointingHand);
+        ShaderCard sortCard;
+        sortCard.rect = Rect{sortX, tabY, sortW, tabH};
+        sortCard.buttons.push_back({Rect{sortX, tabY, sortW, tabH}, "Sort", 11, {}, -1});
+        shaderCards_.push_back(std::move(sortCard));
+    }
 
     const ShaderPacks& repo = *services_.shaders;
-    const auto& packs = repo.packs();
-    const int top = l.listY + tabH + 6;
-    const int viewHeight = std::max(20, l.listHeight - tabH - 6);
-    const int rowStep = 64, cardHeight = 58;
-    const int count = modrinthTab_ ? static_cast<int>(listings_.size()) : static_cast<int>(packs.size());
-    const int length = count * rowStep;
+    const auto& allPacks = repo.packs();
+    const std::string filter = lower(model_->query);
+    std::vector<int> visibleIndices;
+    if (!modrinthTab_) {
+        visibleIndices.reserve(allPacks.size());
+        for (int i = 0; i < static_cast<int>(allPacks.size()); ++i) {
+            if (filter.empty() || lower(allPacks[static_cast<std::size_t>(i)].name + " " + allPacks[static_cast<std::size_t>(i)].id).find(filter) != std::string::npos) {
+                visibleIndices.push_back(i);
+            }
+        }
+    }
+
+    const int top = tabY + tabH + 6;
+    const int noteH = shaderNote_.empty() ? 0 : 14;
+    const int viewHeight = std::max(36, panelH - tabH - 6 - noteH);
+    const int barW = 6;
+    const int barX = l.listX + panelW - barW;
+    const int gridW = std::max(120, barX - l.listX - 6);
+    const int cols = gridW >= 300 ? 3 : (gridW >= 180 ? 2 : 1);
+    const int gap = 6;
+    const int cardW = (gridW - (cols - 1) * gap) / cols;
+    const int bannerH = std::clamp(cardW * 54 / 100, 46, 86);
+    const int infoH = 44;
+    const int cardHeight = bannerH + infoH;
+    const int rowStep = cardHeight + gap;
+    const int count = modrinthTab_ ? static_cast<int>(listings_.size()) : static_cast<int>(visibleIndices.size());
+    const int rows = (count + cols - 1) / cols;
+    const int length = rows > 0 ? (rows * rowStep - gap) : 0;
+
+    shaderScrollTop_ = top;
+    shaderScrollViewH_ = viewHeight;
+    shaderScrollLength_ = length;
+    shaderScrollBarX_ = barX;
     shaderScroll_ = std::clamp(shaderScroll_, 0.0f, static_cast<float>(std::max(0, length - viewHeight)));
 
     const auto textureOf = [&](const std::string& key, const std::function<std::optional<Image>()>& load) -> const Texture2D* {
@@ -994,120 +1060,155 @@ void VideoSettingsScreen::drawShaders(GuiGraphics& g, int mouseX, int mouseY) {
         else std::snprintf(buffer, sizeof(buffer), "%lld downloads", n);
         return std::string(buffer);
     };
+    const auto blitCover = [&](const Texture2D& tex, int dx, int dy, int dw, int dh) {
+        const float tw = static_cast<float>(std::max(1, tex.width()));
+        const float th = static_cast<float>(std::max(1, tex.height()));
+        const float texAspect = tw / th;
+        const float boxAspect = static_cast<float>(dw) / static_cast<float>(std::max(1, dh));
+        float u = 0.0f, v = 0.0f;
+        int sw = tex.width(), sh = tex.height();
+        if (texAspect > boxAspect) {
+            sw = std::max(1, static_cast<int>(std::lround(th * boxAspect)));
+            u = (tw - static_cast<float>(sw)) * 0.5f;
+        } else {
+            sh = std::max(1, static_cast<int>(std::lround(tw / boxAspect)));
+            v = (th - static_cast<float>(sh)) * 0.5f;
+        }
+        g.blit(tex, dx, dy, u, v, dw, dh, sw, sh, tex.width(), tex.height());
+    };
 
-    const int cardW = l.listWidth - 7;
-    g.enableScissor(l.listX, top, l.listX + l.listWidth, top + viewHeight);
-    int rowY = top - static_cast<int>(shaderScroll_);
-    for (int i = 0; i < count; ++i, rowY += rowStep) {
-        if (rowY + cardHeight < top || rowY > top + viewHeight) continue;  // (off the list: not drawn, not clickable)
-        const int x = l.listX, y = rowY;
+    g.enableScissor(l.listX, top, l.listX + gridW + 2, top + viewHeight);
+    for (int i = 0; i < count; ++i) {
+        const int col = i % cols;
+        const int row = i / cols;
+        const int x = l.listX + col * (cardW + gap);
+        const int y = top + row * rowStep - static_cast<int>(shaderScroll_);
+        if (y + cardHeight < top || y > top + viewHeight) continue;
+
         const bool over = mouseX >= x && mouseX < x + cardW && mouseY >= y && mouseY < y + cardHeight;
-        g.fill(x, y, x + cardW, y + cardHeight, withAlpha(kBlack, over ? 0.62f : 0.45f));
-
-        const Texture2D* icon = nullptr;
-        std::string name, description, tag, buttonLabel;
+        const Texture2D* banner = nullptr;
+        std::string name, subtitle, tag, buttonLabel, id;
         int action = 0;
-        std::string id;
+        bool enabled = false;
+        bool removable = false;
+        bool configurable = false;
+        int listingIndex = -1;
+
         if (modrinthTab_) {
             const ShaderListing& listing = listings_[static_cast<std::size_t>(i)];
             name = listing.title;
-            description = listing.description;
-            icon = listingImage(listing.iconUrl);
+            subtitle = !listing.author.empty() ? ("By " + listing.author) : listing.description;
+            banner = listingImage(listing.bannerUrl);
+            if (banner == nullptr) banner = listingImage(listing.iconUrl);
             tag = downloadsText(listing.downloads);
             buttonLabel = "Install";
             action = 3;
+            listingIndex = i;
         } else {
-            const ShaderPackInfo& pack = packs[static_cast<std::size_t>(i)];
+            const int packIdx = visibleIndices[static_cast<std::size_t>(i)];
+            const ShaderPackInfo& pack = allPacks[static_cast<std::size_t>(packIdx)];
             name = pack.name;
-            description = pack.description;
-            icon = textureOf("icon:" + pack.id, [&] { return repo.icon(pack); });
-            const bool enabled = services_.options.shaderPack == pack.id;
-            tag = enabled ? "In use" : pack.iris ? "Iris (partial)" : std::string();
+            subtitle = pack.description.empty() ? (pack.iris ? "Iris / OptiFine Pack" : "Silk Shader Pack") : pack.description;
+            banner = textureOf("icon:" + pack.id, [&] { return repo.icon(pack); });
+            enabled = services_.options.shaderPack == pack.id;
+            tag = enabled ? "In use" : (pack.iris ? "Iris" : "Silk");
             buttonLabel = enabled ? "Disable" : "Enable";
             action = enabled ? 1 : 0;
             id = pack.id;
+            removable = true;
+            configurable = pack.iris;
         }
 
-        // Draw icon at full resolution in the banner area, preserving aspect ratio
-        const int iconAreaX = x + 3;
-        const int iconAreaY = y + 3;
-        const int iconAreaW = 60;
-        const int iconAreaH = 52;
-        if (icon != nullptr) {
-            // Scale icon to fit area while preserving aspect ratio
-            const float iconAspect = static_cast<float>(icon->width()) / static_cast<float>(icon->height());
-            const float areaAspect = static_cast<float>(iconAreaW) / static_cast<float>(iconAreaH);
-            int drawW, drawH, drawX, drawY;
-            if (iconAspect > areaAspect) {
-                // Icon is wider: fit to width
-                drawW = iconAreaW;
-                drawH = static_cast<int>(drawW / iconAspect);
-                drawX = iconAreaX;
-                drawY = iconAreaY + (iconAreaH - drawH) / 2;
-            } else {
-                // Icon is taller: fit to height
-                drawH = iconAreaH;
-                drawW = static_cast<int>(drawH * iconAspect);
-                drawX = iconAreaX + (iconAreaW - drawW) / 2;
-                drawY = iconAreaY;
-            }
-            g.blit(*icon, drawX, drawY, 0.0f, 0.0f, drawW, drawH, icon->width(), icon->height());
+        // Flat sharp-edged dark charcoal card matching Silk Video Settings theme.
+        g.fill(x, y, x + cardW, y + cardHeight, withAlpha(kBlack, over ? 0.72f : 0.56f));
+        const std::uint32_t edge = over ? withAlpha(kRed, 0.90f) : (enabled ? 0xFF10B981u : pack(1.0f, 1.0f, 1.0f, 0.16f));
+        border(g, x, y, x + cardW, y + cardHeight, 1, edge);
+
+        // Edge-to-edge top preview banner (aspect-filled with zero distortion).
+        const int bx = x + 1, by = y + 1, bw = cardW - 2, bh = bannerH - 1;
+        if (banner != nullptr) {
+            blitCover(*banner, bx, by, bw, bh);
         } else {
-            g.fill(iconAreaX, iconAreaY, iconAreaX + iconAreaW, iconAreaY + iconAreaH, pack(0.16f, 0.18f, 0.26f, 1.0f));
-            g.fill(iconAreaX, iconAreaY + 28, iconAreaX + iconAreaW, iconAreaY + iconAreaH, pack(0.09f, 0.10f, 0.16f, 1.0f));
+            g.fill(bx, by, bx + bw, by + bh, pack(0.10f, 0.12f, 0.17f, 1.0f));
+            g.fill(bx, by + bh / 2, bx + bw, by + bh, pack(0.06f, 0.08f, 0.11f, 1.0f));
+            const std::string waitTxt = modrinthTab_ ? "Loading..." : "No Preview";
+            const int tw = g.textWidth(waitTxt);
+            if (tw < bw - 6) g.text(waitTxt, static_cast<float>(bx + (bw - tw) / 2), static_cast<float>(by + (bh - 8) / 2), 0xFF8892A4u);
         }
+        g.fill(bx, y + bannerH, bx + bw, y + bannerH + 1, pack(1.0f, 1.0f, 1.0f, 0.10f));
 
-        const int textX = x + 67;
-        const int right = x + cardW - 8;
-        const int mainWidth = 60, removeWidth = 40;
-        const bool removable = !modrinthTab_;
-        const bool configurable = !modrinthTab_ && packs[static_cast<std::size_t>(i)].iris;
-        const int textWidth = std::max(20, right - textX - mainWidth - 8 - (removable ? removeWidth + 6 : 0) - (configurable ? 56 : 0));
-        const int buttonY = y + (cardHeight - 18) / 2;
-        const int mainX = right - mainWidth;
-        const bool pinned = mouseX >= mainX && mouseX < right && mouseY >= buttonY && mouseY < buttonY + 18;
-        drawButton(g, mainX, buttonY, mainWidth, 18, buttonLabel, true, false, true, pinned ? 1.0f : 0.0f);
-        if (pinned) g.requestCursor(CursorType::PointingHand);
+        const int pad = 5;
+        const int textX = x + pad;
+        const int textMaxW = std::max(24, cardW - pad * 2);
+        g.text(ellipsize(font(), name, textMaxW), static_cast<float>(textX), static_cast<float>(y + bannerH + 4), kWhite, true, false, true);
+        g.text(ellipsize(font(), subtitle, textMaxW), static_cast<float>(textX), static_cast<float>(y + bannerH + 15), 0xFFB8B8B8u);
+
+        // Bottom row: downloads/status tag left + sharp action button(s) right.
+        const int btnH = 15;
+        const int btnY = y + cardHeight - btnH - 4;
+        const int right = x + cardW - pad;
+        const int mainW = modrinthTab_ ? 44 : 44;
+        const int mainX = right - mainW;
+        const bool inViewClick = btnY >= top - 2 && btnY + btnH <= top + viewHeight + 2;
+
         ShaderCard card;
         card.rect = Rect{x, y, cardW, cardHeight};
-        card.buttons.push_back({Rect{mainX, buttonY, mainWidth, 18}, buttonLabel, action, id, modrinthTab_ ? i : -1});
+        const bool hotMain = inViewClick && mouseX >= mainX && mouseX < right && mouseY >= btnY && mouseY < btnY + btnH;
+        drawButton(g, mainX, btnY, mainW, btnH, buttonLabel, true, enabled, true, hotMain ? 1.0f : 0.0f);
+        border(g, mainX, btnY, mainX + mainW, btnY + btnH, 1, hotMain ? withAlpha(kRed, 0.95f) : (enabled ? 0xFF10B981u : pack(1.0f, 1.0f, 1.0f, 0.25f)));
+        if (hotMain) g.requestCursor(CursorType::PointingHand);
+        if (inViewClick) card.buttons.push_back({Rect{mainX, btnY, mainW, btnH}, buttonLabel, action, id, listingIndex});
+
+        int tagRight = mainX - 4;
         if (removable) {
-            const int removeX = mainX - 6 - removeWidth;
-            const bool hot = mouseX >= removeX && mouseX < removeX + removeWidth && mouseY >= buttonY && mouseY < buttonY + 18;
-            drawButton(g, removeX, buttonY, removeWidth, 18, "Remove", true, false, true, hot ? 1.0f : 0.0f);
-            if (hot) g.requestCursor(CursorType::PointingHand);
-            card.buttons.push_back({Rect{removeX, buttonY, removeWidth, 18}, "Remove", 2, id, -1});
+            const int delW = 16;
+            const int delX = mainX - 3 - delW;
+            const bool hotDel = inViewClick && mouseX >= delX && mouseX < delX + delW && mouseY >= btnY && mouseY < btnY + btnH;
+            drawButton(g, delX, btnY, delW, btnH, "x", true, false, true, hotDel ? 1.0f : 0.0f);
+            border(g, delX, btnY, delX + delW, btnY + btnH, 1, hotDel ? withAlpha(kRed, 0.95f) : pack(1.0f, 1.0f, 1.0f, 0.22f));
+            if (hotDel) g.requestCursor(CursorType::PointingHand);
+            if (inViewClick) card.buttons.push_back({Rect{delX, btnY, delW, btnH}, "x", 2, id, -1});
+            tagRight = delX - 4;
+            if (configurable) {
+                const int cfgW = 24;
+                const int cfgX = delX - 3 - cfgW;
+                const bool hotCfg = inViewClick && mouseX >= cfgX && mouseX < cfgX + cfgW && mouseY >= btnY && mouseY < btnY + btnH;
+                drawButton(g, cfgX, btnY, cfgW, btnH, "Cfg", true, false, true, hotCfg ? 1.0f : 0.0f);
+                border(g, cfgX, btnY, cfgX + cfgW, btnY + btnH, 1, hotCfg ? withAlpha(kRed, 0.95f) : pack(1.0f, 1.0f, 1.0f, 0.22f));
+                if (hotCfg) g.requestCursor(CursorType::PointingHand);
+                if (inViewClick) card.buttons.push_back({Rect{cfgX, btnY, cfgW, btnH}, "Cfg", 6, id, -1});
+                tagRight = cfgX - 4;
+            }
         }
-        if (configurable) {
-            const int setX = mainX - 6 - removeWidth - 6 - 50;
-            const bool hot = mouseX >= setX && mouseX < setX + 50 && mouseY >= buttonY && mouseY < buttonY + 18;
-            drawButton(g, setX, buttonY, 50, 18, "Settings", true, false, true, hot ? 1.0f : 0.0f);
-            if (hot) g.requestCursor(CursorType::PointingHand);
-            card.buttons.push_back({Rect{setX, buttonY, 50, 18}, "Settings", 6, id, -1});
+        const int tagMaxW = std::max(10, tagRight - textX);
+        if (!tag.empty()) {
+            g.text(ellipsize(font(), tag, tagMaxW), static_cast<float>(textX), static_cast<float>(btnY + 4), enabled ? 0xFF10B981u : 0xFF8FD6A0u);
         }
-        g.text(ellipsize(font(), name, textWidth), static_cast<float>(textX), static_cast<float>(y + 4), kWhite, true, false, true);
-        const std::vector<std::string> lines = wrapText(font(), description, textWidth);
-        for (std::size_t line = 0; line < lines.size() && line < 2; ++line) {
-            g.text(ellipsize(font(), lines[line], textWidth), static_cast<float>(textX), static_cast<float>(y + 16 + static_cast<int>(line) * 10), 0xFFB8B8B8u);
-        }
-        if (!tag.empty()) g.text(ellipsize(font(), tag, textWidth), static_cast<float>(textX), static_cast<float>(y + 38), 0xFF8FD6A0u);
         shaderCards_.push_back(std::move(card));
     }
     g.disableScissor();
+
     if (count == 0) {
-        g.text(modrinthTab_ ? (modrinth_ != nullptr && modrinth_->busy() ? "Asking Modrinth..." : "No shader projects here yet: press Modrinth.")
-                            : "No shader packs yet: drop a zip here, or download one from Modrinth.",
-               static_cast<float>(l.listX + 4), static_cast<float>(top + 6), kGrey);
+        g.text(modrinthTab_ ? (modrinth_ != nullptr && modrinth_->busy() ? "Asking Modrinth..." : "No shader projects found. Try another search.")
+                            : "No shader packs yet: install one from Modrinth or drop a zip here.",
+               static_cast<float>(l.listX + 4), static_cast<float>(top + 8), kGrey);
     }
-    if (length > viewHeight) {  // the scroll bar
-        const int bar = std::clamp(viewHeight * viewHeight / std::max(1, length), 24, viewHeight - 4);
-        const int barY = top + static_cast<int>(shaderScroll_) * (viewHeight - bar) / std::max(1, length - viewHeight);
-        const int barX = l.listX + l.listWidth;
-        g.fill(barX, top, barX + 3, top + viewHeight, pack(0.8f, 0.8f, 0.8f, 0.2f));
-        g.fill(barX, barY, barX + 3, barY + bar, pack(0.3f, 0.0f, 0.0f, 0.6f));
+
+    // Crisp interactive scrollbar (track click + thumb drag + mouse wheel).
+    if (length > viewHeight) {
+        const int barH = std::clamp(viewHeight * viewHeight / std::max(1, length), 24, viewHeight);
+        const int maxScroll = std::max(1, length - viewHeight);
+        const int barY = top + static_cast<int>(shaderScroll_ * static_cast<float>(viewHeight - barH) / static_cast<float>(maxScroll));
+        const bool overBar = mouseX >= barX - 6 && mouseX < barX + barW + 6 && mouseY >= top && mouseY < top + viewHeight;
+        g.fill(barX, top, barX + barW, top + viewHeight, pack(1.0f, 1.0f, 1.0f, 0.14f));
+        border(g, barX, top, barX + barW, top + viewHeight, 1, pack(1.0f, 1.0f, 1.0f, 0.22f));
+        const std::uint32_t thumbColor = shaderDraggingScroll_ ? withAlpha(kRed, 1.0f) : (overBar ? pack(0.88f, 0.28f, 0.28f, 0.95f) : pack(0.72f, 0.16f, 0.16f, 0.88f));
+        g.fill(barX + 1, barY + 1, barX + barW - 1, barY + barH - 1, thumbColor);
+        g.fill(barX + 1, barY + 1, barX + barW - 1, barY + 2, pack(1.0f, 1.0f, 1.0f, 0.35f));
+        if (overBar || shaderDraggingScroll_) g.requestCursor(CursorType::PointingHand);
     }
-    if (!shaderNote_.empty()) {  // under the list, where the options pages put the hovered option's words
-        g.text(ellipsize(font(), shaderNote_, l.tipWidth), static_cast<float>(l.tipX), static_cast<float>(l.tipY), 0xFFD0C48Au);
+    if (!shaderNote_.empty()) {
+        g.text(ellipsize(font(), shaderNote_, panelW - 160), static_cast<float>(l.listX + 2), static_cast<float>(top + viewHeight + 4), 0xFFD0C48Au);
     }
 }
 
@@ -1161,6 +1262,12 @@ void VideoSettingsScreen::drawShaderSettings(GuiGraphics& g, int mouseX, int mou
     shaderCards_.push_back(std::move(header));
 
     const int length = static_cast<int>(settings_.size()) * rowStep;
+    const int barW = 6;
+    const int barX = l.listX + width + 1;
+    shaderScrollTop_ = top;
+    shaderScrollViewH_ = viewHeight;
+    shaderScrollLength_ = length;
+    shaderScrollBarX_ = barX;
     shaderScroll_ = std::clamp(shaderScroll_, 0.0f, static_cast<float>(std::max(0, length - viewHeight)));
     g.enableScissor(l.listX, top, l.listX + l.listWidth, top + viewHeight);
     int y = top - static_cast<int>(shaderScroll_);
@@ -1186,6 +1293,17 @@ void VideoSettingsScreen::drawShaderSettings(GuiGraphics& g, int mouseX, int mou
         y += rowStep;
     }
     g.disableScissor();
+    if (length > viewHeight) {
+        const int barH = std::clamp(viewHeight * viewHeight / std::max(1, length), 24, viewHeight);
+        const int maxScroll = std::max(1, length - viewHeight);
+        const int barY = top + static_cast<int>(shaderScroll_ * static_cast<float>(viewHeight - barH) / static_cast<float>(maxScroll));
+        const bool overBar = mouseX >= barX - 6 && mouseX < barX + barW + 6 && mouseY >= top && mouseY < top + viewHeight;
+        g.fill(barX, top, barX + barW, top + viewHeight, pack(1.0f, 1.0f, 1.0f, 0.14f));
+        border(g, barX, top, barX + barW, top + viewHeight, 1, pack(1.0f, 1.0f, 1.0f, 0.22f));
+        const std::uint32_t thumbColor = shaderDraggingScroll_ ? withAlpha(kRed, 1.0f) : (overBar ? pack(0.88f, 0.28f, 0.28f, 0.95f) : pack(0.72f, 0.16f, 0.16f, 0.88f));
+        g.fill(barX + 1, barY + 1, barX + barW - 1, barY + barH - 1, thumbColor);
+        if (overBar || shaderDraggingScroll_) g.requestCursor(CursorType::PointingHand);
+    }
 }
 
 void VideoSettingsScreen::render(GuiGraphics& g, int mouseX, int mouseY, const FrameTime& time) {
@@ -1214,13 +1332,14 @@ void VideoSettingsScreen::render(GuiGraphics& g, int mouseX, int mouseY, const F
         const int y = 4 + kIconHeight + i * kWidgetHeight;
         const bool over = mouseX >= kMargin && mouseX < kMargin + kPageWidth && mouseY >= y && mouseY < y + kWidgetHeight;
         ease(m.buttonHover[static_cast<std::size_t>(i)], over, dtMs);
-        drawButton(g, kMargin, y, kPageWidth, kWidgetHeight, m.pages[static_cast<std::size_t>(i)].name, true, !m.searching() && i == m.page, false, m.buttonHover[static_cast<std::size_t>(i)]);
+        drawButton(g, kMargin, y, kPageWidth, kWidgetHeight, m.pages[static_cast<std::size_t>(i)].name, true, (m.page == kShadersPage ? i == m.page : (!m.searching() && i == m.page)), false, m.buttonHover[static_cast<std::size_t>(i)]);
     }
 
     // ---- the list (or the Developer page's own panel) ----
     Option* hovered = nullptr;
+    // The pages.
     const bool developer = !m.searching() && m.page == kDeveloperPage;
-    const bool shaders = !m.searching() && m.page == kShadersPage;
+    const bool shaders = m.page == kShadersPage;
     if (shaders) {
         m.rows.clear();  // (the cards are not options: a click there is not a click on one)
         drawShaders(g, mouseX, mouseY);
@@ -1442,25 +1561,40 @@ bool VideoSettingsScreen::mouseClicked(double x, double y, int button) {
             return true;
         }
     }
-    // The Shaders page: the tabs, then the button of a card.
-    if (!m.searching() && m.page == kShadersPage) {
-        const int tabW = 100, tabH = 18;
+    // The Shaders page: scrollbar first, then the tabs, then the button of a card.
+    if (m.page == kShadersPage) {
+        const int panelW = std::max(l.listWidth, width_ - l.listX - kMargin);
+        const int panelH = std::max(60, height_ - kListTop - 36);
+        if (shaderScrollLength_ > shaderScrollViewH_ && x >= shaderScrollBarX_ - 8 && x < shaderScrollBarX_ + 14 &&
+            y >= shaderScrollTop_ && y < shaderScrollTop_ + shaderScrollViewH_) {
+            shaderDraggingScroll_ = true;
+            mouseDragged(x, y);
+            return true;
+        }
+        const int tabH = 18;
+        const int instW = 66, modW = 62, folderW = 74;
+        const int modX = l.listX + instW + 4;
+        const int folderX = modX + modW + 4;
         if (settingsPack_.empty() && y >= l.listY && y < l.listY + tabH) {
-            if (x >= l.listX && x < l.listX + tabW) {
+            if (x >= l.listX && x < l.listX + instW) {
                 navigator_.playButtonClick();
                 modrinthTab_ = false;
                 shaderScroll_ = 0.0f;
+                shaderListStale_ = true;
                 return true;
             }
-            if (x >= l.listX + tabW + 4 && x < l.listX + 2 * tabW + 4) {
+            if (x >= modX && x < modX + modW) {
                 navigator_.playButtonClick();
                 modrinthTab_ = true;
                 shaderScroll_ = 0.0f;
                 if (modrinth_ == nullptr) modrinth_ = std::make_unique<ModrinthShaders>();
-                if (listings_.empty()) modrinth_->search({});
+                if (listings_.empty()) {
+                    static constexpr const char* kSorts[4] = {"downloads", "relevance", "newest", "updated"};
+                    modrinth_->search(model_->query, kSorts[std::clamp(shaderSortIndex_, 0, 3)]);
+                }
                 return true;
             }
-            if (x >= l.listX + 2 * (tabW + 4) && x < l.listX + 3 * tabW + 8) {
+            if (x >= folderX && x < folderX + folderW) {
                 navigator_.playButtonClick();
                 if (services_.shaders != nullptr) {
                     std::error_code ec;
@@ -1525,12 +1659,20 @@ bool VideoSettingsScreen::mouseClicked(double x, double y, int button) {
                         settingsChanged_ = settingsChanged_ || !settingsChosen_.empty();
                         settingsChosen_.clear();
                         break;
+                    case 11: {
+                        static constexpr const char* kSorts[4] = {"downloads", "relevance", "newest", "updated"};
+                        shaderSortIndex_ = (shaderSortIndex_ + 1) % 4;
+                        shaderScroll_ = 0.0f;
+                        if (modrinth_ == nullptr) modrinth_ = std::make_unique<ModrinthShaders>();
+                        modrinth_->search(model_->query, kSorts[shaderSortIndex_]);
+                        break;
+                    }
                     default: break;
                 }
                 return true;
             }
         }
-        if (x >= l.listX && x < l.listX + l.listWidth && y >= l.listY && y < l.listY + l.listHeight) return true;
+        if (x >= l.listX && x < l.listX + panelW && y >= l.listY && y < l.listY + panelH) return true;
     }
     // The Developer page's panel: its own buttons, and nothing else in the list area.
     if (!m.searching() && m.page == kDeveloperPage) {
@@ -1615,6 +1757,13 @@ bool VideoSettingsScreen::mouseClicked(double x, double y, int button) {
 void VideoSettingsScreen::mouseDragged(double x, double y) {
     VideoSettingsModel& m = *model_;
     const Layout& l = layout_;
+    if (shaderDraggingScroll_) {
+        const int maxScroll = std::max(1, shaderScrollLength_ - shaderScrollViewH_);
+        const int barH = std::clamp(shaderScrollViewH_ * shaderScrollViewH_ / std::max(1, shaderScrollLength_), 24, std::max(24, shaderScrollViewH_));
+        const double t = (y - shaderScrollTop_ - barH / 2.0) / std::max(1.0, static_cast<double>(shaderScrollViewH_ - barH));
+        shaderScroll_ = static_cast<float>(std::clamp(t, 0.0, 1.0) * maxScroll);
+        return;
+    }
     if (m.draggingScroll) {
         const int maxScroll = std::max(1, m.totalLength - l.listHeight);
         const int bar = std::clamp(l.listHeight * l.listHeight / std::max(1, m.totalLength), 32, l.listHeight - 8);
@@ -1638,20 +1787,19 @@ void VideoSettingsScreen::mouseDragged(double x, double y) {
 void VideoSettingsScreen::mouseReleased(double x, double y, int button) {
     model_->dragging = nullptr;
     model_->draggingScroll = false;
+    shaderDraggingScroll_ = false;
     Screen::mouseReleased(x, y, button);
 }
 
 bool VideoSettingsScreen::mouseScrolled(double x, double y, double dy) {
     VideoSettingsModel& m = *model_;
     const Layout& l = layout_;
-    if (!m.searching() && m.page == kShadersPage) {
-        if (x < l.listX || x >= l.listX + l.listWidth + 6 || y < l.listY || y >= l.listY + l.listHeight) return Screen::mouseScrolled(x, y, dy);
-        const int count = modrinthTab_ ? static_cast<int>(listings_.size())
-                                       : (services_.shaders != nullptr ? static_cast<int>(services_.shaders->packs().size()) : 0);
-        const int viewHeight = std::max(20, l.listHeight - 24);
-        const int length = settingsPack_.empty() ? count * 64 : static_cast<int>(settings_.size()) * 22;
-        const int maxScroll = std::max(0, length - viewHeight);
-        shaderScroll_ = std::clamp(shaderScroll_ - static_cast<float>(dy) * 22.0f, 0.0f, static_cast<float>(maxScroll));
+    if (m.page == kShadersPage) {
+        const int panelW = std::max(l.listWidth, width_ - l.listX - kMargin);
+        const int panelH = std::max(60, height_ - kListTop - 36);
+        if (x < l.listX || x >= l.listX + panelW + 6 || y < l.listY || y >= l.listY + panelH) return Screen::mouseScrolled(x, y, dy);
+        const int maxScroll = std::max(0, shaderScrollLength_ - shaderScrollViewH_);
+        shaderScroll_ = std::clamp(shaderScroll_ - static_cast<float>(dy) * 28.0f, 0.0f, static_cast<float>(maxScroll));
         return true;
     }
     if (x < l.listX || x >= l.listX + l.listWidth + 6 || y < l.listY || y >= l.listY + l.listHeight) return Screen::mouseScrolled(x, y, dy);

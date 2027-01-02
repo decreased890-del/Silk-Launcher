@@ -20,6 +20,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <random>
 #include <set>
@@ -165,11 +166,13 @@ struct MobKit {
 // Villager.assignProfessionWhenSpawned and VillagerProfession), the level its experience buys (Villager.setVillagerXp), the offers of that
 // level (Villager.updateTrades), and when it last restocked (Villager.restock: twice a day, 2400 ticks apart at the least).
 struct VillagerTrader {
-    std::string profession;                       // "" while it has no workstation ("none"); a "nitwit" never trades
-    int level = 0;                                // 1 novice .. 5 master, 0 until a workstation is claimed
-    int xp = 0;                                   // Villager.VILLAGER_XP
-    std::array<int, 3> workstation{-1, -1, -1};   // the block it works at (the game's JOB_SITE memory); -1 for none
-    std::vector<MerchantOffer> offers;            // the offers of every level it has reached, in the order it made them
+    static constexpr std::array<int, 3> kNoWorkstation = {std::numeric_limits<int>::min(), std::numeric_limits<int>::min(), std::numeric_limits<int>::min()};
+    std::string profession;                           // "" while it has no workstation ("none"); a "nitwit" never trades
+    int level = 0;                                    // 1 novice .. 5 master, 0 until a workstation is claimed
+    int xp = 0;                                       // Villager.VILLAGER_XP
+    std::array<int, 3> workstation = kNoWorkstation;  // the block it works at (the game's JOB_SITE memory); kNoWorkstation for none
+    [[nodiscard]] bool hasWorkstation() const { return workstation != kNoWorkstation; }
+    std::vector<MerchantOffer> offers;                // the offers of every level it has reached, in the order it made them
     int restocksToday = 0;
     int lastRestock = 0;                          // game time of the last restock
     int lastRestockDay = -1;                      // the day of it (the counter of the two a day)

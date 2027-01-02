@@ -3150,7 +3150,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
 // Whether another live villager already works at this block (the POI claim: one job site, one villager).
 bool Mobs::workstationClaimed(int selfId, const std::array<int, 3>& pos) const {
     for (const Mob& other : mobs_) {
-        if (other.id == selfId || other.dead() || !other.trader) continue;
+        if (other.id == selfId || other.dead() || !other.trader || !other.trader->hasWorkstation()) continue;
         if (other.trader->workstation == pos) return true;
     }
     return false;
@@ -3177,7 +3177,7 @@ void Mobs::tickVillager(Mob& m, const MobTick& in) {
 
     if (check && trader.profession.empty()) {
         const int bx = fl(m.x), by = fl(m.y), bz = fl(m.z);
-        std::array<int, 3> best{-1, -1, -1};
+        std::array<int, 3> best = VillagerTrader::kNoWorkstation;
         std::string profession;
         int bestDistance = std::numeric_limits<int>::max();
         for (int dy = -4; dy <= 4; ++dy) {
@@ -3197,7 +3197,7 @@ void Mobs::tickVillager(Mob& m, const MobTick& in) {
                 }
             }
         }
-        if (best[0] >= 0 && !profession.empty()) {  // a free job site: claim it immediately even if trades JSON is still loading
+        if (bestDistance < std::numeric_limits<int>::max() && !profession.empty()) {  // a free job site: claim it immediately even if trades JSON is still loading
             trader.workstation = best;
             trader.profession = profession;
             trader.level = 1;
@@ -3213,7 +3213,7 @@ void Mobs::tickVillager(Mob& m, const MobTick& in) {
         for (int lvl = 1; lvl <= std::max(1, trader.level); ++lvl) addTrades(m, lvl, in);
     }
 
-    if (check && !trader.profession.empty() && trader.workstation[0] >= 0) {  // the job site is still there, and still the same job
+    if (check && !trader.profession.empty() && trader.hasWorkstation()) {  // the job site is still there, and still the same job
         const std::array<int, 3> pos = trader.workstation;
         if (level.isLoaded(pos[0], pos[2])) {
             const char* job = professionOfWorkstation(blockRegistry().type(level.block(pos[0], pos[1], pos[2])).name);
@@ -3222,7 +3222,7 @@ void Mobs::tickVillager(Mob& m, const MobTick& in) {
                 trader.profession.clear();
                 trader.level = 0;
                 trader.xp = 0;
-                trader.workstation = {-1, -1, -1};
+                trader.workstation = VillagerTrader::kNoWorkstation;
                 trader.offers.clear();
             }
         }
@@ -3897,7 +3897,7 @@ NbtTag Mobs::toNbt() const {
             if (!trader.profession.empty()) job.put("profession", NbtTag::ofString(trader.profession));
             job.put("food", NbtTag::ofInteger(NbtTag::Type::Int, trader.food));
             job.put("level", NbtTag::ofInteger(NbtTag::Type::Int, trader.level)).put("xp", NbtTag::ofInteger(NbtTag::Type::Int, trader.xp));
-            if (trader.workstation[0] >= 0) {
+            if (trader.hasWorkstation()) {
                 NbtTag site;
                 site.type = NbtTag::Type::IntArray;
                 for (const int part : trader.workstation) site.numbers.push_back(part);
@@ -4052,7 +4052,7 @@ void Mobs::fromNbt(const NbtTag& tag) {
             trader.restocksToday = static_cast<int>(job->getInt("restocksToday"));
             trader.lastRestock = static_cast<int>(job->getInt("lastRestock"));
             trader.lastRestockDay = static_cast<int>(job->getInt("lastRestockDay", -1));
-            trader.workstation = {-1, -1, -1};
+            trader.workstation = VillagerTrader::kNoWorkstation;
             if (const NbtTag* site = job->get("workstation"); site != nullptr && site->numbers.size() == 3) {
                 trader.workstation = {static_cast<int>(site->numbers[0]), static_cast<int>(site->numbers[1]), static_cast<int>(site->numbers[2])};
             }

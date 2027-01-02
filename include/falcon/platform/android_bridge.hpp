@@ -39,6 +39,7 @@ struct HostCallbacks {
     std::function<void(const std::string& url)> openWebAddress;
     std::function<void(const std::string& path)> openFolder;
     std::function<void(int exitCode, const std::string& error)> onGameFinished;
+    std::function<std::vector<unsigned char>(const unsigned char* data, std::size_t size)> decodeImage;
 };
 
 // Host setup (called from JNI)
@@ -98,6 +99,7 @@ void setClipboardText(const std::string& text);
 void showErrorDialog(const std::string& title, const std::string& message);
 void openWebAddress(const std::string& url);
 void openFolder(const std::string& path);
+[[nodiscard]] std::vector<unsigned char> decodeImage(const unsigned char* data, std::size_t size);
 void notifyGameFinished(int exitCode, const std::string& error);
 
 }  // namespace falcon::android

@@ -218,6 +218,36 @@ JNIEXPORT void JNICALL Java_com_falcon_launcher_NativeBridge_nativeInitHost(
     cb.onSoftKeyboard = [](bool show) {
         callHostVoidBool(copyHostRef(g_hostObj), "onSoftKeyboardRequested", show);
     };
+    cb.decodeImage = [](const unsigned char* data, std::size_t size) -> std::vector<unsigned char> {
+        jobject host = copyHostRef(g_hostObj);
+        if (host == nullptr || data == nullptr || size == 0) return {};
+        ScopedJniEnv scoped;
+        if (scoped.env == nullptr) return {};
+        JNIEnv* e = scoped.env;
+        jclass cls = e->GetObjectClass(host);
+        if (cls == nullptr) return {};
+        jmethodID mid = e->GetMethodID(cls, "decodeImage", "([B)[B");
+        std::vector<unsigned char> out;
+        if (mid != nullptr) {
+            jbyteArray input = e->NewByteArray(static_cast<jsize>(size));
+            if (input != nullptr) {
+                e->SetByteArrayRegion(input, 0, static_cast<jsize>(size), reinterpret_cast<const jbyte*>(data));
+                auto* res = static_cast<jbyteArray>(e->CallObjectMethod(host, mid, input));
+                e->DeleteLocalRef(input);
+                clearException(e, "decodeImage");
+                if (res != nullptr) {
+                    const jsize len = e->GetArrayLength(res);
+                    if (len > 8) {
+                        out.resize(static_cast<std::size_t>(len));
+                        e->GetByteArrayRegion(res, 0, len, reinterpret_cast<jbyte*>(out.data()));
+                    }
+                    e->DeleteLocalRef(res);
+                }
+            }
+        }
+        e->DeleteLocalRef(cls);
+        return out;
+    };
     falcon::android::setHostCallbacks(std::move(cb));
 }
 

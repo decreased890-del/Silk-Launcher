@@ -111,13 +111,14 @@ ModrinthShaders::~ModrinthShaders() {
     state_->wake.notify_all();
 }
 
-void ModrinthShaders::search(std::string query) {
+void ModrinthShaders::search(std::string query, std::string sort) {
     // The pictures of the previous search are not the next one's; the screen keys its textures by URL.
-    state_->post([state = state_, query = std::move(query)] {
+    if (sort != "downloads" && sort != "relevance" && sort != "newest" && sort != "updated") sort = "downloads";
+    state_->post([state = state_, query = std::move(query), sort = std::move(sort)] {
         const std::string facets = percentEncode("[[\"project_type:shader\"]]");
         Url url;
         if (!parseUrl("https://api.modrinth.com", url)) return;
-        url.path = "/v2/search?limit=12&index=downloads&facets=" + facets;
+        url.path = "/v2/search?limit=18&index=" + percentEncode(sort) + "&facets=" + facets;
         if (!query.empty()) url.path += "&query=" + percentEncode(query);
         const HttpAnswer answer = httpsRequestPatient("GET", url.host, url.path);
         std::vector<ShaderListing> hits;
@@ -136,12 +137,14 @@ void ModrinthShaders::search(std::string query) {
                     ShaderListing listing;
                     listing.projectId = hit["project_id"].get<std::string>();
                     listing.title = hit.contains("title") && hit["title"].is_string() ? hit["title"].get<std::string>() : listing.projectId;
+                    if (hit.contains("author") && hit["author"].is_string()) listing.author = hit["author"].get<std::string>();
                     listing.description = descriptionOf(hit);
                     if (hit.contains("downloads") && hit["downloads"].is_number_integer()) listing.downloads = hit["downloads"].get<long long>();
                     if (hit.contains("icon_url") && hit["icon_url"].is_string()) listing.iconUrl = hit["icon_url"].get<std::string>();
+                    if (hit.contains("featured_gallery") && hit["featured_gallery"].is_string()) listing.bannerUrl = hit["featured_gallery"].get<std::string>();
                     // The first gallery picture is the project's banner (Modrinth's own card art).
                     // Modrinth returns gallery as an array of URL strings (not objects).
-                    if (hit.contains("gallery") && hit["gallery"].is_array()) {
+                    if (listing.bannerUrl.empty() && hit.contains("gallery") && hit["gallery"].is_array()) {
                         for (const nlohmann::json& picture : hit["gallery"]) {
                             std::string bannerUrl;
                             if (picture.is_string()) {
@@ -151,11 +154,14 @@ void ModrinthShaders::search(std::string query) {
                             } else {
                                 continue;
                             }
-                            if (listing.bannerUrl.empty()) listing.bannerUrl = std::move(bannerUrl);
+                            if (!bannerUrl.empty()) {
+                                listing.bannerUrl = std::move(bannerUrl);
+                                break;
+                            }
                         }
                     }
                     hits.push_back(std::move(listing));
-                    if (hits.size() >= 12) break;
+                    if (hits.size() >= 18) break;
                 }
             }
         }
@@ -170,10 +176,11 @@ void ModrinthShaders::search(std::string query) {
         {
             std::lock_guard<std::mutex> lock(state->mutex);
             for (const ShaderListing& listing : state->results) {
-                for (const std::string& imageUrl : {listing.iconUrl, listing.bannerUrl}) {
+                // Download banner first so the 3-column card grid fills with real preview art immediately.
+                for (const std::string& imageUrl : {listing.bannerUrl, listing.iconUrl}) {
                     if (imageUrl.empty() || state->picturesAsked.contains(imageUrl)) continue;
                     state->picturesAsked.insert(imageUrl);
-                    wanted.emplace_back(imageUrl, imageUrl == listing.iconUrl ? "icon" : "banner");
+                    wanted.emplace_back(imageUrl, imageUrl == listing.bannerUrl ? "banner" : "icon");
                 }
             }
         }

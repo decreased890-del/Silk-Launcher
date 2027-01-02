@@ -91,6 +91,12 @@ private:
     std::string shaderNote_;               // the last action's word (applied, installed, why it failed)
     bool modrinthTab_ = false;             // the Modrinth results are shown rather than the installed packs
     bool shaderListStale_ = true;          // the pack folder is read again before the next draw
+    bool shaderDraggingScroll_ = false;    // scrollbar thumb is actively being dragged on the Shaders page
+    int shaderSortIndex_ = 0;              // 0 Popular (downloads), 1 Relevance, 2 Newest, 3 Updated
+    int shaderScrollTop_ = 0;              // cached list viewport top (for scrollbar drag)
+    int shaderScrollViewH_ = 0;            // cached list viewport height (for scrollbar drag)
+    int shaderScrollLength_ = 0;           // cached total scrollable content height (for scrollbar drag)
+    int shaderScrollBarX_ = 0;             // cached scrollbar left X (for hit testing)
     float shaderScroll_ = 0.0f;
     // The settings of one pack, shown over the cards (empty: the cards). Applied when left.
     std::string settingsPack_;

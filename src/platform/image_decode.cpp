@@ -131,6 +131,32 @@ std::optional<Image> decodeImageWithSystem(const std::vector<unsigned char>& byt
 
 }  // namespace falcon
 
+#elif defined(__ANDROID__)
+
+#include "falcon/platform/android_bridge.hpp"
+
+#include <cstdint>
+#include <cstring>
+
+namespace falcon {
+std::optional<Image> decodeImageWithSystem(const std::vector<unsigned char>& bytes) {
+    if (bytes.empty()) return std::nullopt;
+    const std::vector<unsigned char> raw = falcon::android::decodeImage(bytes.data(), bytes.size());
+    if (raw.size() < 8) return std::nullopt;
+    std::uint32_t w = 0, h = 0;
+    std::memcpy(&w, raw.data(), 4);
+    std::memcpy(&h, raw.data() + 4, 4);
+    if (w == 0 || h == 0 || w > 4096 || h > 4096) return std::nullopt;
+    const std::size_t expected = 8u + static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4u;
+    if (raw.size() != expected) return std::nullopt;
+    Image img;
+    img.width = static_cast<int>(w);
+    img.height = static_cast<int>(h);
+    img.rgba.assign(raw.begin() + 8, raw.end());
+    return img;
+}
+}  // namespace falcon
+
 #else
 
 namespace falcon {

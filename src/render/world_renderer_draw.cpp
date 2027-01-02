@@ -1427,11 +1427,17 @@ void WorldRenderer::updateLightmap() {
             const float mixed[3] = {1.0f, 0.84705883f + (1.0f - 0.84705883f) * tint, 0.54901963f + (1.0f - 0.54901963f) * tint};
             float color[3];
             for (int c = 0; c < 3; ++c) color[c] = std::clamp(skyState_.ambient[c] + skyState_.skyLightColor[c] * skyBrightness + mixed[c] * blockBrightness, 0.0f, 1.0f);
+            const float baseGamma = std::clamp(brightness_, 0.0f, 1.0f);
             const float m = std::max({color[0], color[1], color[2]});
             if (m > 0.0f) {
                 const float inverted = 1.0f - m;
                 const float lift = (1.0f - inverted * inverted * inverted * inverted) / m;
-                for (float& c : color) c = c + (c * lift - c) * brightness_;
+                for (float& c : color) c = c + (c * lift - c) * baseGamma;
+            }
+            // Gamma Utils fullbright: values above 1.0 lift every light level (including pitch-black 0.0 caves/night/Nether) cleanly to full clarity.
+            if (brightness_ > 1.0f) {
+                const float full = std::clamp((brightness_ - 1.0f) / 9.0f, 0.0f, 1.0f);
+                for (float& c : color) c += (1.0f - c) * full;
             }
             // Night vision pulls every level toward full, so that even a cave and a moonless night are lit (a simplification of what the effect's screen pass does);
             // blindness and darkness then keep only `effectDim_` of it.

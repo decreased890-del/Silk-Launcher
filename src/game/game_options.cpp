@@ -230,7 +230,7 @@ void GameOptions::load(const OptionsFile& f) {
     fullscreen = f.getBool("fullscreen", fullscreen);
     exclusiveFullscreen = f.getBool("exclusiveFullscreen", exclusiveFullscreen);
     exclusiveFullscreenMode = std::max(-1, f.getInt("fullscreenMode", exclusiveFullscreenMode));
-    gamma = readUnit(f, "gamma", gamma);
+    gamma = readUnit(f, "gamma", gamma, 0.0, 15.0);
     if (f.contains("graphicsBackend")) {
         graphicsApi = parseGraphicsApi(f.getString("graphicsBackend"), graphicsApi);
     } else if (f.contains("graphicsApi")) {

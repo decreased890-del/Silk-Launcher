@@ -155,11 +155,16 @@ std::array<float, 3> lightMapColor(int sky, int block, float gamma) {
         const float tint = kTint[static_cast<std::size_t>(i)] + (1.0f - kTint[static_cast<std::size_t>(i)]) * (0.9f * parabolic);
         c[static_cast<std::size_t>(i)] = std::clamp(g_entitySky.ambient[static_cast<std::size_t>(i)] + g_entitySky.color[static_cast<std::size_t>(i)] * skyBrightness + tint * blockBrightness, 0.0f, 1.0f);
     }
+    const float baseGamma = std::clamp(gamma, 0.0f, 1.0f);
     const float m = std::max({c[0], c[1], c[2]});
     if (m > 0.0f) {
         const float inverted = 1.0f - m;
         const float scaled = (1.0f - inverted * inverted * inverted * inverted) / m;
-        for (float& v : c) v += (v * scaled - v) * gamma;
+        for (float& v : c) v += (v * scaled - v) * baseGamma;
+    }
+    if (gamma > 1.0f) {
+        const float full = std::clamp((gamma - 1.0f) / 9.0f, 0.0f, 1.0f);
+        for (float& v : c) v += (1.0f - v) * full;
     }
     return c;
 }
@@ -951,13 +956,22 @@ void HandRenderer::drawHand(WorldRenderer& world, const HandFrame& frame, bool o
             const double bob = fraction < 0.8 ? std::abs(std::cos(remaining / 4.0 * kPi) * 0.1) : 0.0;
             const double power = 1.0 - std::pow(fraction, 27.0);
             pose = sway * translate(power * 0.6 * s, bob - power * 0.5, 0.0) * rotY(s * power * 90.0) * rotX(power * 10.0) * rotZ(s * power * 30.0) * arm;
-        } else if (name == "bow" || name == "crossbow" || name == "trident" || isSpear) {
+        } else if (isSpear) {
+            // Official MC Java 1.21.11 / 26.x (Mounts of Mayhem) couched horizontal spear charge pose:
+            // smoothly lifts from held idle into a forward-leveled lance aimed at the crosshair with subtle charge tremor.
+            const double elapsed = properties.useDuration;
+            const double t = std::clamp(elapsed / 5.0, 0.0, 1.0);
+            const double eased = t * t * (3.0 - 2.0 * t);
+            const double tremor = std::sin(elapsed * 1.4) * 0.008 * eased;
+            pose = pose * translate(s * (-0.18 * eased), 0.14 * eased + tremor, -0.10 * eased) *
+                   rotX(-58.0 * eased) * rotY(s * (10.0 * eased)) * rotZ(s * (-18.0 * eased));
+        } else if (name == "bow" || name == "crossbow" || name == "trident") {
             const double elapsed = properties.useDuration;
             double pull = elapsed / 20.0;
             if (name == "crossbow") {
                 pose = pose * translate(s * -0.4785682, -0.094387, 0.05731531) * rotX(-11.935) * rotY(s * 65.3);
                 pull = properties.crossbowPull;
-            } else if (name == "trident" || isSpear) {
+            } else if (name == "trident") {
                 pose = pose * translate(s * -0.35, 0.35, 0.15) * rotX(-45.0) * rotY(s * 28.0);
                 pull = std::min(1.0, elapsed / 10.0);
             } else {
@@ -965,7 +979,7 @@ void HandRenderer::drawHand(WorldRenderer& world, const HandFrame& frame, bool o
                 pull = std::min(1.0, (pull * pull + 2.0 * pull) / 3.0);
             }
             const double wobble = std::sin((elapsed - 0.1) * 1.3) * std::max(0.0, pull - 0.1) * 0.004;
-            pose = pose * rotZ(s * -9.785) * translate(0.0, wobble, pull * ((name == "trident" || isSpear) ? 0.22 : 0.04)) * scaleBy(1.0, 1.0, 1.0 + pull * 0.2) * rotY(s * -45.0);
+            pose = pose * rotZ(s * -9.785) * translate(0.0, wobble, pull * (name == "trident" ? 0.22 : 0.04)) * scaleBy(1.0, 1.0, 1.0 + pull * 0.2) * rotY(s * -45.0);
         }
         pose = pose * applyTransform(model.transform, leftHand) * translate(-0.5, -0.5, -0.5);
     }

@@ -5,6 +5,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.view.Surface
 import android.widget.Toast
@@ -26,6 +28,7 @@ object NativeBridge {
         fun showErrorDialog(title: String, message: String)
         fun onCursorCapturedChanged(captured: Boolean)
         fun onSoftKeyboardRequested(show: Boolean)
+        fun decodeImage(bytes: ByteArray): ByteArray?
     }
 
     interface LauncherHostCallbacks {
@@ -176,5 +179,48 @@ object NativeBridge {
         override fun onCursorCapturedChanged(captured: Boolean) {}
 
         override fun onSoftKeyboardRequested(show: Boolean) {}
+
+        override fun decodeImage(bytes: ByteArray): ByteArray? {
+            if (bytes.isEmpty()) return null
+            return try {
+                val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+                val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
+                val maxDim = 512
+                val bmp = if (decoded.width > maxDim || decoded.height > maxDim) {
+                    val scale = maxDim.toFloat() / maxOf(decoded.width, decoded.height).toFloat()
+                    val nw = maxOf(1, (decoded.width * scale).toInt())
+                    val nh = maxOf(1, (decoded.height * scale).toInt())
+                    val scaled = Bitmap.createScaledBitmap(decoded, nw, nh, true)
+                    if (scaled !== decoded) decoded.recycle()
+                    scaled
+                } else {
+                    decoded
+                }
+                val w = bmp.width
+                val h = bmp.height
+                val pixels = IntArray(w * h)
+                bmp.getPixels(pixels, 0, w, 0, 0, w, h)
+                bmp.recycle()
+                val out = ByteArray(8 + w * h * 4)
+                out[0] = (w and 0xFF).toByte()
+                out[1] = ((w ushr 8) and 0xFF).toByte()
+                out[2] = ((w ushr 16) and 0xFF).toByte()
+                out[3] = ((w ushr 24) and 0xFF).toByte()
+                out[4] = (h and 0xFF).toByte()
+                out[5] = ((h ushr 8) and 0xFF).toByte()
+                out[6] = ((h ushr 16) and 0xFF).toByte()
+                out[7] = ((h ushr 24) and 0xFF).toByte()
+                var o = 8
+                for (c in pixels) {
+                    out[o++] = ((c ushr 16) and 0xFF).toByte() // R
+                    out[o++] = ((c ushr 8) and 0xFF).toByte()  // G
+                    out[o++] = (c and 0xFF).toByte()           // B
+                    out[o++] = ((c ushr 24) and 0xFF).toByte() // A
+                }
+                out
+            } catch (_: Throwable) {
+                null
+            }
+        }
     }
 }

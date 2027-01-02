@@ -187,10 +187,15 @@ vec3 lightColor(float sky, float blk) {
     vec3 color = vec3(sky_brightness) + mix(vec3(1.0, 0.84705883, 0.54901963), vec3(1.0), 0.9 * parabolic) * block_brightness;
     color = clamp(color, 0.0, 1.0);
     float m = max(max(color.r, color.g), color.b);
+    float baseGamma = clamp(uGamma, 0.0, 1.0);
     if (m > 0.0) {
         float inverted = 1.0 - m;
         vec3 notGamma = color * ((1.0 - inverted * inverted * inverted * inverted) / m);
-        color = mix(color, notGamma, uGamma);
+        color = mix(color, notGamma, baseGamma);
+    }
+    if (uGamma > 1.0) {
+        float full = clamp((uGamma - 1.0) / 9.0, 0.0, 1.0);
+        color = mix(color, vec3(1.0), full);
     }
     return color;
 }
