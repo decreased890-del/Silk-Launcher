@@ -7,6 +7,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -1000,14 +1001,52 @@ std::string adaptShaderPackTo300Es(const std::string& source, bool isVertex) {
 
         pos = end == std::string::npos ? source.size() : end + 1;
     }
-    // Promote known desktop-GLSL mixed int/float arithmetic (e.g. `frameCounter * 0.5`, `2 * 0.5`)
-    // because strict GLSL ES 3.00 drivers (Mali S0001) reject implicit int->float conversions.
+    // Comprehensive GLSL ES 3.00 int->float promotion pass for strict Mali/Adreno drivers (S0001):
+    // handles float declarations initialized with int literals, mixed arithmetic with float vars/literals,
+    // ternaries, compound assignments, float-only builtins (pow/sin/cos/floor/...), mixed-arg builtins
+    // (min/max/clamp/mix/step/smoothstep), and `return <intLit>;` inside float functions.
     auto promoteMixedIntFloat = [](const std::string& src) -> std::string {
-        const auto isIntUniform = [](const std::string& w) {
-            return w == "worldTime" || w == "worldDay" || w == "frameCounter" || w == "moonPhase" ||
-                   w == "isEyeInWater" || w == "entityId" || w == "blockEntityId" ||
-                   w == "currentRenderedItemId" || w == "heldItemId" || w == "heldItemId2" ||
-                   w == "heldBlockLightValue" || w == "heldBlockLightValue2" || w == "gl_VertexID";
+        std::unordered_set<std::string> floatVars = {
+            "frameTimeCounter", "frameTime", "sunAngle", "shadowAngle", "rainStrength", "wetness",
+            "thunderStrength", "aspectRatio", "viewWidth", "viewHeight", "near", "far", "alphaTestRef",
+            "blindness", "nightVision", "screenBrightness", "darknessFactor", "darknessLightFactor",
+            "centerDepthSmooth", "fogColor", "skyColor", "cameraPosition", "previousCameraPosition",
+            "chunkOffset", "shadowLightPosition", "sunPosition", "moonPosition", "upPosition",
+            "entityColor", "gl_Position", "gl_FragCoord", "vaPosition", "vaUV0", "vaColor", "vaNormal",
+            "gl_Color", "gl_Normal", "gl_MultiTexCoord0", "gl_MultiTexCoord1", "falconAtlasRows",
+            "falconLodCell", "falconLodFloor", "falconLodWaterId", "falconAlphaRef", "irisFogFragCoord"
+        };
+        std::unordered_set<std::string> intVars = {
+            "worldTime", "worldDay", "frameCounter", "moonPhase", "isEyeInWater", "entityId",
+            "blockEntityId", "currentRenderedItemId", "heldItemId", "heldItemId2",
+            "heldBlockLightValue", "heldBlockLightValue2", "gl_VertexID", "gl_InstanceID",
+            "eyeBrightness", "eyeBrightnessSmooth", "falconLodPass"
+        };
+        const auto isFloatType = [](const std::string& w) {
+            return w == "float" || w == "vec2" || w == "vec3" || w == "vec4";
+        };
+        const auto isIntOrBoolType = [](const std::string& w) {
+            return w == "int" || w == "uint" || w == "bool" ||
+                   w == "ivec2" || w == "ivec3" || w == "ivec4" ||
+                   w == "uvec2" || w == "uvec3" || w == "uvec4" ||
+                   w == "bvec2" || w == "bvec3" || w == "bvec4";
+        };
+        const auto isQual = [](const std::string& w) {
+            return w == "const" || w == "uniform" || w == "in" || w == "out" || w == "varying" ||
+                   w == "attribute" || w == "highp" || w == "mediump" || w == "lowp" ||
+                   w == "flat" || w == "smooth" || w == "centroid" || w == "invariant";
+        };
+        const auto isFloatOnlyFn = [](const std::string& w) {
+            return w == "pow" || w == "sqrt" || w == "inversesqrt" || w == "exp" || w == "log" ||
+                   w == "exp2" || w == "log2" || w == "sin" || w == "cos" || w == "tan" ||
+                   w == "asin" || w == "acos" || w == "atan" || w == "sinh" || w == "cosh" || w == "tanh" ||
+                   w == "fract" || w == "floor" || w == "ceil" || w == "round" || w == "trunc" ||
+                   w == "radians" || w == "degrees" || w == "sign" || w == "normalize" ||
+                   w == "length" || w == "distance" || w == "dot" || w == "reflect" || w == "refract";
+        };
+        const auto isMixedArgFn = [](const std::string& w) {
+            return w == "max" || w == "min" || w == "clamp" || w == "mix" || w == "step" ||
+                   w == "smoothstep" || w == "silk_mod" || w == "silk_fma";
         };
         const auto isFloatLit = [](const std::string& s) {
             return s.find('.') != std::string::npos || s.find('e') != std::string::npos || s.find('E') != std::string::npos ||
@@ -1018,13 +1057,72 @@ std::string adaptShaderPackTo300Es(const std::string& source, bool isVertex) {
             if (s.back() == 'u' || s.back() == 'U' || s.back() == 'f' || s.back() == 'F') return false;
             if (s.find('.') != std::string::npos || s.find('e') != std::string::npos || s.find('E') != std::string::npos) return false;
             if (s.size() >= 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) return false;
+            for (char c : s) if (!std::isdigit(static_cast<unsigned char>(c))) return false;
             return true;
         };
         const auto isArithOp = [](const GlslToken& t) {
             return t.kind == GlslToken::Punct && (t.text == "+" || t.text == "-" || t.text == "*" || t.text == "/");
         };
+        const auto isFloatVar = [&](const std::string& w) { return floatVars.contains(w) && !intVars.contains(w); };
+        const auto isIntUniform = [](const std::string& w) {
+            return w == "worldTime" || w == "worldDay" || w == "frameCounter" || w == "moonPhase" ||
+                   w == "isEyeInWater" || w == "entityId" || w == "blockEntityId" ||
+                   w == "currentRenderedItemId" || w == "heldItemId" || w == "heldItemId2" ||
+                   w == "heldBlockLightValue" || w == "heldBlockLightValue2" || w == "gl_VertexID";
+        };
+
+        // Pass 1: collect float-typed vs int/bool-typed variable declarations (skip `#` lines).
+        {
+            bool inComment = false;
+            std::size_t lineStart = 0;
+            while (lineStart < src.size()) {
+                const std::size_t nl = src.find('\n', lineStart);
+                const std::size_t lineEnd = nl == std::string::npos ? src.size() : nl;
+                const std::string ln = src.substr(lineStart, lineEnd - lineStart);
+                std::size_t first = 0;
+                while (first < ln.size() && (ln[first] == ' ' || ln[first] == '\t')) ++first;
+                if (!inComment && !(first < ln.size() && ln[first] == '#')) {
+                    const std::vector<GlslToken> toks = tokenizeGlsl(ln);
+                    std::size_t i = 0;
+                    while (i < toks.size() && toks[i].kind == GlslToken::Ident && isQual(toks[i].text)) ++i;
+                    if (i + 1 < toks.size() && toks[i].kind == GlslToken::Ident &&
+                        (isFloatType(toks[i].text) || isIntOrBoolType(toks[i].text))) {
+                        const bool asFloat = isFloatType(toks[i].text);
+                        const bool isFn = (i + 2 < toks.size() && toks[i + 2].kind == GlslToken::Punct && toks[i + 2].text == "(");
+                        if (!isFn) {
+                            int depth = 0;
+                            for (std::size_t k = i + 1; k < toks.size(); ++k) {
+                                if (toks[k].kind == GlslToken::Punct) {
+                                    if (toks[k].text == "(" || toks[k].text == "[") ++depth;
+                                    else if (toks[k].text == ")" || toks[k].text == "]") --depth;
+                                    else if (toks[k].text == ";") break;
+                                    else if (toks[k].text == "," && depth == 0) continue;
+                                }
+                                if (depth == 0 && toks[k].kind == GlslToken::Ident &&
+                                    (k == i + 1 || (toks[k - 1].kind == GlslToken::Punct && toks[k - 1].text == ","))) {
+                                    if (asFloat) floatVars.insert(toks[k].text);
+                                    else intVars.insert(toks[k].text);
+                                }
+                            }
+                        }
+                    }
+                }
+                for (std::size_t ci = 0; ci + 1 < ln.size(); ++ci) {
+                    if (!inComment && ln[ci] == '/' && ln[ci + 1] == '/') break;
+                    if (!inComment && ln[ci] == '/' && ln[ci + 1] == '*') { inComment = true; ++ci; }
+                    else if (inComment && ln[ci] == '*' && ln[ci + 1] == '/') { inComment = false; ++ci; }
+                }
+                lineStart = nl == std::string::npos ? src.size() : nl + 1;
+            }
+        }
+
+        // Pass 2: line-by-line promotion edits.
         std::string res;
-        res.reserve(src.size() + 64);
+        res.reserve(src.size() + 256);
+        bool inComment = false;
+        int braceDepth = 0;
+        bool inFloatFunc = false;
+        int floatFuncDepth = 0;
         std::size_t lineStart = 0;
         while (lineStart < src.size()) {
             const std::size_t nl = src.find('\n', lineStart);
@@ -1032,28 +1130,165 @@ std::string adaptShaderPackTo300Es(const std::string& source, bool isVertex) {
             std::string ln = src.substr(lineStart, lineEnd - lineStart);
             std::size_t first = 0;
             while (first < ln.size() && (ln[first] == ' ' || ln[first] == '\t')) ++first;
-            if (first < ln.size() && ln[first] == '#') {
+            if (inComment || (first < ln.size() && ln[first] == '#')) {
                 res += ln;
             } else {
                 const std::vector<GlslToken> toks = tokenizeGlsl(ln);
                 std::vector<std::pair<std::size_t, std::pair<std::size_t, std::string>>> edits;
+                const auto addEdit = [&edits](std::size_t s, std::size_t e, std::string repl) {
+                    edits.push_back({s, {e, std::move(repl)}});
+                };
+                // Detect entering a top-level `float funcName(...)` definition.
+                if (braceDepth == 0) {
+                    std::size_t i = 0;
+                    while (i < toks.size() && toks[i].kind == GlslToken::Ident && isQual(toks[i].text)) ++i;
+                    if (i + 2 < toks.size() && toks[i].kind == GlslToken::Ident && toks[i].text == "float" &&
+                        toks[i + 1].kind == GlslToken::Ident && toks[i + 2].kind == GlslToken::Punct && toks[i + 2].text == "(" &&
+                        !(toks.back().kind == GlslToken::Punct && toks.back().text == ";")) {
+                        inFloatFunc = true;
+                        floatFuncDepth = 0;
+                    }
+                }
+                // Check `float x = 0;` / `const float k = 1, m = -2;` declarations.
+                {
+                    std::size_t i = 0;
+                    while (i < toks.size() && toks[i].kind == GlslToken::Ident && isQual(toks[i].text)) ++i;
+                    if (i + 2 < toks.size() && toks[i].kind == GlslToken::Ident && toks[i].text == "float") {
+                        int d = 0;
+                        for (std::size_t k = i + 1; k + 1 < toks.size(); ++k) {
+                            if (toks[k].kind == GlslToken::Punct) {
+                                if (toks[k].text == "(" || toks[k].text == "[") ++d;
+                                else if (toks[k].text == ")" || toks[k].text == "]") --d;
+                                else if (toks[k].text == ";" && d == 0) break;
+                                else if (d == 0 && toks[k].text == "=") {
+                                    std::size_t valIdx = k + 1;
+                                    if (valIdx < toks.size() && toks[valIdx].kind == GlslToken::Punct && (toks[valIdx].text == "-" || toks[valIdx].text == "+")) ++valIdx;
+                                    if (valIdx < toks.size() && toks[valIdx].kind == GlslToken::Number && isPlainIntLit(toks[valIdx].text)) {
+                                        const bool ends = (valIdx + 1 >= toks.size()) ||
+                                                          (toks[valIdx + 1].kind == GlslToken::Punct && (toks[valIdx + 1].text == ";" || toks[valIdx + 1].text == ","));
+                                        if (ends) addEdit(toks[valIdx].start, toks[valIdx].end, toks[valIdx].text + ".0");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                // Check `return <plainIntLit>;` inside a `float` function.
+                if (inFloatFunc) {
+                    for (std::size_t ti = 0; ti + 1 < toks.size(); ++ti) {
+                        if (toks[ti].kind == GlslToken::Ident && toks[ti].text == "return") {
+                            std::size_t vi = ti + 1;
+                            if (vi < toks.size() && toks[vi].kind == GlslToken::Punct && (toks[vi].text == "-" || toks[vi].text == "+")) ++vi;
+                            if (vi + 1 < toks.size() && toks[vi].kind == GlslToken::Number && isPlainIntLit(toks[vi].text) &&
+                                toks[vi + 1].kind == GlslToken::Punct && toks[vi + 1].text == ";") {
+                                addEdit(toks[vi].start, toks[vi].end, toks[vi].text + ".0");
+                            }
+                        }
+                    }
+                }
+                // Check `<floatVar> =/+/-/*// <plainIntLit>;`
                 for (std::size_t ti = 1; ti + 1 < toks.size(); ++ti) {
-                    if (!isArithOp(toks[ti])) continue;
+                    const GlslToken& op = toks[ti];
+                    if (op.kind != GlslToken::Punct) continue;
+                    if (op.text != "=" && op.text != "+=" && op.text != "-=" && op.text != "*=" && op.text != "/=") continue;
+                    const GlslToken& lhs = toks[ti - 1];
+                    if (lhs.kind != GlslToken::Ident || !isFloatVar(lhs.text)) continue;
+                    std::size_t vi = ti + 1;
+                    if (vi < toks.size() && toks[vi].kind == GlslToken::Punct && (toks[vi].text == "-" || toks[vi].text == "+")) ++vi;
+                    if (vi < toks.size() && toks[vi].kind == GlslToken::Number && isPlainIntLit(toks[vi].text)) {
+                        const bool ends = (vi + 1 >= toks.size()) ||
+                                          (toks[vi + 1].kind == GlslToken::Punct && (toks[vi + 1].text == ";" || toks[vi + 1].text == "," || toks[vi + 1].text == ")"));
+                        if (ends) addEdit(toks[vi].start, toks[vi].end, toks[vi].text + ".0");
+                    }
+                }
+                // Check mixed binary arithmetic and ternary `:`
+                for (std::size_t ti = 1; ti + 1 < toks.size(); ++ti) {
+                    const bool arith = isArithOp(toks[ti]);
+                    const bool colon = (toks[ti].kind == GlslToken::Punct && toks[ti].text == ":");
+                    if (!arith && !colon) continue;
                     const GlslToken& lhs = toks[ti - 1];
                     const GlslToken& rhs = toks[ti + 1];
-                    const bool lhsFloat = lhs.kind == GlslToken::Number && isFloatLit(lhs.text);
-                    const bool rhsFloat = rhs.kind == GlslToken::Number && isFloatLit(rhs.text);
-                    const bool lhsInt = (lhs.kind == GlslToken::Ident && isIntUniform(lhs.text)) || (lhs.kind == GlslToken::Number && isPlainIntLit(lhs.text));
-                    const bool rhsInt = (rhs.kind == GlslToken::Ident && isIntUniform(rhs.text)) || (rhs.kind == GlslToken::Number && isPlainIntLit(rhs.text));
-                    if (lhsInt && rhsFloat) {
-                        edits.push_back({lhs.start, {lhs.end, lhs.kind == GlslToken::Number ? (lhs.text + ".0") : ("float(" + lhs.text + ")")}});
-                    } else if (lhsFloat && rhsInt) {
-                        edits.push_back({rhs.start, {rhs.end, rhs.kind == GlslToken::Number ? (rhs.text + ".0") : ("float(" + rhs.text + ")")}});
+                    const bool lhsIsCallOrSub = (ti >= 2 && toks[ti - 1].kind == GlslToken::Punct && (toks[ti - 1].text == ")" || toks[ti - 1].text == "]"));
+                    const bool lhsMember = (ti >= 2 && toks[ti - 2].kind == GlslToken::Punct && toks[ti - 2].text == ".");
+                    const bool rhsMember = (ti + 2 < toks.size() && toks[ti + 2].kind == GlslToken::Punct && toks[ti + 2].text == ".");
+                    const bool lhsIndex = (ti >= 2 && toks[ti - 2].kind == GlslToken::Punct && toks[ti - 2].text == "[");
+                    const bool rhsIndex = (ti + 2 < toks.size() && toks[ti + 2].kind == GlslToken::Punct && toks[ti + 2].text == "]");
+                    const bool lhsCall = (ti >= 1 && toks[ti - 1].kind == GlslToken::Ident && toks[ti].kind == GlslToken::Punct && toks[ti].text == "(");
+                    (void)lhsIsCallOrSub;
+                    (void)lhsCall;
+                    const bool lhsFloat = (lhs.kind == GlslToken::Number && isFloatLit(lhs.text)) ||
+                                          (!lhsMember && lhs.kind == GlslToken::Ident && isFloatVar(lhs.text));
+                    const bool rhsFloat = (rhs.kind == GlslToken::Number && isFloatLit(rhs.text)) ||
+                                          (!rhsMember && rhs.kind == GlslToken::Ident && isFloatVar(rhs.text) &&
+                                           !(ti + 2 < toks.size() && toks[ti + 2].kind == GlslToken::Punct && toks[ti + 2].text == "("));
+                    const bool lhsPlainInt = !lhsIndex && lhs.kind == GlslToken::Number && isPlainIntLit(lhs.text);
+                    const bool rhsPlainInt = !rhsIndex && rhs.kind == GlslToken::Number && isPlainIntLit(rhs.text);
+                    const bool lhsIntUni = arith && !lhsMember && lhs.kind == GlslToken::Ident && isIntUniform(lhs.text);
+                    const bool rhsIntUni = arith && !rhsMember && rhs.kind == GlslToken::Ident && isIntUniform(rhs.text);
+                    if ((lhsPlainInt || lhsIntUni) && rhsFloat) {
+                        addEdit(lhs.start, lhs.end, lhsPlainInt ? (lhs.text + ".0") : ("float(" + lhs.text + ")"));
+                    } else if (lhsFloat && (rhsPlainInt || rhsIntUni)) {
+                        addEdit(rhs.start, rhs.end, rhsPlainInt ? (rhs.text + ".0") : ("float(" + rhs.text + ")"));
+                    }
+                }
+                // Check float-only and mixed-arg built-in function calls on this line.
+                for (std::size_t ti = 0; ti + 2 < toks.size(); ++ti) {
+                    if (toks[ti].kind != GlslToken::Ident) continue;
+                    if (toks[ti + 1].kind != GlslToken::Punct || toks[ti + 1].text != "(") continue;
+                    if (ti > 0 && toks[ti - 1].kind == GlslToken::Punct && toks[ti - 1].text == ".") continue;
+                    const bool floatOnly = isFloatOnlyFn(toks[ti].text);
+                    const bool mixedFn = isMixedArgFn(toks[ti].text);
+                    if (!floatOnly && !mixedFn) continue;
+                    // Gather top-level arguments inside (...)
+                    int depth = 1;
+                    std::size_t argStart = ti + 2;
+                    std::vector<std::pair<std::size_t, std::size_t>> args;
+                    std::size_t k = ti + 2;
+                    while (k < toks.size() && depth > 0) {
+                        if (toks[k].kind == GlslToken::Punct) {
+                            if (toks[k].text == "(") ++depth;
+                            else if (toks[k].text == ")") {
+                                --depth;
+                                if (depth == 0) {
+                                    if (k > argStart) args.push_back({argStart, k});
+                                    break;
+                                }
+                            } else if (toks[k].text == "," && depth == 1) {
+                                if (k > argStart) args.push_back({argStart, k});
+                                argStart = k + 1;
+                            }
+                        }
+                        ++k;
+                    }
+                    bool anyFloat = floatOnly;
+                    if (!anyFloat) {
+                        for (const auto& [a0, a1] : args) {
+                            for (std::size_t j = a0; j < a1; ++j) {
+                                if ((toks[j].kind == GlslToken::Number && isFloatLit(toks[j].text)) ||
+                                    (toks[j].kind == GlslToken::Ident && (isFloatVar(toks[j].text) || isFloatOnlyFn(toks[j].text) ||
+                                                                          toks[j].text == "vec2" || toks[j].text == "vec3" || toks[j].text == "vec4"))) {
+                                    anyFloat = true;
+                                    break;
+                                }
+                            }
+                            if (anyFloat) break;
+                        }
+                    }
+                    if (anyFloat) {
+                        for (const auto& [a0, a1] : args) {
+                            if (a1 == a0 + 1 && toks[a0].kind == GlslToken::Number && isPlainIntLit(toks[a0].text)) {
+                                addEdit(toks[a0].start, toks[a0].end, toks[a0].text + ".0");
+                            } else if (a1 == a0 + 2 && toks[a0].kind == GlslToken::Punct && (toks[a0].text == "-" || toks[a0].text == "+") &&
+                                       toks[a0 + 1].kind == GlslToken::Number && isPlainIntLit(toks[a0 + 1].text)) {
+                                addEdit(toks[a0 + 1].start, toks[a0 + 1].end, toks[a0 + 1].text + ".0");
+                            }
+                        }
                     }
                 }
                 if (edits.empty()) {
                     res += ln;
                 } else {
+                    std::sort(edits.begin(), edits.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
                     std::size_t cur = 0;
                     for (const auto& ed : edits) {
                         if (ed.first < cur) continue;
@@ -1063,6 +1298,23 @@ std::string adaptShaderPackTo300Es(const std::string& source, bool isVertex) {
                     }
                     res.append(ln, cur, ln.size() - cur);
                 }
+                for (const GlslToken& t : toks) {
+                    if (t.kind == GlslToken::Punct && t.text == "{") {
+                        ++braceDepth;
+                        if (inFloatFunc) ++floatFuncDepth;
+                    } else if (t.kind == GlslToken::Punct && t.text == "}") {
+                        if (braceDepth > 0) --braceDepth;
+                        if (inFloatFunc) {
+                            --floatFuncDepth;
+                            if (floatFuncDepth <= 0) inFloatFunc = false;
+                        }
+                    }
+                }
+            }
+            for (std::size_t ci = 0; ci + 1 < ln.size(); ++ci) {
+                if (!inComment && ln[ci] == '/' && ln[ci + 1] == '/') break;
+                if (!inComment && ln[ci] == '/' && ln[ci + 1] == '*') { inComment = true; ++ci; }
+                else if (inComment && ln[ci] == '*' && ln[ci + 1] == '/') { inComment = false; ++ci; }
             }
             if (nl != std::string::npos) res += '\n';
             lineStart = nl == std::string::npos ? src.size() : nl + 1;

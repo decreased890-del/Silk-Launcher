@@ -444,7 +444,7 @@ std::vector<Jig> Assembler::shuffledJigsaws(const Element& element, int px, int 
 bool canAttach(const Jig& parent, const Jig& child) {
     if (parent.front != opposite(child.front)) return false;
     if (!parent.rollable && parent.top != child.top) return false;
-    if (child.hasName && parent.target != child.name) return false;
+    if (child.hasName && withoutNamespace(parent.target) != withoutNamespace(child.name)) return false;
     return true;
 }
 
@@ -598,8 +598,8 @@ JigsawPlacement Assembler::run(int minY, int maxY) {
         target.set = [&out, &piece, drape, this](int x, int y, int z, Block state) {
             if (drape) {
                 y = spec_.firstFreeHeight(x, z) - 1 + (y - piece.y);
-            } else if (state == Block::Air && spec_.firstFreeHeight && y <= spec_.firstFreeHeight(x, z)) {
-                // Keep natural grass/ground intact where rigid house bounding boxes overlap outside slopes.
+            } else if (state == Block::Air && spec_.firstFreeHeight && y < spec_.firstFreeHeight(x, z)) {
+                // Keep natural grass/ground intact where rigid house bounding boxes overlap ground.
                 return;
             }
             out.blocks.push_back(PlacedStructureBlock{x, y, z, state});
@@ -641,10 +641,12 @@ void Assembler::tryPlacingChildren(std::size_t pieceIndex, const std::shared_ptr
         if (parentJig.pool.empty()) continue;
         const Pool& from = pool(aliasLookup(parentJig.pool));
         const Pool& fallback = pool(from.fallback);
-        // The space this connector's children are tested against: the parent's own box when the join is inside it (a
-        // connector facing into the piece), else the space the parent itself was placed into.
+        // The space this connector's children are tested against: for rigid interior sockets whose join lies inside the
+        // parent's own box (e.g. trial chambers / ancient city rooms), stay inside the parent; never trap children of a
+        // terrain-matching village street inside the street's tiny bounding box (which would block every house!).
         std::shared_ptr<Space> free = space;
-        if (joinX >= parent.box.x0 && joinX <= parent.box.x1 && joinY >= parent.box.y0 && joinY <= parent.box.y1 && joinZ >= parent.box.z0 && joinZ <= parent.box.z1) {
+        if (parent.element->rigid &&
+            joinX >= parent.box.x0 && joinX <= parent.box.x1 && joinY >= parent.box.y0 && joinY <= parent.box.y1 && joinZ >= parent.box.z0 && joinZ <= parent.box.z1) {
             if (!local) {
                 local = std::make_shared<Space>();
                 local->allowed = parent.box;
@@ -686,7 +688,26 @@ void Assembler::tryPlacingChildren(std::size_t pieceIndex, const std::shared_ptr
                     const int shift = joinYY - childBox.y0;
                     Box moved = childBox;
                     moved.move(shift);
-                    if (!fitsFree(*free, moved)) continue;
+                    if (!fitsFree(*free, moved)) {
+                        // On village-style expansion-hack structures, a rigid house attaching to a terrain-matched street
+                        // can graze the street's box by 1 block horizontally or vertically at a doorway/slope; allow it as
+                        // long as it stays inside `allowed` and doesn't overlap any other rigid piece.
+                        bool ok = false;
+                        if (spec_.expansionHack && child->rigid && !parent.element->rigid &&
+                            moved.x0 >= free->allowed.x0 && moved.x1 <= free->allowed.x1 &&
+                            moved.y0 >= free->allowed.y0 && moved.y1 <= free->allowed.y1 &&
+                            moved.z0 >= free->allowed.z0 && moved.z1 <= free->allowed.z1) {
+                            ok = true;
+                            for (std::size_t ti = 0; ti < pieces_.size(); ++ti) {
+                                if (!pieces_[ti].element->rigid && ti == pieceIndex) continue;
+                                if (intersects(pieces_[ti].box, moved)) {
+                                    ok = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if (!ok) continue;
+                    }
                     free->taken.push_back(moved);
                     Piece piece;
                     piece.element = child;

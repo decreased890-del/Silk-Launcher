@@ -482,7 +482,29 @@ bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string
             gl::GetShaderiv(shader, gl::INFO_LOG_LENGTH, &length);
             std::string log(static_cast<std::size_t>(std::max(1, length)), '\0');
             gl::GetShaderInfoLog(shader, length, nullptr, log.data());
-            error = program.name + (type == gl::VERTEX_SHADER ? ": vertex: " : ": fragment: ") + log;
+            std::string snippet;
+            if (const std::size_t c1 = log.find(':'); c1 != std::string::npos) {
+                const std::size_t c2 = log.find(':', c1 + 1);
+                if (c2 != std::string::npos) {
+                    const int lineNo = std::atoi(log.c_str() + c1 + 1);
+                    if (lineNo > 0) {
+                        int cur = 1;
+                        std::size_t pos = 0;
+                        while (pos < adapted.size()) {
+                            const std::size_t nl = adapted.find('\n', pos);
+                            const std::size_t end = nl == std::string::npos ? adapted.size() : nl;
+                            if (cur == lineNo) {
+                                snippet = " | line " + std::to_string(lineNo) + ": " + adapted.substr(pos, std::min<std::size_t>(end - pos, 160));
+                                break;
+                            }
+                            if (nl == std::string::npos) break;
+                            pos = nl + 1;
+                            ++cur;
+                        }
+                    }
+                }
+            }
+            error = program.name + (type == gl::VERTEX_SHADER ? ": vertex: " : ": fragment: ") + log + snippet;
             gl::DeleteShader(shader);
             return 0;
         }

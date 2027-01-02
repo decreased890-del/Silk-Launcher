@@ -13,6 +13,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <unordered_set>
 
 namespace falcon {
@@ -632,6 +633,25 @@ bool Structures::dataJigsaw(Placer& at, const std::string& name) const {
     if (std::getenv("FALCON_STRUCTURE_LOG") != nullptr) {
         falcon::log::line("[structure] %s layout: %zu pieces, %zu blocks, %zu junctions (start chunk %d %d)\n", name.c_str(), layout->pieces.size(),
                           layout->blocks.size(), layout->junctions.size(), at.ox >> 4, at.oz >> 4);
+    }
+    if (name.rfind("village_", 0) == 0) {
+        static std::mutex logMu;
+        static std::unordered_set<std::uint64_t> logged;
+        const std::uint64_t key = (static_cast<std::uint64_t>(static_cast<std::uint32_t>(at.ox >> 4)) << 32) |
+                                  static_cast<std::uint32_t>(at.oz >> 4);
+        bool first = false;
+        {
+            std::lock_guard<std::mutex> lock(logMu);
+            first = logged.insert(key).second;
+        }
+        if (first) {
+            std::size_t rigidCount = 0;
+            for (const worldgen::PlacedPiece& p : layout->pieces) if (p.rigid) ++rigidCount;
+            falcon::log::line("structure: %s jigsaw at %d %d %d -> %zu pieces (%zu rigid), %zu blocks, %zu entities, %zu block entities\n",
+                              name.c_str(), layout->stubX, layout->stubY, layout->stubZ,
+                              layout->pieces.size(), rigidCount, layout->blocks.size(),
+                              layout->entities.size(), layout->blockEntities.size());
+        }
     }
     return !layout->blocks.empty();
 }
