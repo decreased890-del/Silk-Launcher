@@ -131,7 +131,9 @@ class SilkInGameOverlay(
     // Root views attached to GameActivity's root FrameLayout
     val triggerContainer: FrameLayout
     val modalBackdrop: FrameLayout
+    private val fpsPill: TextView
     private val recPill: TextView
+    private var showFpsCounter: Boolean = qolPrefs.getBoolean("show_fps", true)
     private val sidebarRows = LinkedHashMap<Tab, LinearLayout>()
     private val sidebarBars = LinkedHashMap<Tab, View>()
     private val sidebarIcons = LinkedHashMap<Tab, TextView>()
@@ -155,7 +157,16 @@ class SilkInGameOverlay(
     private val telemetryRunnable = object : Runnable {
         override fun run() {
             updateTelemetry()
-            if (modalOpen) mainHandler.postDelayed(this, 1500L)
+            if (modalOpen) mainHandler.postDelayed(this, 1000L)
+        }
+    }
+
+    private val fpsRunnable = object : Runnable {
+        override fun run() {
+            updateFpsPill()
+            if (showFpsCounter && triggerContainer.isAttachedToWindow) {
+                mainHandler.postDelayed(this, 500L)
+            }
         }
     }
 
@@ -177,6 +188,20 @@ class SilkInGameOverlay(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+
+        fpsPill = TextView(activity).apply {
+            text = "-- FPS"
+            setTextColor(colMuted)
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+            setPadding(px(9), px(5), px(9), px(5))
+            background = boxDrawable(Color.argb(220, 14, 19, 25), Color.parseColor("#2F3C4A"), 18f)
+            visibility = if (showFpsCounter) View.VISIBLE else View.GONE
+            setOnClickListener { toggleModal() }
+        }
+        triggerRow.addView(fpsPill, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { rightMargin = px(6) })
 
         recPill = TextView(activity).apply {
             text = "● REC 00:00"
@@ -237,6 +262,16 @@ class SilkInGameOverlay(
         }
         triggerRow.addView(silkBtn)
         triggerContainer.addView(triggerRow)
+        triggerContainer.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                mainHandler.removeCallbacks(fpsRunnable)
+                if (showFpsCounter) mainHandler.post(fpsRunnable)
+            }
+
+            override fun onViewDetachedFromWindow(v: View) {
+                mainHandler.removeCallbacks(fpsRunnable)
+            }
+        })
 
         // ---- 2. Dark Bento Modal Popup Window ----
         modalBackdrop = FrameLayout(activity).apply {
@@ -551,11 +586,38 @@ class SilkInGameOverlay(
         )
     }
 
+    private fun updateFpsPill() {
+        fpsPill.visibility = if (showFpsCounter) View.VISIBLE else View.GONE
+        if (!showFpsCounter) return
+        val fps = runCatching { NativeBridge.nativeGetFps() }.getOrDefault(0)
+        if (fps <= 0) {
+            fpsPill.text = "-- FPS"
+            fpsPill.setTextColor(colMuted)
+            fpsPill.background = boxDrawable(Color.argb(220, 14, 19, 25), Color.parseColor("#2F3C4A"), 18f)
+        } else {
+            fpsPill.text = "$fps FPS"
+            val fg = when {
+                fps >= 50 -> colEmeraldLight
+                fps >= 30 -> colStar
+                else -> Color.parseColor("#F87171")
+            }
+            val border = when {
+                fps >= 50 -> colEmerald
+                fps >= 30 -> Color.parseColor("#B45309")
+                else -> Color.parseColor("#DC2626")
+            }
+            fpsPill.setTextColor(fg)
+            fpsPill.background = boxDrawable(Color.argb(220, 14, 19, 25), border, 18f)
+        }
+    }
+
     private fun updateTelemetry() {
+        val fps = runCatching { NativeBridge.nativeGetFps() }.getOrDefault(0)
+        val fpsStr = if (fps > 0) "$fps FPS" else "-- FPS"
         val rt = Runtime.getRuntime()
         val usedMb = (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L)
         val maxMb = rt.maxMemory() / (1024L * 1024L)
-        telemetryText.text = String.format(Locale.US, "RAM: %dM/%dM", usedMb, maxMb)
+        telemetryText.text = String.format(Locale.US, "%s • RAM: %dM/%dM", fpsStr, usedMb, maxMb)
     }
 
     private fun updateRecorderPill() {
@@ -1471,6 +1533,7 @@ class SilkInGameOverlay(
         ).apply { bottomMargin = px(12) })
 
         val qolSpecs = listOf(
+            Triple("show_fps", "FPS Counter Overlay", true),
             Triple("fullbright", "Fullbright (Gamma 1000%)", false),
             Triple("lods", "Distant Horizon LODs", true),
             Triple("zoom_reach", "Ultra Spyglass Zoom Cone", false),
@@ -1492,7 +1555,14 @@ class SilkInGameOverlay(
                 val on = qolPrefs.getBoolean(key, defVal)
                 val card = buildInstalledCard("⚡", title, if (on) "Enabled" else "Disabled", on) { next ->
                     qolPrefs.edit().putBoolean(key, next).apply()
-                    NativeBridge.nativeOverlayAction("qol_toggle", key, if (next) "1" else "0")
+                    if (key == "show_fps") {
+                        showFpsCounter = next
+                        mainHandler.removeCallbacks(fpsRunnable)
+                        updateFpsPill()
+                        if (next && triggerContainer.isAttachedToWindow) mainHandler.post(fpsRunnable)
+                    } else {
+                        NativeBridge.nativeOverlayAction("qol_toggle", key, if (next) "1" else "0")
+                    }
                     renderQolGrid()
                 }
                 val lp = GridLayout.LayoutParams().apply {

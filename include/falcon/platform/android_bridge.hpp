@@ -102,6 +102,10 @@ void openFolder(const std::string& path);
 [[nodiscard]] std::vector<unsigned char> decodeImage(const unsigned char* data, std::size_t size);
 void notifyGameFinished(int exitCode, const std::string& error);
 
+// Live FPS readout for the Android in-game overlay
+void setLiveFps(int fps);
+[[nodiscard]] int liveFps();
+
 }  // namespace falcon::android
 
 #endif  // __ANDROID__

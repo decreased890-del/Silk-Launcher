@@ -86,7 +86,14 @@ private:
     void signInElyByJob(const nlohmann::json& id, std::string username, std::string password, std::string totp);
     void silentSignInJob();
     void finishSignIn(const MicrosoftTokens& tokens);
+    struct CachedElyBySkin {
+        std::filesystem::path skinPath;
+        bool slim = false;
+        std::filesystem::path capePath;
+        std::string avatar;
+    };
     [[nodiscard]] std::string fetchAvatar(const std::string& skinUrl);
+    [[nodiscard]] CachedElyBySkin syncElyBySkin(const std::string& username, const std::string& uuid);
     void launchJob();
     void mockJob(const std::string& which);
     void applyMockState(const std::string& which);

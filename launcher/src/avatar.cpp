@@ -47,7 +47,9 @@ std::string base64(const std::string& bytes) {
 bool isSkinUrl(const std::string& url) {
     for (const char* prefix : {"https://textures.minecraft.net/", "http://textures.minecraft.net/",
                                "https://skinsystem.ely.by/", "http://skinsystem.ely.by/",
-                               "https://ely.by/", "https://chrly.ely.by/"}) {
+                               "https://textures.ely.by/", "http://textures.ely.by/",
+                               "https://ely.by/", "http://ely.by/",
+                               "https://chrly.ely.by/", "http://chrly.ely.by/"}) {
         const std::string p = prefix;
         if (url.size() > p.size() && url.compare(0, p.size(), p) == 0) return url.find_first_of(" \"<>\r\n") == std::string::npos;
     }

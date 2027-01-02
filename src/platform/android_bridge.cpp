@@ -39,6 +39,7 @@ struct BridgeState {
 
     std::mutex overlayMutex;
     std::deque<OverlayAction> overlayActions;
+    std::atomic<int> liveFps{0};
 };
 
 BridgeState& state() {
@@ -383,6 +384,14 @@ void notifyGameFinished(int exitCode, const std::string& error) {
         fn = state().callbacks.onGameFinished;
     }
     if (fn) fn(exitCode, error);
+}
+
+void setLiveFps(int fps) {
+    state().liveFps.store(std::max(0, fps), std::memory_order_relaxed);
+}
+
+int liveFps() {
+    return state().liveFps.load(std::memory_order_relaxed);
 }
 
 }  // namespace falcon::android

@@ -517,4 +517,9 @@ JNIEXPORT void JNICALL Java_com_falcon_launcher_NativeBridge_nativeOverlayAction
         fromJString(env, jArg2));
 }
 
+JNIEXPORT jint JNICALL Java_com_falcon_launcher_NativeBridge_nativeGetFps(
+    JNIEnv*, jclass) {
+    return static_cast<jint>(falcon::android::liveFps());
+}
+
 }  // extern "C"

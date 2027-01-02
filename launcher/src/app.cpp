@@ -1401,11 +1401,8 @@ void App::silentSignInJob() {
             if (!refreshed->name.empty()) slot->name = refreshed->name;
             if (!refreshed->uuid.empty()) slot->uuid = refreshed->uuid;
         }
-        const std::string skinUrl = auth_.fetchElyBySkinUrl(slot->name);
-        if (!skinUrl.empty()) {
-            const std::string av = fetchAvatar(skinUrl);
-            if (!av.empty()) slot->avatar = av;
-        }
+        const CachedElyBySkin elySkin = syncElyBySkin(slot->name, slot->uuid);
+        if (!elySkin.avatar.empty()) slot->avatar = elySkin.avatar;
         slot->checkedAt = nowSeconds();
         writeVault(accountsFile(), updated);
         avatar_ = slot->avatar.empty() ? mockAvatar() : slot->avatar;
@@ -1493,7 +1490,8 @@ void App::signInElyByJob(const json& id, std::string username, std::string passw
         answerLater(id, false, errorJson(res.error));
         return;
     }
-    const std::string fetchedAvatar = !res->skinUrl.empty() ? fetchAvatar(res->skinUrl) : std::string();
+    const CachedElyBySkin elySkin = syncElyBySkin(res->name, res->uuid);
+    const std::string fetchedAvatar = !elySkin.avatar.empty() ? elySkin.avatar : (!res->skinUrl.empty() ? fetchAvatar(res->skinUrl) : std::string());
     const std::string av = fetchedAvatar.empty() ? mockAvatar() : fetchedAvatar;
     StoredAccount a;
     a.type = "elyby";
@@ -1652,6 +1650,85 @@ std::string App::fetchAvatar(const std::string& skinUrl) {
     return avatarFromSkin(r.body);
 }
 
+App::CachedElyBySkin App::syncElyBySkin(const std::string& username, const std::string& uuid) {
+    CachedElyBySkin out;
+    std::string key;
+    for (const char c : uuid) {
+        if (std::isalnum(static_cast<unsigned char>(c))) key.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    }
+    if (key.empty()) key = offlineUuidFor("ElyBy:" + username);
+    std::error_code ec;
+    const fs::path dir = dataRoot() / "elyby_skins";
+    fs::create_directories(dir, ec);
+    const fs::path skinFile = dir / (key + ".png");
+    const fs::path metaFile = dir / (key + ".meta");
+    const fs::path capeFile = dir / (key + "_cape.png");
+
+    const auto isPng = [](const std::string& bytes) {
+        return bytes.size() > 8 && bytes.size() <= 2u * 1024u * 1024u &&
+               bytes.compare(0, 8, "\x89PNG\r\n\x1a\n", 8) == 0;
+    };
+    const auto downloadPng = [&](const std::string& rawUrl) -> std::string {
+        if (!isSkinUrl(rawUrl)) return {};
+        std::string url = rawUrl;
+        if (url.rfind("http://", 0) == 0) url.insert(4, "s");
+        const HttpResponse r = http_.get(url, {{"Accept", "image/png"}});
+        if (r.ok() && isPng(r.body)) return r.body;
+        // Fallback to original http:// only if https:// failed without an HTTP error.
+        if (r.status == 0 && rawUrl.rfind("http://", 0) == 0) {
+            const HttpResponse r2 = http_.get(rawUrl, {{"Accept", "image/png"}});
+            if (r2.ok() && isPng(r2.body)) return r2.body;
+        }
+        return {};
+    };
+    const auto writeBytes = [](const fs::path& p, const std::string& bytes) {
+        std::ofstream f(p, std::ios::binary | std::ios::trunc);
+        if (f) f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    };
+
+    const ElyByTextures tex = auth_.fetchElyByTextures(username);
+    if (!tex.skinUrl.empty()) {
+        const std::string png = downloadPng(tex.skinUrl);
+        if (!png.empty()) {
+            writeBytes(skinFile, png);
+            writeBytes(metaFile, tex.slim ? "slim" : "classic");
+            out.skinPath = skinFile;
+            out.slim = tex.slim;
+            out.avatar = avatarFromSkin(png);
+            logLine("fetched Ely.by skin for '" + username + "'" + (tex.slim ? " (slim)" : " (classic)"));
+        }
+    } else if (tex.fetched) {
+        fs::remove(skinFile, ec);
+        fs::remove(metaFile, ec);
+    }
+    if (out.skinPath.empty() && !tex.fetched && fs::exists(skinFile, ec)) {
+        out.skinPath = skinFile;
+        std::ifstream mf(metaFile);
+        std::string m;
+        if (mf && (mf >> m)) out.slim = (m == "slim");
+        std::ifstream sf(skinFile, std::ios::binary);
+        if (sf) {
+            const std::string bytes((std::istreambuf_iterator<char>(sf)), std::istreambuf_iterator<char>());
+            out.avatar = avatarFromSkin(bytes);
+        }
+        logLine("using cached Ely.by skin for '" + username + "'");
+    }
+
+    if (!tex.capeUrl.empty()) {
+        const std::string png = downloadPng(tex.capeUrl);
+        if (!png.empty()) {
+            writeBytes(capeFile, png);
+            out.capePath = capeFile;
+        }
+    } else if (tex.fetched) {
+        fs::remove(capeFile, ec);
+    }
+    if (out.capePath.empty() && !tex.fetched && fs::exists(capeFile, ec)) {
+        out.capePath = capeFile;
+    }
+    return out;
+}
+
 void App::finishSignIn(const MicrosoftTokens& tokens) {
     mutate([&](json& s) {
         s["auth"]["status"] = "working";
@@ -1719,6 +1796,7 @@ void App::launchJob() {
     StoredAccount* active = vault.active();
     MinecraftAccount account;
     std::string sessionServer;
+    CachedElyBySkin elySkin;
     if (active == nullptr) {
         mutate([&](json& s) {
             s["phase"] = "signin";
@@ -1772,6 +1850,11 @@ void App::launchJob() {
         account.hasProfile = true;
         account.accessToken = active->access;
         sessionServer = kElyBySessionServer;
+        elySkin = syncElyBySkin(account.name, account.uuid);
+        if (!elySkin.avatar.empty() && elySkin.avatar != active->avatar) {
+            active->avatar = elySkin.avatar;
+            writeVault(accountsFile(), vault);
+        }
         logLine("starting the game with Ely.by account '" + account.name + "'");
         mutate([&](json& s) {
             s["account"] = storedAccountJson(*active);
@@ -1883,6 +1966,11 @@ void App::launchJob() {
     std::wstring command = quoteArg(exe->wstring()) + L" --assets " + quoteArg(files_.assetsDir(options_.gameVersion).wstring()) + L" --username " + quoteArg(widen(account.name)) + L" --uuid " +
                            quoteArg(widen(account.uuid)) + L" --game-version " + quoteArg(widen(options_.gameVersion)) + L" --protocol " + std::to_wstring(proto);
     if (!sessionServer.empty()) command += L" --session-server " + quoteArg(widen(sessionServer));
+    if (!elySkin.skinPath.empty()) {
+        command += L" --skin " + quoteArg(elySkin.skinPath.wstring());
+        if (elySkin.slim) command += L" --skin-slim";
+    }
+    if (!elySkin.capePath.empty()) command += L" --cape " + quoteArg(elySkin.capePath.wstring());
     if (exportedData && *exportedData != files_.versionDir(options_.gameVersion)) command += L" --data " + quoteArg(exportedData->wstring());
     command += L" --size 1280x720";  // (an ordinary window with its system title bar, of a good size)
     logLine("starting the client; game data: " + (exportedData ? narrow(exportedData->wstring()) : std::string("none found")));
@@ -1929,6 +2017,15 @@ void App::launchJob() {
     if (!sessionServer.empty()) {
         arguments.push_back("--session-server");
         arguments.push_back(sessionServer);
+    }
+    if (!elySkin.skinPath.empty()) {
+        arguments.push_back("--skin");
+        arguments.push_back(elySkin.skinPath.string());
+        if (elySkin.slim) arguments.push_back("--skin-slim");
+    }
+    if (!elySkin.capePath.empty()) {
+        arguments.push_back("--cape");
+        arguments.push_back(elySkin.capePath.string());
     }
     if (exportedData && *exportedData != files_.versionDir(options_.gameVersion)) {
         arguments.push_back("--data");

@@ -236,16 +236,29 @@ std::string stripDashes(const std::string& uuid) {
 
 }  // namespace
 
-std::string AuthService::fetchElyBySkinUrl(const std::string& username) {
-    if (username.empty()) return {};
+ElyByTextures AuthService::fetchElyByTextures(const std::string& username) {
+    ElyByTextures out;
+    if (username.empty()) return out;
     const HttpResponse r = http_.get(std::string(kElyByTexturesPrefix) + urlEncode(username), {{"Accept", "application/json"}});
-    if (!r.ok()) return {};
+    if (!r.ok()) return out;
     const json j = parseJson(r.body);
-    if (!j.is_object()) return {};
+    if (!j.is_object()) return out;
+    out.fetched = true;
     if (j.contains("SKIN") && j["SKIN"].is_object()) {
-        return stringOf(j["SKIN"], "url");
+        const json& skin = j["SKIN"];
+        out.skinUrl = stringOf(skin, "url");
+        if (skin.contains("metadata") && skin["metadata"].is_object()) {
+            out.slim = (stringOf(skin["metadata"], "model") == "slim");
+        }
     }
-    return {};
+    if (j.contains("CAPE") && j["CAPE"].is_object()) {
+        out.capeUrl = stringOf(j["CAPE"], "url");
+    }
+    return out;
+}
+
+std::string AuthService::fetchElyBySkinUrl(const std::string& username) {
+    return fetchElyByTextures(username).skinUrl;
 }
 
 Result<ElyByAccount> AuthService::authenticateElyBy(const std::string& usernameOrEmail, const std::string& password,

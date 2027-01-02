@@ -25,6 +25,13 @@ struct MinecraftAccount {
 };
 
 // An Ely.by Yggdrasil account (https://authserver.ely.by).
+struct ElyByTextures {
+    bool fetched = false;  // true when skinsystem.ely.by answered HTTP 200
+    std::string skinUrl;
+    bool slim = false;
+    std::string capeUrl;
+};
+
 struct ElyByAccount {
     std::string accessToken;
     std::string clientToken;
@@ -82,6 +89,7 @@ public:
     [[nodiscard]] Result<ElyByAccount> refreshElyBy(const std::string& accessToken, const std::string& clientToken);
     [[nodiscard]] bool validateElyBy(const std::string& accessToken, const std::string& clientToken);
     void invalidateElyBy(const std::string& accessToken, const std::string& clientToken);
+    [[nodiscard]] ElyByTextures fetchElyByTextures(const std::string& username);
     [[nodiscard]] std::string fetchElyBySkinUrl(const std::string& username);
 
     // Exposed for tests: what the services say when something is wrong with the Xbox account (XSTS "XErr" codes).

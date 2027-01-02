@@ -97,6 +97,9 @@ object NativeBridge {
     @JvmStatic
     external fun nativeOverlayAction(kind: String, arg1: String, arg2: String)
 
+    @JvmStatic
+    external fun nativeGetFps(): Int
+
     fun falconDataDir(context: Context): File {
         val dir = context.getExternalFilesDir(null) ?: context.filesDir
         if (!dir.exists()) dir.mkdirs()

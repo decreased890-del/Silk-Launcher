@@ -2012,6 +2012,9 @@ int Client::run() {
         if (session != nullptr) {
             session->noteFrame(frameMillis, framePhases);
             falcon::fps_test::setFrame(session->fps(), session->frameMillis());
+#ifdef __ANDROID__
+            falcon::android::setLiveFps(static_cast<int>(std::lround(session->fps())));
+#endif
         }
         {   // Without vsync and without a frame cap the CPU would queue frames far ahead of the graphics card: allow two (see FrameQueue).
             static const char* forcedAhead = std::getenv("FALCON_FRAME_AHEAD");  // (for tests: a number of frames, 0 = no limit, even in a hidden window)

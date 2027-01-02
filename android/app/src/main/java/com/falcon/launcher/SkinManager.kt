@@ -257,12 +257,13 @@ object SkinManager {
         return getStateJson(context)
     }
 
-    /** Appends --skin, --skin-slim, and --cape to falcon_client args when custom items are equipped. */
+    /** Appends --skin, --skin-slim, and --cape to falcon_client args when custom items are equipped
+     *  (without overriding account skins already passed by the launcher, e.g. Ely.by). */
     fun appendLaunchArgs(context: Context, args: MutableList<String>) {
         val meta = loadMeta(context)
         val d = dir(context)
         val activeSkinId = meta.optString("activeSkinId", "")
-        if (activeSkinId.isNotEmpty()) {
+        if (activeSkinId.isNotEmpty() && !args.contains("--skin")) {
             val skinFile = File(d, "$activeSkinId.png")
             if (skinFile.exists()) {
                 args.add("--skin")
@@ -273,7 +274,7 @@ object SkinManager {
             }
         }
         val activeCapeId = meta.optString("activeCapeId", "")
-        if (activeCapeId.isNotEmpty()) {
+        if (activeCapeId.isNotEmpty() && !args.contains("--cape")) {
             val capeFile = File(d, "$activeCapeId.png")
             if (capeFile.exists()) {
                 args.add("--cape")
