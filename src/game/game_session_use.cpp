@@ -31,6 +31,7 @@ UseKind useKindOf(const ItemType& type) {
     if (type.consumable) return UseKind::Consume;
     const std::string& name = type.name;
     if (name == "bow" || name == "crossbow" || name == "trident" || name == "shield") return UseKind::Draw;
+    if (name.size() > 6 && name.compare(name.size() - 6, 6, "_spear") == 0) return UseKind::Draw;
     if (name == "bundle" || name.ends_with("_bundle")) return UseKind::Dump;
     if (name == "brush") return UseKind::Brush;
     return UseKind::None;

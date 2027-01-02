@@ -1271,9 +1271,29 @@ void GameSession::interact(double dt, bool active) {
         }
         if (info_.gameType >= 2) return;  // adventure players on a server do not predict local block placement
         // A lever, button, door, trapdoor or fence gate answers to the right click (sneaking with something in the hand puts the item down instead).
-        if (redstone_ && !(player_.sneaking && !useStack.isEmpty()) && redstone_->use(target_->x, target_->y, target_->z)) {
-            swingArm(useOffHand);
-            return;
+        if (redstone_ && !(player_.sneaking && !useStack.isEmpty())) {
+            const Block before = renderer_.level().block(target_->x, target_->y, target_->z);
+            const std::string beforeName = registry_->type(before).name;
+            const bool isSwingDoor = beforeName.ends_with("_door") && beforeName != "iron_door";
+            int doorX = target_->x, doorY = target_->y, doorZ = target_->z;
+            bool wasOpen = false;
+            std::string doorFacing, doorHinge;
+            if (isSwingDoor) {
+                if (registry_->get(before, "half") == "upper") --doorY;
+                const Block lower = renderer_.level().block(doorX, doorY, doorZ);
+                wasOpen = registry_->get(lower, "open") == "true";
+                doorFacing = std::string(registry_->get(lower, "facing"));
+                doorHinge = std::string(registry_->get(lower, "hinge"));
+            }
+            if (redstone_->use(target_->x, target_->y, target_->z)) {
+                if (isSwingDoor) {
+                    const Block after = renderer_.level().block(doorX, doorY, doorZ);
+                    const bool nowOpen = registry_->get(after, "open") == "true";
+                    if (nowOpen != wasOpen) startDoorSwing({doorX, doorY, doorZ}, beforeName, doorFacing, doorHinge, nowOpen);
+                }
+                swingArm(useOffHand);
+                return;
+            }
         }
         // A note block: right-click cycles its note and plays it.
         if (!(player_.sneaking && !useStack.isEmpty())) {

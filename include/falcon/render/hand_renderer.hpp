@@ -131,6 +131,9 @@ public:
 
     // Draws chests that are currently opening or closing with smooth cubic-eased vanilla Java lid & lock hinge animation.
     void renderAnimatedChests(WorldRenderer& world, const Matrix4f& viewProj, const std::vector<AnimatedChest>& chests, const std::array<double, 3>& cam, double partialTick);
+    // Draws a swinging hinged door leaf (2 blocks tall) while opening or closing.
+    void renderDoor(WorldRenderer& world, const Matrix4f& viewProj, const std::array<double, 3>& camPos, const std::array<int, 3>& at,
+                    const std::string& doorName, const std::string& facing, const std::string& hinge, float openProgress, int sky, int block);
 
     // Draws the blocks that fall and the TNT that burns (FallingBlockRenderer, TntRenderer): a whole block, the TNT swelling and flashing white at the end.
     void renderBlockEntities(WorldRenderer& world, const Matrix4f& viewProj, const std::vector<FallingBlock>& falling, const std::vector<PrimedTnt>& tnt, const std::array<double, 3>& cam,

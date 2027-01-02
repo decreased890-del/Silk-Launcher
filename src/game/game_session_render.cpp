@@ -401,6 +401,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
         const std::array<double, 3> camPos = {cam.x, cam.y, cam.z};
         hand_.renderGroundItems(renderer_, renderer_.viewProjection(), camPos, itemEntities_.items(), partialTick_, pickups_);
         renderChestLids(camPos);
+        renderDoorSwings(camPos);
         if (mobs_ != nullptr) mobs_->renderExperienceOrbs(renderer_.viewProjection(), camPos, xpOrbs_.orbs(), partialTick_, cameraFogColor, cameraFogRange, renderer_.envFog());
         renderRemotePlayers(camPos);
         renderLocalMobs(camPos);

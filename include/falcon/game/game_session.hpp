@@ -1794,6 +1794,15 @@ private:
     void openChestLids(const std::array<int, 3>& at);
     void tickChestLids();
     void renderChestLids(const std::array<double, 3>& camPos);
+    struct DoorSwing {
+        float open = 0.0f, previous = 0.0f;
+        bool wanted = false;
+        std::string name, facing, hinge;
+    };
+    std::map<std::array<int, 3>, DoorSwing> doorSwings_;
+    void startDoorSwing(const std::array<int, 3>& at, const std::string& name, const std::string& facing, const std::string& hinge, bool opening);
+    void tickDoorSwings();
+    void renderDoorSwings(const std::array<double, 3>& camPos);
     std::optional<std::array<int, 3>> openStoragePos_;      // the block whose window is open (a furnace's numbers follow it)
     // The enchanting table that is open (its bookshelves are counted where it stands) and the world's enchanting: the enchantments
     // of the data files, and the player's seed, which the save keeps and every offer that is used changes.

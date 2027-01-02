@@ -274,6 +274,53 @@ void GameSession::renderChestLids(const std::array<double, 3>& camPos) {
     }
 }
 
+void GameSession::startDoorSwing(const std::array<int, 3>& at, const std::string& name, const std::string& facing, const std::string& hinge, bool opening) {
+    auto it = doorSwings_.find(at);
+    if (it == doorSwings_.end()) {
+        DoorSwing swing;
+        swing.open = swing.previous = opening ? 0.0f : 1.0f;
+        swing.wanted = opening;
+        swing.name = name;
+        swing.facing = facing;
+        swing.hinge = hinge;
+        doorSwings_.emplace(at, std::move(swing));
+    } else {
+        it->second.wanted = opening;
+        it->second.name = name;
+        it->second.facing = facing;
+        it->second.hinge = hinge;
+    }
+    renderer_.setHidden(at, true);
+    renderer_.setHidden({at[0], at[1] + 1, at[2]}, true);
+}
+
+void GameSession::tickDoorSwings() {
+    for (auto it = doorSwings_.begin(); it != doorSwings_.end();) {
+        DoorSwing& swing = it->second;
+        swing.previous = swing.open;
+        swing.open = std::clamp(swing.open + (swing.wanted ? 0.22f : -0.22f), 0.0f, 1.0f);
+        const Block block = renderer_.level().block(it->first[0], it->first[1], it->first[2]);
+        const bool gone = !registry_->type(block).name.ends_with("_door");
+        const bool done = (swing.wanted && swing.previous >= 1.0f) || (!swing.wanted && swing.previous <= 0.0f);
+        if (gone || done) {
+            renderer_.setHidden(it->first, false);
+            renderer_.setHidden({it->first[0], it->first[1] + 1, it->first[2]}, false);
+            it = doorSwings_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+void GameSession::renderDoorSwings(const std::array<double, 3>& camPos) {
+    for (const auto& [at, swing] : doorSwings_) {
+        int sky = 15, light = 0;
+        renderer_.lightAtWithCarried(at[0], at[1] + 1, at[2], sky, light);
+        const float progress = swing.previous + (swing.open - swing.previous) * static_cast<float>(partialTick_);
+        hand_.renderDoor(renderer_, renderer_.viewProjection(), camPos, at, swing.name, swing.facing, swing.hinge, progress, sky, light);
+    }
+}
+
 void GameSession::openLocalMenu(RemoteMenuKind kind, int rows, Container* storage, bool local, const std::string& title, StorageKind storageKind, const std::array<int, 3>* at) {
     remoteMenu_.reset();
     openStoragePos_.reset();

@@ -102,6 +102,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         hand_.tick(inventory_.selectedItem(), inventory_.offhand(), player_.yaw, player_.pitch);
         playerAgeTicks_ += 1.0;
         tickChestLids();
+        tickDoorSwings();
         for (int slot = 0; slot < inventory_.size(); ++slot) {
             ItemStack& stack = inventory_.item(slot);
             if (stack.popTime > 0) --stack.popTime;

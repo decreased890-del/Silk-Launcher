@@ -929,25 +929,20 @@ void HandRenderer::drawHand(WorldRenderer& world, const HandFrame& frame, bool o
     const bool isShield = name == "shield";
     const bool isSpear = name.size() > 6 && name.compare(name.size() - 6, 6, "_spear") == 0;
     if (isShield) {
-        // Restore vanilla Java ItemInHandRenderer + shield.json firstperson_righthand/lefthand transform
-        // (fallback matches MC Java assets/minecraft/models/item/shield.json verbatim).
-        DisplayTransform t = model.transform;
-        if (!t.present) {
-            t.present = true;
-            t.rotation = {0.0f, 180.0f, 5.0f};
-            t.translation = {-10.0f, 2.0f, -10.0f};
-            t.scale = {1.25f, 1.25f, 1.25f};
-        }
+        // entity-models.json shield#main is already shifted into [0,1] with Z flipped (plate at z in [1,2]/16,
+        // front face +Z, handle -Z). rotY(172) faces the wooden back & handle toward the player without the
+        // oversized shield.json translation/scale blowing it across the viewport.
         if (properties.usingItem) {
-            // Blocking: raise the shield smoothly inward across the lower-center view.
             const double raise = std::clamp(properties.useDuration / 2.0, 0.0, 1.0);
             const double e = raise * raise * (3.0 - 2.0 * raise);
-            pose = pose * translate(s * (-0.22 * e), 0.14 * e, 0.06 * e) *
-                   rotY(s * (10.0 * e)) * rotZ(s * (-3.0 * e));
+            pose = pose * translate(s * (0.04 - 0.30 * e), -0.16 + 0.24 * e, -0.18 + 0.08 * e) *
+                   rotY(s * (172.0 - 16.0 * e)) * rotZ(s * (-6.0 + 11.0 * e)) * rotX(-4.0 * e) *
+                   scaleBy(0.52 + 0.04 * e, 0.52 + 0.04 * e, 0.52 + 0.04 * e) * translate(-0.5, -0.5, -0.5);
         } else {
-            pose = pose * translate(s * a * 0.25, b * 0.25, c * 0.25);
+            pose = pose * translate(s * a * 0.25, b * 0.25, c * 0.25) *
+                   translate(s * 0.04, -0.16, -0.18) * rotY(s * 172.0) * rotZ(s * -6.0) *
+                   scaleBy(0.52, 0.52, 0.52) * translate(-0.5, -0.5, -0.5);
         }
-        pose = pose * applyTransform(t, leftHand) * translate(-0.5, -0.5, -0.5);
     } else {
         if (!properties.usingItem || (name == "crossbow" && stack.charged)) {
             if (isSpear && swing > 0.001f) {
@@ -1119,18 +1114,9 @@ void HandRenderer::renderItemInHand(WorldRenderer& world, const Matrix4f& viewPr
     // then rotY turns it outward along the arm (idle) or across the chest (blocking) at exact vanilla Java 0.62 scale.
     M4 pose;
     if (isShield) {
-        DisplayTransform t = model.transform;
-        if (!t.present) {
-            t.present = true;
-            t.rotation = {15.0f, -25.0f, 0.0f};
-            t.translation = {0.0f, 1.5f, 1.5f};
-            t.scale = {1.0f, 1.0f, 1.0f};
-        }
-        pose = armPlace * rotX(-90.0) * rotY(180.0) * translate(left ? -1.0 / 16.0 : 1.0 / 16.0, 0.125, -0.625);
-        if (properties.usingItem) {
-            pose = pose * translate(left ? 0.06 : -0.06, 0.04, 0.04) * rotY(left ? 24.0 : -24.0);
-        }
-        pose = pose * applyTransform(t, left) * translate(-0.5, -0.5, -0.5);
+        pose = armPlace * rotX(-90.0) * rotY(180.0) * translate(left ? -0.12 : 0.12, 0.10, -0.54) * rotX(90.0) *
+               rotY(left ? (properties.usingItem ? 32.0 : 90.0) : (properties.usingItem ? -32.0 : -90.0)) *
+               scaleBy(0.58, 0.58, 0.58) * translate(-0.5, -0.5, -0.5);
     } else {
         pose = armPlace * rotX(-90.0) * rotY(180.0) * translate(left ? -1.0 / 16.0 : 1.0 / 16.0, 0.125, -0.625) * applyTransform(model.transform, left) *
                translate(-0.5, -0.5, -0.5);
@@ -1891,6 +1877,69 @@ void HandRenderer::renderWorldBlockEntities(WorldRenderer& world, const Matrix4f
         const Matrix4f model = pose.toFloat();
         world.drawHeld(viewProj * model, model, IrisObject::Block, vertices, fogColor_, fogRange_, envFog_, &key.sheet->array, key.sheet);
     }
+}
+
+void HandRenderer::renderDoor(WorldRenderer& world, const Matrix4f& viewProj, const std::array<double, 3>& camPos, const std::array<int, 3>& at,
+                              const std::string& doorName, const std::string& facing, const std::string& hinge, float openProgress, int sky, int block) {
+    const std::size_t colon = doorName.find(':');
+    const std::string path = colon == std::string::npos ? doorName : doorName.substr(colon + 1);
+    const std::uint16_t bottomLayer = models_.layerFor("block/" + path + "_bottom");
+    const std::uint16_t topLayer = models_.layerFor("block/" + path + "_top");
+    if (bottomLayer == 0 && topLayer == 0) return;
+
+    const float t = std::clamp(openProgress, 0.0f, 1.0f);
+    const float eased = t * t * (3.0f - 2.0f * t);
+    const bool rightHinge = hinge == "right";
+    const double facingYaw = facing == "south" ? -90.0 : facing == "west" ? 180.0 : facing == "north" ? 90.0 : 0.0;
+    const double pivotZ = rightHinge ? 0.90625 : 0.09375;
+    const double swingDeg = (rightHinge ? -90.0 : 90.0) * static_cast<double>(eased);
+
+    std::vector<MeshVertex> vertices;
+    vertices.reserve(48);
+    const auto addQuad = [&](const std::array<std::array<float, 3>, 4>& pos, const std::array<std::array<float, 2>, 4>& uv, int layer, float shade) {
+        for (int i = 0; i < 4; ++i) {
+            MeshVertex v{};
+            v.x = static_cast<std::int16_t>(std::lround(pos[static_cast<std::size_t>(i)][0] * kMeshScale));
+            v.y = static_cast<std::int16_t>(std::lround(pos[static_cast<std::size_t>(i)][1] * kMeshScale));
+            v.z = static_cast<std::int16_t>(std::lround(pos[static_cast<std::size_t>(i)][2] * kMeshScale));
+            v.layer = static_cast<std::int16_t>(layer);
+            v.u = static_cast<std::int16_t>(std::lround(uv[static_cast<std::size_t>(i)][0] * kMeshScale));
+            v.v = static_cast<std::int16_t>(std::lround(uv[static_cast<std::size_t>(i)][1] * kMeshScale));
+            v.r = v.g = v.b = 255;
+            v.shade = static_cast<std::uint8_t>(std::lround(shade * 255.0f));
+            v.sky = static_cast<std::uint8_t>(sky * 17);
+            v.block = static_cast<std::uint8_t>(block * 17);
+            vertices.push_back(v);
+        }
+    };
+    const auto addHalf = [&](float y0, std::uint16_t layer) {
+        if (layer == 0) return;
+        constexpr float x0 = 0.0f, x1 = 3.0f / 16.0f, z0 = 0.0f, z1 = 1.0f;
+        const float y1 = y0 + 1.0f;
+        const float u0 = rightHinge ? 1.0f : 0.0f;
+        const float u1 = rightHinge ? 0.0f : 1.0f;
+        constexpr float ue = 3.0f / 16.0f;
+        // East (+X) and West (-X) main faces
+        addQuad({{{x1, y0, z1}, {x1, y0, z0}, {x1, y1, z0}, {x1, y1, z1}}}, {{{u1, 1.0f}, {u0, 1.0f}, {u0, 0.0f}, {u1, 0.0f}}}, layer, 0.65f);
+        addQuad({{{x0, y0, z0}, {x0, y0, z1}, {x0, y1, z1}, {x0, y1, z0}}}, {{{u0, 1.0f}, {u1, 1.0f}, {u1, 0.0f}, {u0, 0.0f}}}, layer, 0.65f);
+        // North (-Z) and South (+Z) thin side edges
+        addQuad({{{x1, y0, z0}, {x0, y0, z0}, {x0, y1, z0}, {x1, y1, z0}}}, {{{0.0f, 1.0f}, {ue, 1.0f}, {ue, 0.0f}, {0.0f, 0.0f}}}, layer, 0.80f);
+        addQuad({{{x0, y0, z1}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1}}}, {{{0.0f, 1.0f}, {ue, 1.0f}, {ue, 0.0f}, {0.0f, 0.0f}}}, layer, 0.80f);
+        // Top (+Y) and Bottom (-Y) thin edges
+        addQuad({{{x0, y1, z1}, {x1, y1, z1}, {x1, y1, z0}, {x0, y1, z0}}}, {{{0.0f, 1.0f}, {ue, 1.0f}, {ue, 0.0f}, {0.0f, 0.0f}}}, layer, 1.0f);
+        addQuad({{{x0, y0, z0}, {x1, y0, z0}, {x1, y0, z1}, {x0, y0, z1}}}, {{{0.0f, 0.0f}, {ue, 0.0f}, {ue, 1.0f}, {0.0f, 1.0f}}}, layer, 0.55f);
+    };
+    addHalf(0.0f, bottomLayer);
+    addHalf(1.0f, topLayer);
+
+    const M4 pose = translate(static_cast<double>(at[0]) + 0.5 - camPos[0], static_cast<double>(at[1]) - camPos[1], static_cast<double>(at[2]) + 0.5 - camPos[2]) *
+                    rotY(facingYaw) * translate(-0.5, 0.0, -0.5) *
+                    translate(0.09375, 0.0, pivotZ) * rotY(swingDeg) * translate(-0.09375, 0.0, -pivotZ);
+    const Matrix4f model = pose.toFloat();
+    gl::Enable(gl::DEPTH_TEST);
+    gl::Disable(gl::CULL_FACE);
+    gl::Disable(gl::BLEND);
+    world.drawHeld(viewProj * model, model, IrisObject::Block, vertices, fogColor_, fogRange_, envFog_);
 }
 
 std::array<float, 3> entityLightColor(int sky, int block, float gamma) { return lightMapColor(sky, block, gamma); }
