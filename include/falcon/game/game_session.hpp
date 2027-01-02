@@ -1653,6 +1653,8 @@ private:
     std::array<double, 3> sleepBed_{};
     void beginSleep(int x, int y, int z);
     double breakCooldown_ = 0.0;
+    // Minecraft.missTime, in seconds while it is above zero: a click at air (or an empty target) stops attack and digging for ten ticks, or until the attack button is let go.
+    double missCooldown_ = 0.0;
     // Digging in survival (the game's MultiPlayerGameMode): the block being dug, how much of it is gone, the game ticks spent on it, the pause after one broke.
     std::optional<std::array<int, 3>> digPos_;
     int digFace_ = 0;  // the face of the block that is being dug (the server wants it)

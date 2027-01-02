@@ -862,7 +862,7 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
         gl::DepthFunc(gl::LEQUAL);
         gl::DepthMask(gl::FALSE_);
-        if (!drawThroughPack(pack_, eyeVerts, *loaded.eyesTexture, 1.0f, 1.0f, 1.0f, 1.0f, 15, 15, type.c_str())) {
+        if (!drawThroughPack(pack_, eyeVerts, *loaded.eyesTexture, 1.0f, 1.0f, 1.0f, 1.0f, 15, 15, type.c_str(), false)) {
             shader_.use();
             gl::UniformMatrix4fv(uProj_, 1, 0, viewProj.m.data());
             gl::Uniform3f(uLight_, 1.0f, 1.0f, 1.0f);

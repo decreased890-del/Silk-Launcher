@@ -386,11 +386,10 @@ void flatten(const NbtTag& c, TextSpan style, StyledText& out, int depth) {
     flag("underlined", style.underlined);
     flag("strikethrough", style.strikethrough);
     if (const NbtTag* font = field(c, "font"); font != nullptr && font->type == NbtTag::Type::String) style.font = font->text;
-    std::string ownText;
-    if (const NbtTag* text = field(c, "text"); text != nullptr && text->type == NbtTag::Type::String) ownText = text->text;
-    else if (const NbtTag* tr = field(c, "translate"); tr != nullptr && tr->type == NbtTag::Type::String) ownText = translated(c, tr->text);
-    if (!ownText.empty()) {
-        appendLegacyRuns(ownText, style, out);
+    if (const NbtTag* text = field(c, "text"); text != nullptr && text->type == NbtTag::Type::String) {
+        if (!text->text.empty()) appendLegacyRuns(text->text, style, out);
+    } else if (const NbtTag* tr = field(c, "translate"); tr != nullptr && tr->type == NbtTag::Type::String) {
+        appendTranslated(c, tr->text, style, out, depth);
     } else if (const NbtTag* wrapped = field(c, ""); wrapped != nullptr) {
         // Heterogeneous NBT lists (1.21.5+) wrap bare string/primitive entries in a compound with an empty key "".
         flatten(*wrapped, style, out, depth + 1);
