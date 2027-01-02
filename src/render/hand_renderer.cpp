@@ -929,23 +929,34 @@ void HandRenderer::drawHand(WorldRenderer& world, const HandFrame& frame, bool o
     const bool isShield = name == "shield";
     const bool isSpear = name.size() > 6 && name.compare(name.size() - 6, 6, "_spear") == 0;
     if (isShield) {
-        // Exact vanilla Java first-person Shield pose:
-        // ShieldModel is 12x22 px (0.75 x 1.375 blocks), so vanilla scale (~0.42..0.45) keeps it crisp and
-        // tucked cleanly in the lower corner when idle, rising smoothly below the crosshair when blocking.
-        if (properties.usingItem) {
-            pose = sway * translate(s * 0.36, -0.44 + static_cast<double>(equip) * -0.6, -0.88) *
-                   rotY(s * -28.0) * rotZ(s * 12.0) * rotX(-4.0) * scaleBy(0.45, 0.45, 0.45) * translate(-0.5, -0.5, -0.5);
-        } else {
-            pose = sway * translate(s * 0.66, -0.64 + static_cast<double>(equip) * -0.6, -0.96) *
-                   translate(s * a * 0.25, b * 0.25, c * 0.25) *
-                   rotY(s * -18.0) * rotX(-6.0) * scaleBy(0.42, 0.42, 0.42) * translate(-0.5, -0.5, -0.5);
+        // Restore vanilla Java ItemInHandRenderer + shield.json firstperson_righthand/lefthand transform
+        // (fallback matches MC Java assets/minecraft/models/item/shield.json verbatim).
+        DisplayTransform t = model.transform;
+        if (!t.present) {
+            t.present = true;
+            t.rotation = {0.0f, 180.0f, 5.0f};
+            t.translation = {-10.0f, 2.0f, -10.0f};
+            t.scale = {1.25f, 1.25f, 1.25f};
         }
+        if (properties.usingItem) {
+            // Blocking: raise the shield smoothly inward across the lower-center view.
+            const double raise = std::clamp(properties.useDuration / 2.0, 0.0, 1.0);
+            const double e = raise * raise * (3.0 - 2.0 * raise);
+            pose = pose * translate(s * (-0.22 * e), 0.14 * e, 0.06 * e) *
+                   rotY(s * (10.0 * e)) * rotZ(s * (-3.0 * e));
+        } else {
+            pose = pose * translate(s * a * 0.25, b * 0.25, c * 0.25);
+        }
+        pose = pose * applyTransform(t, leftHand) * translate(-0.5, -0.5, -0.5);
     } else {
         if (!properties.usingItem || (name == "crossbow" && stack.charged)) {
             if (isSpear && swing > 0.001f) {
-                // Vanilla Java spear jab: crisp forward thrust along the view ray instead of a sideways sword slash.
-                const double thrust = std::sin(static_cast<double>(swing) * kPi);
-                pose = pose * translate(s * -0.05 * thrust, 0.04 * thrust, -0.45 * thrust) * rotX(-12.0 * thrust);
+                // MC Java 1.21.11 / 26.x SpearAnimations.firstPersonAttack: fast forward jab lunge peaking early then snapping back.
+                const double sCurve = std::sin(static_cast<double>(swing) * kPi);
+                const double thrust = std::pow(std::max(0.0, sCurve), 0.65);
+                const double snap = std::sin(static_cast<double>(swing) * kPi * 2.0);
+                pose = pose * translate(s * (-0.16 * thrust), 0.10 * thrust - 0.02 * snap, -0.58 * thrust) *
+                       rotX(-26.0 * thrust) * rotY(s * (14.0 * thrust)) * rotZ(s * (-10.0 * thrust));
             } else {
                 pose = pose * translate(s * a, b, c) * rotY(s * (45.0 + f1 * -20.0)) * rotZ(s * g1 * -20.0) * rotX(g1 * -80.0) * rotY(s * -45.0);
             }
@@ -957,14 +968,27 @@ void HandRenderer::drawHand(WorldRenderer& world, const HandFrame& frame, bool o
             const double power = 1.0 - std::pow(fraction, 27.0);
             pose = sway * translate(power * 0.6 * s, bob - power * 0.5, 0.0) * rotY(s * power * 90.0) * rotX(power * 10.0) * rotZ(s * power * 30.0) * arm;
         } else if (isSpear) {
-            // Official MC Java 1.21.11 / 26.x (Mounts of Mayhem) couched horizontal spear charge pose:
-            // smoothly lifts from held idle into a forward-leveled lance aimed at the crosshair with subtle charge tremor.
+            // MC Java 1.21.11 / 26.x SpearAnimations.firstPersonUse (all 4 official kinetic charge stages):
+            //   1) Raise (0..5t): sweep inward and level the spear forward toward the crosshair
+            //   2) Engaged (5..40t): steady couched lance with subtle breathing sway
+            //   3) Tired (40..70t): shaking/vibrating and gradually drooping down
+            //   4) Disengaged (70+t): lowered downward out of alignment
             const double elapsed = properties.useDuration;
-            const double t = std::clamp(elapsed / 5.0, 0.0, 1.0);
-            const double eased = t * t * (3.0 - 2.0 * t);
-            const double tremor = std::sin(elapsed * 1.4) * 0.008 * eased;
-            pose = pose * translate(s * (-0.18 * eased), 0.14 * eased + tremor, -0.10 * eased) *
-                   rotX(-58.0 * eased) * rotY(s * (10.0 * eased)) * rotZ(s * (-18.0 * eased));
+            const double rLin = std::clamp(elapsed / 5.0, 0.0, 1.0);
+            const double raise = rLin * rLin * (3.0 - 2.0 * rLin);
+            const double tired = std::clamp((elapsed - 40.0) / 30.0, 0.0, 1.0);
+            const double lowerLin = std::clamp((elapsed - 70.0) / 14.0, 0.0, 1.0);
+            const double lower = lowerLin * lowerLin * (3.0 - 2.0 * lowerLin);
+            const double breathe = std::sin(elapsed * 0.45) * 0.006 * raise;
+            const double shake = std::sin(elapsed * 2.5) * 0.012 * tired * (1.0 - lower * 0.6);
+            const double xShift = s * (-0.24 * raise + 0.08 * lower);
+            const double yShift = 0.08 * raise - 0.12 * tired - 0.18 * lower + breathe + shake;
+            const double zShift = 0.14 * raise - 0.08 * lower;
+            const double pitchDeg = -34.0 * raise + 16.0 * tired + 26.0 * lower;
+            const double yawDeg = s * (16.0 * raise - 6.0 * tired);
+            const double rollDeg = s * (-22.0 * raise + 10.0 * tired + 8.0 * lower) + shake * 80.0;
+            pose = pose * translate(xShift, yShift, zShift) *
+                   rotY(yawDeg) * rotX(pitchDeg) * rotZ(rollDeg);
         } else if (name == "bow" || name == "crossbow" || name == "trident") {
             const double elapsed = properties.useDuration;
             double pull = elapsed / 20.0;
@@ -1095,17 +1119,18 @@ void HandRenderer::renderItemInHand(WorldRenderer& world, const Matrix4f& viewPr
     // then rotY turns it outward along the arm (idle) or across the chest (blocking) at exact vanilla Java 0.62 scale.
     M4 pose;
     if (isShield) {
-        if (properties.usingItem) {
-            pose = armPlace * rotX(-90.0) * rotY(180.0) *
-                   translate(left ? -0.0625 : 0.0625, 0.125, -0.56) *
-                   rotX(90.0) * rotY(left ? -32.0 : 32.0) * scaleBy(0.62, 0.62, 0.62) *
-                   translate(-0.5, -0.5, -0.5);
-        } else {
-            pose = armPlace * rotX(-90.0) * rotY(180.0) *
-                   translate(left ? -0.14 : 0.14, 0.08, -0.52) *
-                   rotX(90.0) * rotY(left ? -90.0 : 90.0) * scaleBy(0.62, 0.62, 0.62) *
-                   translate(-0.5, -0.5, -0.5);
+        DisplayTransform t = model.transform;
+        if (!t.present) {
+            t.present = true;
+            t.rotation = {15.0f, -25.0f, 0.0f};
+            t.translation = {0.0f, 1.5f, 1.5f};
+            t.scale = {1.0f, 1.0f, 1.0f};
         }
+        pose = armPlace * rotX(-90.0) * rotY(180.0) * translate(left ? -1.0 / 16.0 : 1.0 / 16.0, 0.125, -0.625);
+        if (properties.usingItem) {
+            pose = pose * translate(left ? 0.06 : -0.06, 0.04, 0.04) * rotY(left ? 24.0 : -24.0);
+        }
+        pose = pose * applyTransform(t, left) * translate(-0.5, -0.5, -0.5);
     } else {
         pose = armPlace * rotX(-90.0) * rotY(180.0) * translate(left ? -1.0 / 16.0 : 1.0 / 16.0, 0.125, -0.625) * applyTransform(model.transform, left) *
                translate(-0.5, -0.5, -0.5);

@@ -834,7 +834,8 @@ void GameSession::interact(double dt, bool active) {
     const std::string heldName = heldStack.isEmpty() ? std::string() : heldStack.type().name;
     // On a server the packet goes for whatever is in the hand, empty or not: the server is what decides whether the item does anything (a plugin's
     // lobby selector, a written book, a menu item, an item that answers a click). Only what Falcon itself *shows* has to be recognised here.
-    const bool chargeable = heldName == "bow" || heldName == "crossbow" || heldName == "shield" || heldName == "trident";
+    const bool chargeable = heldName == "bow" || heldName == "crossbow" || heldName == "shield" || heldName == "trident" ||
+                            (heldName.size() > 6 && heldName.compare(heldName.size() - 6, 6, "_spear") == 0);
     const bool showsLocally = !heldStack.isEmpty() && (heldStack.type().food.has_value() || heldName == "spyglass" || heldStack.type().consumable ||
                                                        heldStack.type().armorSlot != EquipSlot::None || chargeable);  // (a chargeable item: the pose and the charge are predicted, the arrow is the server's)
     const auto startHeldItemUse = [&] {
@@ -1116,7 +1117,8 @@ void GameSession::interact(double dt, bool active) {
             swingArm(useOffHand);
             return;
         }
-        if (!usingItem_ && (chargeName == "bow" || chargeName == "crossbow" || chargeName == "shield" || chargeName == "trident")) {
+        const bool chargeIsSpear = chargeName.size() > 6 && chargeName.compare(chargeName.size() - 6, 6, "_spear") == 0;
+        if (!usingItem_ && (chargeName == "bow" || chargeName == "crossbow" || chargeName == "shield" || chargeName == "trident" || chargeIsSpear)) {
             // TridentItem.use answers "fail" for a riptide trident outside water and rain: nothing is raised there.
             const bool riptide = chargeName == "trident" && !useStack.enchantments.empty() && enchantmentLevel(useStack, "minecraft:riptide") > 0;
             const bool wet = player_.inWater || rainsAt(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(player_.y)), static_cast<int>(std::floor(player_.z)));

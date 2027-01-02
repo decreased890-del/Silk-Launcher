@@ -20,6 +20,15 @@ namespace falcon::net {
 
 namespace {
 
+struct LastPacketDiag {
+    int id = -1;
+    std::size_t bytes = 0;
+};
+LastPacketDiag& lastRecvDiag() {
+    static LastPacketDiag d;
+    return d;
+}
+
 // FALCON_NET_LOG=1: one line per chunk, per chunk batch and per teleport, for the lab (the server's side of a mismatch is in its
 // own log; this is the client's). Off unless the environment asks for it.
 bool netLogging() {
@@ -210,7 +219,13 @@ bool MultiplayerClient::start(const std::string& host, int port, const std::stri
     pendingServerPacks_.clear();
     serverPackHashes_.clear();
     falcon::ServerPackStore::instance().clear();  // (nothing of a connection before this one is left on the pack stack)
-    if (!connection_.connect(host, port, error)) {
+    const std::string trimmedHost = [&] {
+        const auto a = host.find_first_not_of(" \t\r\n");
+        if (a == std::string::npos) return host;
+        const auto b = host.find_last_not_of(" \t\r\n");
+        return host.substr(a, b - a + 1);
+    }();
+    if (!connection_.connect(trimmedHost, port, error)) {
         phase_ = Phase::Closed;
         closeReason_ = error;
         return false;
@@ -221,9 +236,9 @@ bool MultiplayerClient::start(const std::string& host, int port, const std::stri
     }
     Writer hello;
     hello.varint(falcon::activeProtocolVersion());
-    hello.string(host);
-    hello.u8(port >> 8);
-    hello.u8(port);
+    hello.string(trimmedHost);
+    hello.u8((port >> 8) & 0xFF);
+    hello.u8(port & 0xFF);
     hello.varint(2);  // the intention: log in
     connection_.send(0, hello.data);
     Writer login;
@@ -259,6 +274,10 @@ const char* MultiplayerClient::connectStatusKey() const {
 
 void MultiplayerClient::fail(const std::string& why, RemoteHandler* h) {
     if (phase_ == Phase::Closed) return;
+    const char* phaseName = phase_ == Phase::Login ? "login" : phase_ == Phase::Configuration ? "configuration" : phase_ == Phase::Play ? "play" : "connecting";
+    const LastPacketDiag& d = lastRecvDiag();
+    falcon::log::line("join: disconnected in %s phase (protocol %d, last packet %d, %zu bytes): %s\n",
+                      phaseName, falcon::activeProtocolVersion(), d.id, d.bytes, why.c_str());
     closeReason_ = why;
     phase_ = Phase::Closed;
     joinStage_ = JoinStage{};
@@ -500,6 +519,7 @@ void MultiplayerClient::sendChatSession() {
 }
 
 void MultiplayerClient::handleLogin(const Packet& p, RemoteHandler& h) {
+    lastRecvDiag() = {p.id, p.body.size()};
     Reader r(p.body);
     switch (p.id) {
         case 0: fail(componentJsonToPlain(r.string()), &h); break;  // (login_disconnect has its text as JSON)
@@ -542,6 +562,7 @@ void MultiplayerClient::handleLogin(const Packet& p, RemoteHandler& h) {
 }
 
 void MultiplayerClient::handleConfiguration(const Packet& p, RemoteHandler& h) {
+    lastRecvDiag() = {p.id, p.body.size()};
     Reader r(p.body);
     switch (p.id) {
         case 0: answerCookieRequest(r, 1); break;  // cookie_request (the configuration protocol's 0): answered, or the server waits for it
@@ -1065,6 +1086,7 @@ void MultiplayerClient::tickPlayers() {
 }
 
 void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
+    lastRecvDiag() = {p.id, p.body.size()};
     static const bool logPackets = std::getenv("FALCON_PACKET_LOG") != nullptr;  // (a test aid: which packets a server sends, and how big)
     if (logPackets) falcon::log::line("packet %d, %zu bytes\n", p.id, p.body.size());
     Reader r(p.body);
